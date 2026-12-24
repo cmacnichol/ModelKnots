@@ -1,0 +1,13 @@
+# ModelKnots repository guidelines
+
+ModelKnots records the end-to-end performance of local models, with the configuration each was tested with, and compares results over time.
+
+Read [HANDOFF.md](HANDOFF.md) before any work: it holds the goal, the user's decisions, the plan with its completion criteria, and what is known about the APIs. Update it in the same change when a step finishes, a question is answered or an API fact is confirmed.
+
+## Guardrails
+
+- **Ask the user before every run against the inference host.** It is in live use, and a run unloads every model and cancels answers in progress. Reading state is fine.
+- **ModelKnots changes no engine settings and touches no model files.** Copies go through ModelHarbor.
+- **Keys** come from environment variables. Keep them out of arguments, tracked files, logs and the results database.
+- **Real hostnames, addresses, share paths and account names** stay out of tracked files, because the repository may become public. Use `ai-01.example.lan` and `192.0.2.0/24`. The real values are in the gitignored `CONTEXT.local.md` of the ModelHarbor checkout beside this one.
+- **This repository stays local until the first release:** add no remote and push nothing. Commit only when the user asks.
