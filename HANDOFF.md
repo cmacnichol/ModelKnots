@@ -1,6 +1,6 @@
 # ModelKnots handoff
 
-Updated 2026-12-24. Nothing is built yet. The design questions are answered. **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
+Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), tested with a simulated oMLX only. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
 
 ## Goal
 
@@ -194,19 +194,22 @@ Read in the source and API schema of **0.8.9**, the version running on 2026-12-2
 |---|---|
 | Version | `info.version` in `GET /openapi.json`, no key |
 | Loaded models and memory | `GET /health`, no key: `engine_pool.loaded_count` and `current_model_memory` |
-| Models, types and per-model settings | `GET /admin/api/models`, main key. Test those with `model_type` `llm` or `vlm` and without `is_dflash_draft`. `settings` appears only once some were saved for the model |
+| Models, types and per-model settings | `GET /admin/api/models`, main key. Test those with `model_type` `llm` or `vlm` and without `is_helper`, which marks every kind of draft model (`is_dflash_draft` marks one kind). It is also set on a model that another model's settings name as its draft. `settings` appears only once some were saved for the model |
 | Engine-wide settings | `GET /admin/api/global-settings`, main key. Save only the `memory`, `scheduler`, `cache` and `sampling` sections |
 | Chip, GPU cores and memory | `GET /admin/api/device-info`, main key. Leave out `owner_hash`, which is derived from the hardware ID |
-| Active requests | `GET /admin/api/activity`, main key |
+| Active requests | `GET /admin/api/activity`, main key: `active_requests` and `waiting_requests` for each of `active_models.models`. **It counts none for a model that is still loading**, so take a model with `is_loading` in the model list as busy too |
 | Load | `POST /v1/models/{id}/load` answers when loading is finished. For a loaded model it answers at once, so unload first |
 | Unload | `POST /v1/models/{id}/unload`. **It aborts requests the model is answering.** `202` means it is still unloading |
 | Timings | `POST /v1/chat/completions`, streamed with `stream_options: {"include_usage": true}`. The last `usage` has `time_to_first_token`, `prompt_tokens_per_second`, `generation_tokens_per_second` and `prompt_tokens_details.cached_tokens` |
 | Exact output length | `max_tokens` with `ignore_eos: true` |
 | Prompt cache off | Header `X-oMLX-Cache: off` neither reads nor writes the prefix cache |
-| Named settings for one model | A user can save profiles for a model in oMLX and expose one as a model of its own, `<model>:<profile>`. A request to that name loads the model with the profile's settings, drafting included, and leaves the model's saved settings alone. The load call above does not know these names, so the first request does the loading. Applying a profile, in contrast, overwrites the model's saved settings |
+| Named settings for one model | A user can save profiles for a model in oMLX and expose one as a model of its own, `<model>:<profile>`, where the second part is the profile's `api_name`, else its `name`. `exposed_profiles` in the model list holds them. A request to that name loads the model with the profile's settings, drafting included, and leaves the model's saved settings alone. The load call above does not know these names, so the first request does the loading. Applying a profile, in contrast, overwrites the model's saved settings |
 
 Pitfalls:
 
+- After 8 wrong keys from one computer, oMLX answers it `429` for 30 seconds, later 300, even with the right key.
+- **oMLX takes some OCR and image models for chat models.** It has no type for either. Its source has a list of OCR model types (`OCR_MODEL_TYPES`), without Ovis for example. ModelKnots uses that list, then the model's name.
+- With its document converter switched on, `GET /admin/api/models` also lists `markitdown`, which always says it is loaded. It is not a model and not counted in `GET /health`.
 - **The global settings response contains secrets**: `auth.sub_keys` and a web search API key. Pick the sections to save; never store the whole response.
 - `usage.model_load_duration` is missing for loads of 1 second or less, so time the load call.
 - macOS may keep recently read files in memory, so a model used shortly before can load faster than from the SSD. Record whether it was in memory when the run began, and show that beside its load time.

@@ -1,0 +1,18 @@
+# Example config. Copy it to config/modelknots.yml, which Git ignores, and set real values there.
+
+providers:
+  - name: studio                          # what you call it on the command line
+    type: omlx                            # the only type so far
+    address: http://ai-01.example.lan:8000
+    # The NAME of the environment variable that holds the key, in capitals with an underscore. The
+    # key itself never goes into this file. oMLX needs its main key. Leave this out when it asks for
+    # none.
+    key_env: MODELKNOTS_STUDIO_KEY
+    # Models never tested unless you name them, spelled as `modelknots models` lists them. OCR,
+    # embedding, image and draft models are skipped without being named here.
+    skip:
+      - Some-Large-Model-8bit
+
+  - name: laptop
+    type: omlx
+    address: http://127.0.0.1:8000

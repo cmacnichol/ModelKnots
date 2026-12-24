@@ -1,0 +1,41 @@
+[project]
+name = "modelknots"
+version = "0.0.1"
+description = "Records the end-to-end performance of local models with the configuration each was tested with"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28",
+    "pyyaml>=6",
+]
+
+[project.scripts]
+modelknots = "modelknots.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/modelknots"]
+
+[tool.hatch.build.targets.sdist]
+# By name: a checkout can hold private files that .gitignore does not name.
+only-include = ["src/modelknots", "tests", "config/modelknots.example.yml", "uv.lock"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

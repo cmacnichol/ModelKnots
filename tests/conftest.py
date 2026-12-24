@@ -1,0 +1,61 @@
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from fake_omlx import FakeOmlx
+
+from modelknots.cli import main
+
+KEY_ENV = "MODELKNOTS_TEST_KEY"
+
+
+@dataclass
+class Result:
+    code: int
+    out: str
+    err: str
+
+    def line(self, start: str) -> str:
+        """The one line of the output that begins with this, with single spaces."""
+        found = [" ".join(line.split()) for line in self.out.splitlines()]
+        found = [line for line in found if line.split(" ")[: len(start.split())] == start.split()]
+        assert len(found) == 1, f"{len(found)} lines begin with {start!r} in:\n{self.out}{self.err}"
+        return found[0]
+
+
+@pytest.fixture
+def omlx(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeOmlx]:
+    with FakeOmlx().running() as fake:
+        monkeypatch.setenv(KEY_ENV, fake.key)
+        yield fake
+
+
+@pytest.fixture
+def run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Callable[..., Result]:
+    """Runs the command in a folder of its own, with this text as its config file."""
+    monkeypatch.chdir(tmp_path)
+
+    def run(*arguments: str, config: str | None = None) -> Result:
+        if config is not None:
+            (tmp_path / "config").mkdir(exist_ok=True)
+            (tmp_path / "config" / "modelknots.yml").write_text(config, encoding="utf-8")
+        code = main(list(arguments))
+        printed = capsys.readouterr()
+        return Result(code, printed.out, printed.err)
+
+    return run
+
+
+@pytest.fixture
+def studio(omlx: FakeOmlx) -> str:
+    """A config file with the simulated oMLX as its one provider, `studio`."""
+    return f"""
+providers:
+  - name: studio
+    type: omlx
+    address: {omlx.address}
+    key_env: {KEY_ENV}
+"""
