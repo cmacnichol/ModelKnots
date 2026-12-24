@@ -1,0 +1,61 @@
+# ModelKnots
+
+ModelKnots records the end-to-end performance of local models, with the configuration each was tested with, and compares results over time. Words about model files (artifact, alias, revision, tier, serving tier) are [ModelHarbor's](https://github.com/cmacnichol/ModelHarbor/blob/main/CONTEXT.md).
+
+## Providers
+
+**Provider**:
+A connection the user has set up under a name, through which ModelKnots loads models and sends requests. It leads to an engine or to a front door such as Berth.
+_Avoid_: profile, "engine profile" (in Berth and ModelHarbor, a model's load settings)
+
+**Engine**:
+The program that has the model in memory and generates the text, such as oMLX or `llama-server`. Berth is a provider and never the engine.
+
+**Preset**:
+A named choice of settings for one model that the provider already offers. The **default** preset is what the provider uses when none is named.
+_Avoid_: "variant" (in ModelHarbor, one downloadable choice in a repository), profile
+
+## Testing
+
+**Run**:
+One pass through one provider over the models and presets chosen for it, confirmed by the user before it starts.
+_Avoid_: session, benchmark; "run" for one request
+
+**Test**:
+One model with one preset in a run, with the configuration it had at that moment.
+_Avoid_: "run" for this
+
+**Sample**:
+One timed request within a test. It is **valid**, **invalid** with a reason, or **unverified** when the provider cannot confirm that the prompt cache was unused or how many tokens came out.
+_Avoid_: measurement, iteration
+
+**First answer**:
+The sample taken directly after the model was loaded. It completes the end-to-end time and is never part of a median.
+_Avoid_: warm-up
+
+## Comparing
+
+**Series**:
+All tests with the same provider, model, preset, prompt and output length, in order of time. What the user chooses defines the series.
+
+**Change**:
+Something that differs between two tests of a series without having been chosen: the engine version, the model's revision or an edited setting. It is marked in the series and does not start a new one.
+
+**Model**:
+What a series follows through time: one source repository in one quantization. Without a known repository, it is the name the engine uses.
+_Avoid_: "artifact" for this; an artifact is one exact revision
+
+## Results
+
+**Not measured**:
+A part of a result that the provider gave no way to time. It is never estimated.
+
+**End-to-end time**:
+From asking for a model to the last token of its first answer: the copy if there was one, the load and the first answer.
+
+**Origin**:
+Where a tested model's files came from: **local** (already on the inference host's SSD when the run began), **copied** (brought there for this run) or **unknown**.
+
+**Load from memory**:
+A load faster than the SSD can read, so the files were still in the operating system's file cache. It is stored but left out of load-time comparisons.
+_Avoid_: warm load

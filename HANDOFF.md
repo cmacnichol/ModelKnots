@@ -1,6 +1,6 @@
 # ModelKnots handoff
 
-Updated 2026-12-24, at the end of the design discussion. Nothing is built yet. **Start with step 1, the script, once the user says go.** The rules for working in this repository are in [AGENTS.md](AGENTS.md).
+Updated 2026-12-24. Nothing is built yet. The design questions are answered. **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
 
 ## Goal
 
@@ -50,17 +50,35 @@ Made by the user on 2026-12-24:
 | A dedicated app, not part of ModelHarbor | ModelHarbor manages models and storage. It sees no requests, and its service never contacts engines |
 | Script first, web app later | Settles the method before any screens are built |
 | About 16,000 tokens in, exactly 512 out | The same prompt for every model |
-| Load time is SSD to memory | No forced cold loads: do not clear the host's file cache |
+| Load time is SSD to memory | The host's file cache is left alone. Clearing it before a load may be added later as an option, off by default, to see what difference it makes |
+| Loads from memory are set apart | Store the load speed. A load faster than the SSD can read is left out of load-time comparisons. A partly cached load still looks normal |
 | Record where the model came from | Local, or copied from another tier. The tier is recorded when the ModelHarbor integration is enabled |
 | Record the configuration at the time of testing | Part of the main goal: a speed without its configuration cannot be compared |
 | Only models already on the inference host for now | Choosing others, and having ModelHarbor copy them to the SSD, comes with step 2 |
-| The repository stays local until the first release | No remote and no push before then |
+| Private on GitHub until the first release | Changed on 2026-12-24: it was to stay local. At the release it becomes public, with its history and issues |
+| Provider neutral | No engine or front door is required, Berth included. The user sets up several providers and chooses one, together with the models and presets to test. Every test records the provider and the engine behind it, with their versions. See [ADR 0001](docs/adr/0001-provider-neutral.md) |
+| Settings are chosen, never written | A preset is something the provider already offers: an oMLX profile exposed as a model, an entry in `llama-server`'s preset file, or a Berth workload. Settings that travel with a request, such as reasoning, are chosen in ModelKnots |
+| Order of providers | oMLX first, `llama-server` before step 1 is done, then Berth. `llama-server` can be developed on the workstation, without the inference host |
+| What a provider cannot do is not measured | Store the part as not measured and never estimate it. The end-to-end total stays exact. A sample whose cached tokens or output length cannot be confirmed is unverified, beside valid and invalid. Berth's load time is not measured until it has a load command ([Berth #103](https://github.com/cmacnichol/Berth/issues/103)) |
+| What the user chooses defines a series | Provider, model, preset, prompt and output length. A new engine version or revision, or an edited setting, is a marked change within it |
+| One provider per run | With any number of models and presets. Without a choice, every chat model with its default preset |
+| One English prose prompt | A public-domain text that ends with a task needing far more than 512 tokens to answer. An answer forced past its natural end tends to repeat, and drafting would look too fast. A code prompt can follow later as its own series |
+| Answers that began after the confirmation are never cut off | Wait up to 5 minutes for them to end, then skip the model and record why. Repeat an affected sample once |
+| Look at the whole host where possible | With Berth's address and admin key configured, do not start while it has active requests, and record what it has loaded. Record the engine's memory limit before each test |
+| Nothing is reloaded after a run | The engine or Berth loads models again as they are needed |
+| ModelKnots' own clock is the official one | It works the same for every engine. Store the engine's figures beside it and warn when they differ by more than 2% |
+| OCR models are skipped unless named | A long text prompt says little about them |
+| Prompt cache kept out | The engine's own switch, else a short unique line at the start of each prompt. Record which |
+| Providers in a file, results in SQLite | `config/modelknots.yml` and `data/modelknots.db`, both kept out of Git. No keys in either, only the names of environment variables |
+| Answers are stored | The prompt is a public text. An answer shows whether a fast result was repetition or nonsense |
+| Faster or slower only when samples do not overlap | Three measured samples against three. Otherwise "no clear difference" |
+| A copied model stays on the SSD | ModelHarbor's storage rules decide what happens to it. ModelKnots never triggers a removal |
+| First release public, MIT licence | Like Berth |
 
 Proposed during the discussion, open to change:
 
 | Proposal | Reason |
 |---|---|
-| ModelHarbor and Berth are optional | The script should run with only an engine address and key |
 | Each result stores the model's details as they were | The history survives a model being updated or removed, and ModelHarbor being offline |
 | A custom runner instead of an existing tool | See the next table |
 
@@ -75,29 +93,36 @@ Proposed during the discussion, open to change:
 
 ### Step 1: the script
 
-A command-line runner with a SQLite file. Python 3.12+ with `uv`, like the sister projects. It tests the text models the engine already holds. Databases and private notes are gitignored from the first commit of code.
+A command-line runner with a SQLite file. Python 3.12+ with `uv`, like the sister projects. Everything a provider does differently sits in one replaceable part per provider type, so the run itself knows no engine.
 
-**Before a run**, record the engine version, list the models to test, and stop if any request is active. Show what will be unloaded and ask for confirmation.
+| File | Holds | In Git |
+|---|---|---|
+| `config/modelknots.yml` | The providers: name, type, address, the names of the environment variables with the keys, the read speed of the host's SSD. Also the optional ModelHarbor and Berth addresses | No, with a tracked example beside it |
+| `data/modelknots.db` | The results. The path can be changed | No |
 
-**For each model:**
+**Before a run**, record the versions, list the models and presets to test, and stop if any request is active. Show what will be unloaded and ask for confirmation.
 
-1. Unload everything. Wait until the engine reports no loaded models and no model memory in use.
-2. Save the configuration (see below).
-3. Load the model and time the call.
+**For each test:**
+
+1. Wait for requests in progress to end, up to 5 minutes, then unload everything. Wait until the provider reports no loaded models and, where it can tell, no model memory in use.
+2. Save the configuration (see below) and the engine's memory limit.
+3. Load the model and time it. Where the first request does the loading, go on to step 4: the load time is then what the engine reports for it, marked as such, or not measured.
 4. Send the full prompt at once. This is the *first answer*: it completes the end-to-end time, and stays out of the median because the engine still compiles on first use.
-5. Send the same prompt three more times at temperature 0. Store every request; report the median and the spread.
+5. Send the same prompt three more times at temperature 0. Store every sample; report the median and the spread.
 6. Read the configuration again. If it changed during the test, mark the results invalid.
 7. Unload and save. A model that fails is saved with its error, and the run goes on with the next.
+
+A load or a sample that takes longer than 10 minutes is stopped and stored as failed.
 
 **What to store:**
 
 | Record | Fields |
 |---|---|
-| Session | Start and end, engine type and version, host, chip and memory, macOS version, prompt fingerprint, output length, ModelKnots version, note |
-| Model as tested | Model ID in the engine, folder, size, format, alias, source repository, exact revision, quantization |
+| Run | Start and end, provider name, type and version, host, chip and memory, macOS version, prompt fingerprint, output length, ModelKnots version, note |
+| Model as tested | Model ID at the provider, preset, engine type and version, folder, size, format, alias, source repository, exact revision, quantization |
 | Configuration | The settings below as JSON, and a fingerprint of those that affect speed |
-| Load | Origin, seconds, memory used, error. For a copied model also source tier, its role, copy seconds and bytes |
-| Request | First answer or measured run, prompt, cached and output tokens, time to first token, prompt and generation tokens per second, total time, valid or the reason it is not |
+| Load | Origin, seconds and who measured them, bytes per second, whether it came from memory, memory used, the engine's memory limit, error. For a copied model also source tier, its role, copy seconds and bytes |
+| Sample | First answer or measured, prompt, cached and output tokens, time to first token, prompt and generation tokens per second, total time, the engine's own figures, how the prompt cache was kept out, the answer's text, valid, invalid or unverified with the reason |
 | End to end | Total seconds and its parts |
 
 **Origin** is one of:
@@ -106,13 +131,13 @@ A command-line runner with a SQLite file. Python 3.12+ with `uv`, like the siste
 - `copied`: ModelHarbor copied it there for this run. Store the source tier's name and role as ModelHarbor gives them.
 - `unknown`: neither can be told.
 
-**Configuration** to save for each test:
+**Configuration** to save for each test, as far as the provider reports it:
 
-- The engine's settings for the model: context window, sampling, drafting (DFlash, MTP) with its draft model, KV quantization, prefill acceleration, offloading, reasoning, LoRA adapter.
+- The settings for the model: context window, sampling, drafting (DFlash, MTP) with its draft model, KV quantization, prefill acceleration, offloading, reasoning, LoRA adapter.
 - What the engine decided itself: engine type, model type, native context length, and any drafter error.
 - Engine-wide settings that affect speed: memory guard, scheduler, cache and sampling defaults.
 - The request itself: prompt fingerprint, output length, temperature and headers.
-- Later, the engine profile when Berth serves the model.
+- With Berth, the engine profile the model is served with.
 
 Record "nothing saved for this model" as such; it is different from "could not be read". Names, descriptions and favourites stay out of the fingerprint.
 
@@ -120,12 +145,20 @@ Record "nothing saved for this model" as such; it is different from "could not b
 
 **Rules for a valid result:**
 
-- Cached tokens are 0, output tokens equal the number asked for, and no other model or request was active.
-- Results form one series while the prompt, output length and configuration fingerprint are the same. When comparing across a change, show what changed.
+- Cached tokens are 0, output tokens equal the number asked for, and no other model or request was active. When the provider cannot confirm the first two, the sample is unverified.
+- Switch the prompt cache off with the engine's own switch. Where there is none, begin each prompt with a short unique line.
 - Models are tested as configured. ModelKnots changes no engine settings.
 - The same text is a different number of tokens in each model family, so show the prompt token count beside each speed.
 
-**Done when** one confirmed run covers every text model oMLX holds, each has results with its configuration or a stored error, a command compares two runs and names any configuration difference, and one model has been cross-checked against oMLX's own benchmark.
+**Comparing:**
+
+- Results form one series while the provider, model, preset, prompt and output length are the same. Where the configuration fingerprint, revision or engine version differs from the test before, mark the change and show what changed.
+- A test is faster or slower than another only when their three measured samples do not overlap. Otherwise show "no clear difference". Load and end-to-end times are single values: show them without a verdict.
+- The check against oMLX's own benchmark passes when the generation speeds are within 5%. Its prompt speed is shown and not judged, because it reads prompts in a faster mode.
+
+`llama-server` is the second provider of this step, in router mode. Berth follows after it.
+
+**Done when** one confirmed run covers every chat model oMLX holds, a run works through a `llama-server` provider too, each test has results with its configuration or a stored error, a command compares two runs and names any configuration difference, and one model has passed the check against oMLX's own benchmark.
 
 ### Step 2: choosing models through ModelHarbor
 
@@ -149,7 +182,7 @@ Choose models, start runs, manage prompts and compare results in a browser. Begi
 
 - **ModelHarbor** shows the latest results and a link on a model's page, read-only, and leaves benchmark traffic out of its usage counts.
 - **ModelHarbor's plan** still lists "benchmark records" under phase 4. Remove that and record the decision for a dedicated app.
-- **Berth** gets a way to reserve the host for a test. Its documented API has none.
+- **Berth** gets a way to reserve the host for a test, and a command that loads a model without a request ([Berth #103](https://github.com/cmacnichol/Berth/issues/103), opened 2026-12-24). Its documented API has neither.
 
 ## What is known about the APIs
 
@@ -170,6 +203,7 @@ Read in the source and API schema of **0.8.9**, the version running on 2026-12-2
 | Timings | `POST /v1/chat/completions`, streamed with `stream_options: {"include_usage": true}`. The last `usage` has `time_to_first_token`, `prompt_tokens_per_second`, `generation_tokens_per_second` and `prompt_tokens_details.cached_tokens` |
 | Exact output length | `max_tokens` with `ignore_eos: true` |
 | Prompt cache off | Header `X-oMLX-Cache: off` neither reads nor writes the prefix cache |
+| Named settings for one model | A user can save profiles for a model in oMLX and expose one as a model of its own, `<model>:<profile>`. A request to that name loads the model with the profile's settings, drafting included, and leaves the model's saved settings alone. The load call above does not know these names, so the first request does the loading. Applying a profile, in contrast, overwrites the model's saved settings |
 
 Pitfalls:
 
@@ -177,8 +211,32 @@ Pitfalls:
 - `usage.model_load_duration` is missing for loads of 1 second or less, so time the load call.
 - macOS may keep recently read files in memory, so a model used shortly before can load faster than from the SSD. Record whether it was in memory when the run began, and show that beside its load time.
 - With `force_sampling` on, for the model or engine-wide, oMLX uses its saved temperature and not the request's. Mark such a result, since it is not a temperature 0 run.
-- A saved `max_context_window` may be too small for the prompt. What oMLX then does has not been checked.
-- **oMLX's own benchmark uploads its results to the public omlx.ai site at its default output length of 128 tokens.** Use another length, such as 512. It also loads some vision models as text-only, so its numbers can differ from what clients get. It is still useful for peak memory, CPU, GPU and thermal readings.
+- A prompt above the context limit gets `400` with the code `context_length_exceeded`. Only the prompt counts, not the output. The limit is the model's saved `max_context_window`, else its native length (capped by `max_context_window_policy` when set), else 32,768.
+- **oMLX slows prompt reading when memory is short.** With `prefill_priority` at its default, `context`, it reads the prompt in smaller steps as memory runs low. Other programs on the host cause this too. `final_ceiling` in `GET /health` is oMLX's memory limit at that moment.
+- **oMLX's own benchmark uploads its results to the public omlx.ai site at its default output length of 128 tokens.** Use another length, such as 512. It also loads some vision models as text-only, so its numbers can differ from what clients get. It also switches prompt reading to `speed` for its own duration, so its prompt speed can be higher than a chat request gets. It is still useful for peak memory, CPU, GPU and thermal readings.
+
+### llama-server and mlx-serve
+
+Read in the source on 2026-12-24: llama.cpp commit 9c6a37d and [mlx-serve](https://github.com/ddalcu/mlx-serve) 26.12.6. Nothing has been tried.
+
+| Need | `llama-server` | `mlx-serve` |
+|---|---|---|
+| Load | Only in router mode (started without a model): `POST /models/load`. It answers before loading is finished, so poll `GET /models`. With one model, loading is part of the program's start | `POST /v1/load-model` answers when loading is finished |
+| Unload | Router mode: `POST /models/unload?wait=1`. **It cuts off running answers** | `POST /v1/unload-model` waits for running answers, without a time limit. With `"if_idle": true` it refuses instead |
+| What is loaded | `GET /models` in router mode | `GET /v1/models` |
+| Configuration | `GET /props`. No GPU layers in it | `GET /props` |
+| Active requests | `GET /slots` | `GET /metrics.json`, only when started with `--metrics` |
+| Prompt cache off | `"cache_prompt": false` in the request | No switch in the request. Start it with `--prefix-cache-entries 0`, or begin each prompt with unique text |
+| Exact output length | `max_tokens` with `ignore_eos: true` | The same |
+| Timings | `timings` in the last chunk: `cache_n`, `prompt_n`, `predicted_n` and milliseconds | `timings` in the last chunk, with `cached_n` |
+
+- **The engines' own speeds are not comparable.** `llama-server` divides the output tokens less one by the time, oMLX and `mlx-serve` divide all of them. `prompt_n` leaves cached tokens out in `llama-server` and includes them in `mlx-serve`. Calculate speeds from token counts and ModelKnots' own times.
+- Neither reports time to first token or load time with an answer.
+- **In router mode, `GET /props?model=X` and `/slots?model=X` load the model** unless `autoload=false` is added.
+
+### Clearing the host's file cache
+
+On macOS, `purge` does it and needs root. None of the three engines has a call for it: oMLX's `ssd-cache/clear` and `hot-cache/clear` empty its own prompt cache. The later option therefore needs a privileged helper on the inference host.
 
 ### ModelHarbor
 
@@ -200,10 +258,10 @@ Reads need no admin token, though a proxy in front may ask for a login. Requests
 
 - Clients or Berth can load another model at any moment. Check what is loaded before and after each model.
 - ModelHarbor's agent may reload an idle oMLX after files change on the serving tier. Run while no other transfers are queued.
+- oMLX reports only itself. Berth can run `llama-server` and `mlx-serve` beside it, on the same GPU and memory. Berth's `GET /api/v1/state` lists its loads and requests, with the admin key.
+- **Once oMLX is behind Berth, step 1's direct calls stop working from another machine.** oMLX then listens on loopback only, and Berth unloads any model it did not load itself. Berth's documented API has no call that only loads a model: the first request does it. Berth passes the `X-oMLX-Cache` header on.
 - Requests count as real use in ModelHarbor, so every tested model looks recently used to its idle and demand rules.
 
-## Open questions for the user
+## Open question for the user
 
-1. **Prompt text.** The size is settled, the text is not. Unless the user supplies one, use a fixed public-domain text stored in this repository.
-2. **After testing a copied model (step 2):** leave it on the SSD, or move it back? A one-time move to a colder tier removes the SSD copy.
-3. **At the first release:** public or private, and which licence?
+**Prompt text.** The kind is settled, the text itself is not. The agent picks a public-domain English novel and shows the text to the user before the first run.

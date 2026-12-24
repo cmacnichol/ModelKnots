@@ -1,0 +1,22 @@
+# Private notes, local settings and results
+*.local.md
+local/
+config/modelknots.yml
+data/
+*.db
+*.sqlite3
+.env
+
+# Written by tools that run in this folder
+audit.log
+logs/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
