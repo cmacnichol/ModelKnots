@@ -10,13 +10,15 @@ from pathlib import Path
 
 from modelknots import __version__
 from modelknots.config import ProviderConfig
+from modelknots.judging import Sample, State, Verdict
 from modelknots.problems import Problem
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
 
 DEFAULT_PATH = Path("data/modelknots.db")
-LAYOUT = 1
-"""Kept in the file as `user_version`. Raise it with every change of the tables."""
+LAYOUT = 2
+"""Kept in the file as `user_version`. Raise it with every change of the tables, and add the way
+from the one before to `CHANGES`."""
 TABLES = f"""
 BEGIN;
 CREATE TABLE run (
@@ -41,27 +43,90 @@ CREATE TABLE test (
     started TEXT NOT NULL,
     ended TEXT,
     load_s REAL,
-    end_to_end_s REAL,
     error TEXT
 );
 CREATE TABLE sample (
     id INTEGER PRIMARY KEY,
     test_id INTEGER NOT NULL REFERENCES test (id),
-    first_answer INTEGER NOT NULL,
+    number INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    load_s REAL,
     first_token_s REAL NOT NULL,
     total_s REAL NOT NULL,
-    prompt_tokens INTEGER NOT NULL,
+    prompt_tokens INTEGER,
     cached_tokens INTEGER,
-    output_tokens INTEGER NOT NULL,
+    output_tokens INTEGER,
+    cache_kept_out TEXT,
     prompt_tokens_per_s REAL,
     generation_tokens_per_s REAL,
     engine_figures TEXT NOT NULL,
     reasoning TEXT NOT NULL,
-    text TEXT NOT NULL
+    text TEXT NOT NULL,
+    state TEXT NOT NULL,
+    reason TEXT
 );
 PRAGMA user_version = {LAYOUT};
 COMMIT;
 """
+"""A sample has the number 0 when it is a first answer, and `load_s` is then the load before it. A
+test has a `load_s` only for a load after which the first answer never came."""
+CHANGES = {
+    1: (
+        "ALTER TABLE sample RENAME TO old_sample",
+        """
+        CREATE TABLE sample (
+            id INTEGER PRIMARY KEY,
+            test_id INTEGER NOT NULL REFERENCES test (id),
+            number INTEGER NOT NULL,
+            attempt INTEGER NOT NULL,
+            load_s REAL,
+            first_token_s REAL NOT NULL,
+            total_s REAL NOT NULL,
+            prompt_tokens INTEGER,
+            cached_tokens INTEGER,
+            output_tokens INTEGER,
+            cache_kept_out TEXT,
+            prompt_tokens_per_s REAL,
+            generation_tokens_per_s REAL,
+            engine_figures TEXT NOT NULL,
+            reasoning TEXT NOT NULL,
+            text TEXT NOT NULL,
+            state TEXT NOT NULL,
+            reason TEXT
+        )
+        """,
+        """
+        INSERT INTO sample (
+            id, test_id, number, attempt, load_s, first_token_s, total_s, prompt_tokens,
+            cached_tokens, output_tokens, prompt_tokens_per_s, generation_tokens_per_s,
+            engine_figures, reasoning, text, state, reason
+        )
+        SELECT old.id, old.test_id,
+            CASE WHEN first_answer THEN 0
+                ELSE row_number() OVER (PARTITION BY old.test_id, first_answer ORDER BY old.id)
+            END,
+            1, CASE WHEN first_answer THEN test.load_s END, first_token_s, total_s, prompt_tokens,
+            cached_tokens, old.output_tokens, prompt_tokens_per_s, generation_tokens_per_s,
+            engine_figures, reasoning, text,
+            CASE WHEN cached_tokens > 0 OR old.output_tokens != run.output_tokens THEN 'invalid'
+                ELSE 'unverified' END,
+            CASE
+                WHEN cached_tokens > 0 THEN printf(
+                    '%,d of %,d prompt tokens came from the cache', cached_tokens, prompt_tokens)
+                WHEN old.output_tokens != run.output_tokens THEN printf(
+                    '%,d tokens came out instead of %,d', old.output_tokens, run.output_tokens)
+                ELSE 'it was stored before samples were judged' END
+        FROM old_sample AS old
+        JOIN test ON test.id = old.test_id
+        JOIN run ON run.id = test.run_id
+        """,
+        "UPDATE test SET load_s = NULL WHERE id IN (SELECT test_id FROM sample WHERE number = 0)",
+        "DROP TABLE old_sample",
+        "ALTER TABLE test DROP COLUMN end_to_end_s",
+    ),
+}
+"""What turns a file with this layout into one with the next. These stay as they are when `TABLES`
+changes."""
 
 
 @dataclass(frozen=True)
@@ -70,10 +135,19 @@ class StoredTest:
     preset: str
     ended: bool
     load_s: float | None
-    end_to_end_s: float | None
+    """Of a load after which the first answer never came."""
     error: str | None
-    first_answer: Answer | None
-    measured: tuple[Answer, ...]
+    samples: tuple[Sample, ...]
+    """In the order they were taken."""
+
+    @property
+    def first_answer(self) -> Sample | None:
+        """The last one, when it was repeated."""
+        return next((sample for sample in reversed(self.samples) if sample.is_first_answer), None)
+
+    @property
+    def measured(self) -> list[Sample]:
+        return [sample for sample in self.samples if not sample.is_first_answer]
 
 
 @dataclass(frozen=True)
@@ -102,6 +176,8 @@ class Results:
             if layout == 0 and empty and create:
                 self._db.executescript(TABLES)
                 layout = LAYOUT
+            if layout in CHANGES:
+                layout = self._convert()
         except (OSError, sqlite3.Error) as error:
             raise Problem(f"{where} cannot be used for results ({error})") from None
         if layout > LAYOUT:
@@ -109,6 +185,23 @@ class Results:
         if layout != LAYOUT:
             raise Problem(f"{where} is not a results file of ModelKnots")
         self._db.row_factory = sqlite3.Row
+
+    def _convert(self) -> int:
+        """All or nothing: when it fails, the file stays as it was."""
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            # Someone else may have converted it since.
+            layout: int = self._db.execute("PRAGMA user_version").fetchone()[0]
+            while layout in CHANGES:
+                for change in CHANGES[layout]:
+                    self._db.execute(change)
+                layout += 1
+            self._db.execute(f"PRAGMA user_version = {layout}")
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            raise
+        self._db.execute("COMMIT")
+        return layout
 
     def close(self) -> None:
         self._db.close()
@@ -139,27 +232,37 @@ class Results:
     def set_load(self, test: int, seconds: float) -> None:
         self._db.execute("UPDATE test SET load_s = ? WHERE id = ?", (seconds, test))
 
-    def set_end_to_end(self, test: int, seconds: float) -> None:
-        self._db.execute("UPDATE test SET end_to_end_s = ? WHERE id = ?", (seconds, test))
-
     def end_test(self, test: int, error: str | None) -> None:
         self._db.execute("UPDATE test SET ended = ?, error = ? WHERE id = ?", (_now(), error, test))
 
-    def add_sample(self, test: int, answer: Answer, *, first_answer: bool) -> None:
-        self._insert(
+    def add_sample(self, test: int, sample: Sample) -> int:
+        """Before it is judged, so that it is kept whatever happens."""
+        answer = sample.answer
+        return self._insert(
             "sample",
             test_id=test,
-            first_answer=first_answer,
+            number=sample.number,
+            attempt=sample.attempt,
+            load_s=sample.load_s,
             first_token_s=answer.first_token_s,
             total_s=answer.total_s,
             prompt_tokens=answer.prompt_tokens,
             cached_tokens=answer.cached_tokens,
             output_tokens=answer.output_tokens,
+            cache_kept_out=answer.cache_kept_out,
             prompt_tokens_per_s=answer.prompt_tokens_per_s,
             generation_tokens_per_s=answer.generation_tokens_per_s,
             engine_figures=json.dumps(answer.engine_figures),
             reasoning=answer.reasoning,
             text=answer.text,
+            state=sample.verdict.state,
+            reason=sample.verdict.reason,
+        )
+
+    def set_verdict(self, sample: int, verdict: Verdict) -> None:
+        self._db.execute(
+            "UPDATE sample SET state = ?, reason = ? WHERE id = ?",
+            (verdict.state, verdict.reason, sample),
         )
 
     def read(self, number: int | None) -> StoredRun:
@@ -191,10 +294,8 @@ class Results:
             preset=row["preset"],
             ended=row["ended"] is not None,
             load_s=row["load_s"],
-            end_to_end_s=row["end_to_end_s"],
             error=row["error"],
-            first_answer=next((_answer(row) for row in samples if row["first_answer"]), None),
-            measured=tuple(_answer(row) for row in samples if not row["first_answer"]),
+            samples=tuple(_sample(row) for row in samples),
         )
 
     def _insert(self, table: str, **values: object) -> int:
@@ -208,16 +309,23 @@ class Results:
             return cursor.lastrowid
 
 
-def _answer(row: sqlite3.Row) -> Answer:
-    return Answer(
-        first_token_s=row["first_token_s"],
-        total_s=row["total_s"],
-        prompt_tokens=row["prompt_tokens"],
-        cached_tokens=row["cached_tokens"],
-        output_tokens=row["output_tokens"],
-        reasoning=row["reasoning"],
-        text=row["text"],
-        engine_figures=json.loads(row["engine_figures"]),
+def _sample(row: sqlite3.Row) -> Sample:
+    return Sample(
+        number=row["number"],
+        attempt=row["attempt"],
+        load_s=row["load_s"],
+        verdict=Verdict(State(row["state"]), row["reason"]),
+        answer=Answer(
+            first_token_s=row["first_token_s"],
+            total_s=row["total_s"],
+            prompt_tokens=row["prompt_tokens"],
+            cached_tokens=row["cached_tokens"],
+            output_tokens=row["output_tokens"],
+            cache_kept_out=row["cache_kept_out"],
+            reasoning=row["reasoning"],
+            text=row["text"],
+            engine_figures=json.loads(row["engine_figures"]),
+        ),
     )
 
 

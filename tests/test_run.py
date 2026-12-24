@@ -15,28 +15,6 @@ QWEN = "Qwen3-30B-4bit"
 COMPLETE = [f"load {QWEN} with 0 loaded, 0 bytes", *[f"chat {QWEN}"] * 4, f"unload {QWEN}"]
 
 
-@pytest.fixture
-def start(run, omlx, studio, monkeypatch, tmp_path):
-    """Runs a test of `Qwen3-30B-4bit` and answers the question with this."""
-    monkeypatch.setattr(measure, "POLL_S", 0.01)
-    monkeypatch.setattr(measure, "UNLOAD_S", 3)
-    monkeypatch.setattr(measure, "BUSY_S", 3)
-    omlx.models = [Model(QWEN), Model("Gemma-4"), Model("Phi-5")]
-    (tmp_path / "prompt.txt").write_text("It was a dark night.\n", encoding="utf-8")
-
-    def start(*more: str, answer="y", model: str = QWEN):
-        start.asked = 0
-
-        def reply(question: str) -> str:
-            start.asked += 1
-            return answer() if callable(answer) else answer
-
-        monkeypatch.setattr("builtins.input", reply)
-        return run("run", "studio", model, "--prompt", "prompt.txt", *more, config=studio)
-
-    return start
-
-
 def numbers(line: str) -> list[float]:
     return [float(found.replace(",", "")) for found in re.findall(r"\d[\d,]*\.\d+", line)]
 
@@ -251,11 +229,10 @@ def test_one_failed_look_does_not_leave_the_model_loaded(start, omlx):
 def test_says_at_the_very_end_what_was_left_loaded(start, omlx, monkeypatch):
     monkeypatch.setattr(measure, "BUSY_S", 0.05)
 
-    def meanwhile(number: int) -> None:
-        if number == 4:
-            omlx.models[1].loaded, omlx.models[1].running = True, 1
+    def meanwhile() -> None:
+        omlx.models[1].loaded, omlx.models[1].running = True, 1
 
-    omlx.on_chat = meanwhile
+    omlx.on_unload = meanwhile
 
     result = start()
 
@@ -264,18 +241,18 @@ def test_says_at_the_very_end_what_was_left_loaded(start, omlx, monkeypatch):
 
 
 def test_waits_at_the_end_for_a_model_that_answers_someone_else(start, omlx):
-    answered = []
+    looks = []
 
-    def meanwhile(number: int) -> None:
-        if number == 4:
-            omlx.models[1].loaded, omlx.models[1].running = True, 1
-            omlx.on_unload = finished
+    def meanwhile() -> None:
+        omlx.models[1].loaded, omlx.models[1].running = True, 1
+        omlx.on_unload, omlx.on_request = None, finishes
 
-    def finished() -> None:
-        answered.append(omlx.models[1].running)
-        omlx.models[1].running = 0
+    def finishes(path: str) -> None:
+        looks.append(path)
+        if looks.count("/admin/api/activity") == 3:
+            omlx.models[1].running = 0
 
-    omlx.on_chat = meanwhile
+    omlx.on_unload = meanwhile
 
     result = start()
 
@@ -329,6 +306,7 @@ def test_times_come_from_its_own_clock_and_add_up_to_end_to_end(start, omlx, run
 
 def test_speeds_are_calculated_and_the_engines_own_stand_beside_them(start, omlx, run):
     omlx.reads_s, omlx.writes_s = 0.2, 0.4
+    omlx.figures = {"prompt_tokens_per_second": 4321.0, "generation_tokens_per_second": 87.6}
 
     start()
 
@@ -346,6 +324,7 @@ def test_shows_the_first_answer_apart_from_the_median_and_spread(start, omlx, ru
     reading = iter([0.1, 0.5, 0.2, 0])
     omlx.reads_s = 0.8
     omlx.on_chat = lambda number: setattr(omlx, "reads_s", next(reading))
+    omlx.figures = {"time_to_first_token": 7.5}
 
     start()
 

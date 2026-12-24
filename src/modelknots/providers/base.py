@@ -30,7 +30,7 @@ class Active:
     waiting: int
     """An engine may count none here for a model that is still loading."""
     preparing: bool
-    """In use by a request that the engine does not count yet."""
+    """In use while the engine counts no request: one is about to begin or has just ended."""
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,14 @@ class Snapshot:
         answering = [active.model for active in self.active]
         loading = [model.id for model in self.models if model.loading]
         return list(dict.fromkeys(answering + loading))
+
+    def loaded(self) -> list[str]:
+        return [model.id for model in self.models if model.loaded]
+
+    def beside(self, tested: str) -> list[str]:
+        """The other models that are in memory or in use."""
+        there = dict.fromkeys(self.loaded() + self.busy())
+        return [model for model in there if model != tested]
 
 
 @dataclass(frozen=True)
@@ -71,17 +79,24 @@ class Answer:
     """Until the first text, whether it is reasoning or the answer."""
     total_s: float
     """Until the last token."""
-    prompt_tokens: int
+    prompt_tokens: int | None
     cached_tokens: int | None
-    output_tokens: int
+    output_tokens: int | None
+    """Each of these is None when the engine does not tell. It is never estimated."""
+    cache_kept_out: str | None
+    """What kept the prompt cache out: the engine's switch by its name, or a unique first line. None
+    only in results from before this was recorded."""
     reasoning: str
     text: str
     engine_figures: dict[str, float]
     """What the engine itself says, as far as it does: `first_token_s`, `prompt_tokens_per_s`,
-    `generation_tokens_per_s`, `total_s` and `load_s`."""
+    `generation_tokens_per_s` and `total_s`. `load_s` is there only when the engine had to load the
+    model within this request."""
 
     @property
     def prompt_tokens_per_s(self) -> float | None:
+        if self.prompt_tokens is None:
+            return None
         read = self.prompt_tokens - (self.cached_tokens or 0)
         return read / self.first_token_s if self.first_token_s > 0 else None
 
@@ -90,8 +105,15 @@ class Answer:
         return self.total_s - self.first_token_s
 
     @property
+    def engine_generation_s(self) -> float | None:
+        first, total = (self.engine_figures.get(name) for name in ("first_token_s", "total_s"))
+        return None if first is None or total is None else total - first
+
+    @property
     def generation_tokens_per_s(self) -> float | None:
         """Without the first token, which is out when this time begins."""
+        if self.output_tokens is None:
+            return None
         more = self.output_tokens - 1
         return more / self.generation_s if more > 0 and self.generation_s > 0 else None
 

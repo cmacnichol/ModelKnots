@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
+from os.path import commonprefix
 from socketserver import ThreadingTCPServer
 from typing import Any
 from urllib.parse import unquote
@@ -99,14 +100,18 @@ class FakeOmlx:
     """What follows each token of the answer."""
     reasoning_tokens: int = 1
     """How many of the tokens are reasoning, which come first."""
-    figures: dict[str, float] = field(
-        default_factory=lambda: {
-            "time_to_first_token": 7.5,
-            "prompt_tokens_per_second": 4321.0,
-            "generation_tokens_per_second": 87.6,
-        }
-    )
-    """Its own figures, which here have nothing to do with the times it really takes."""
+    figures: dict[str, float] = field(default_factory=dict)
+    """Its own figures where they should differ from the times it really takes."""
+    digits: int = 2
+    """How far it rounds the times it reports."""
+    ignores_switch: bool = False
+    """Uses its prompt cache although a request says not to."""
+    stops_at: dict[int, int] = field(default_factory=dict)
+    """For the number of a request, how many tokens come out whatever it asked for."""
+    leaves_out: set[str] = field(default_factory=set)
+    """Fields missing in `usage`, or `usage` itself."""
+    lingers_s: float = 0
+    """How long a model stays in use after its answer is out. The request is not counted then."""
     on_health: Callable[[], None] | None = None
     """Called after it has said what is in memory."""
     on_unload: Callable[[], None] | None = None
@@ -120,6 +125,8 @@ class FakeOmlx:
     log: list[str] = field(default_factory=list)
     """Loads, unloads and chats in order, with what was in memory at a load."""
     port: int = 0
+    prompts: list[str] = field(default_factory=list)
+    """What is in its prompt cache."""
 
     @property
     def address(self) -> str:
@@ -256,6 +263,14 @@ class FakeOmlx:
         threading.Thread(target=go, daemon=True).start()
         return 202, "Aborting active requests before unloading"
 
+    def _cached(self, prompt: str, switched_off: bool) -> int:
+        """Whole blocks of 256 tokens from the beginning, like the real one."""
+        if switched_off and not self.ignores_switch:
+            return 0
+        known = max((len(commonprefix([prompt, old])) for old in self.prompts), default=0)
+        self.prompts.append(prompt)
+        return int(self.prompt_tokens * known / len(prompt)) // 256 * 256
+
     def _chat(self, request: BaseHTTPRequestHandler, sent: dict[str, Any]) -> None:
         self.chats.append(sent | {"headers": dict(request.headers)})
         number = len(self.chats)
@@ -283,13 +298,19 @@ class FakeOmlx:
         def delta(finish: str | None = None, **text: str) -> None:
             send(choices=[{"index": 0, "delta": text, "finish_reason": finish}])
 
+        cached = self._cached(
+            sent["messages"][0]["content"], request.headers.get("X-oMLX-Cache") == "off"
+        )
         model.running += 1
+        counted = True
+        began = time.perf_counter()
         try:
             request.wfile.write(b": keep-alive\n\n")
             delta(role="assistant", content="")  # a keepalive, not a token
             delta(role="assistant")
             time.sleep(self.reads_s)
-            count = sent["max_tokens"]
+            first = time.perf_counter() - began
+            count = self.stops_at.get(number, sent["max_tokens"])
             for token in range(count):
                 reasons = token < self.reasoning_tokens
                 kind = "reasoning_content" if reasons else "content"
@@ -305,17 +326,30 @@ class FakeOmlx:
                         request.wfile.write(b"data: [DONE]\n\n")
                     return
             delta(finish="length")
+            total = time.perf_counter() - began
             usage = {
                 "prompt_tokens": self.prompt_tokens,
                 "completion_tokens": count,
-                "prompt_tokens_details": {"cached_tokens": 0},
-            }
-            send(choices=[], usage=usage | self.figures)
+                "prompt_tokens_details": {"cached_tokens": cached},
+                "time_to_first_token": round(first, self.digits),
+                "total_time": round(total, self.digits),
+            } | self.figures
+            # It takes a request out of the count before it says that the answer is complete.
+            model.running -= 1
+            counted = False
+            if self.lingers_s:
+                model.preparing = True
+            if "usage" not in self.leaves_out:
+                kept = {name: usage[name] for name in usage if name not in self.leaves_out}
+                send(choices=[], usage=kept)
             request.wfile.write(b"data: [DONE]\n\n")
+            if self.lingers_s:
+                time.sleep(self.lingers_s)
+                model.preparing = False
         except ConnectionError:
             pass  # the client has left
         finally:
-            model.running -= 1
+            model.running -= counted
 
     def _activity(self) -> dict[str, Any]:
         in_memory = [model for model in self.models if model.loaded or model.loading]

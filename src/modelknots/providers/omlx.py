@@ -37,6 +37,9 @@ OCR_TYPES = {
 }
 """`OCR_MODEL_TYPES` in its source. It lacks some, so the name counts too."""
 
+CACHE_SWITCH = {"X-oMLX-Cache": "off"}
+"""Neither reads nor writes its prompt cache."""
+
 FIGURES = {
     "time_to_first_token": "first_token_s",
     "prompt_tokens_per_second": "prompt_tokens_per_s",
@@ -83,13 +86,15 @@ class Omlx:
             prompt,
             output_tokens,
             extra={"ignore_eos": True},
-            headers={"X-oMLX-Cache": "off"},
-            figures=lambda chunk: {
-                name: float(chunk["usage"][own])
-                for own, name in FIGURES.items()
-                if chunk["usage"].get(own) is not None
-            },
+            headers=CACHE_SWITCH,
+            cache_switch=", ".join(f"{name}: {value}" for name, value in CACHE_SWITCH.items()),
+            figures=_figures,
         )
+
+
+def _figures(chunk: dict[str, Any]) -> dict[str, float]:
+    usage = chunk.get("usage") or {}
+    return {name: float(usage[own]) for own, name in FIGURES.items() if usage.get(own) is not None}
 
 
 def _path(model: str, action: str) -> str:

@@ -121,6 +121,7 @@ def _run(arguments: argparse.Namespace) -> int:
           f"a first answer and {measure.SAMPLES} samples")
     print(f"Unloads   {', '.join(loaded) or 'nothing, no model is loaded'}")
     print("\nEverything is unloaded before the test and after it. Nothing is loaded again.")
+    print("A model that someone else loads during the test is unloaded too, once it is idle.")
     if not _confirmed():
         print("Nothing was started.")
         return 1

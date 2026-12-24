@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It will also stor
 
 ## Status
 
-**Early.** It can test one model at a time and store the result. It does not store the configuration or compare results yet, and it has been tried with one model on a real oMLX (0.8.9). Everything else is tested with a simulated one. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test one model at a time, judge its samples and store the result. It does not store the configuration or compare results yet, and it has been tried with one model on a real oMLX (0.8.9). Everything else is tested with a simulated one. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -63,7 +63,7 @@ Behind each chat model are its presets. With oMLX these are the default and the 
 
 ## Testing a model
 
-**A test unloads every model of the provider, before and after, and loads nothing again.** ModelKnots says what it will unload and asks first. It does not start while a request is active, and looks for new requests right before each unload.
+**A test unloads every model of the provider, before and after, and loads nothing again.** ModelKnots says what it will unload and asks first. It does not start while a request is active, and looks for new requests right before each unload. A model that someone else loads during the test is unloaded too, once it is idle.
 
 ```powershell
 uv run modelknots run studio gemma-4-26B-A4B-it-QAT-MLX-4bit --prompt prompts/three-men-in-a-boat.txt
@@ -78,25 +78,44 @@ uv run modelknots show
 ```
 
 ```text
-Run       1, 2026-12-24 16:21
+Run       1, 2026-12-24 16:43
 Engine    oMLX 0.8.9, through studio
 Prompt    three-men-in-a-boat.txt, 512 tokens out, sha256 816cce51175c
 
-Model     gemma-4-26B-A4B-it-QAT-MLX-4bit, default preset
-Tokens    16,050 in, 512 out
+Model     Qwen3-30B-4bit, default preset
+Tokens    15,760 in, 512 out
+Cache     kept out with X-oMLX-Cache: off
+Samples   3 valid, 1 invalid
+  Sample 2, attempt 1: invalid, Gemma-4 was in memory or in use at the same time
 
-End to end             14.24 s
-  Load                 4.33 s
-  Time to first token  4.00 s
-  Generation           5.92 s  longest
+End to end             3.06 s
+  Load                 1.50 s  longest
+  Time to first token  0.60 s
+  Generation           0.96 s
 
                          First answer    Median of 3        Lowest to highest    oMLX's median
-Prompt tokens/s               4,014.8        4,674.9       4,650.4 to 4,717.9          4,766.2
-Generation tokens/s              86.3           89.3             83.3 to 89.6             89.8
-Time to first token            4.00 s         3.43 s         3.40 s to 3.45 s           3.37 s
+Prompt tokens/s              26,148.2       26,153.0     26,151.3 to 26,167.6         26,690.0
+Generation tokens/s             533.8          535.5           529.4 to 536.1            568.0
+Time to first token            0.60 s         0.60 s         0.60 s to 0.60 s           0.60 s
 ```
 
-This is a real result, from a Mac on the local network. All times are ModelKnots' own, and the speeds are calculated from them and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote.
+These numbers come from the simulated oMLX. All times are ModelKnots' own, and the speeds are calculated from them and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote.
+
+### Which samples count
+
+ModelKnots looks for other models and requests before and after each sample, and judges the sample:
+
+| | When |
+|---|---|
+| Valid | No token came from the prompt cache, the answer has exactly the length asked for, and nothing else was in memory or in use |
+| Invalid | One of these is known to be wrong, or the engine had to load the model within the sample. The reason is stored with it |
+| Unverified | Nothing is known to be wrong, but one of these could not be confirmed |
+
+A sample that someone else disturbed is repeated once, and both attempts are stored. Before that, ModelKnots waits up to 5 minutes for the other answer to end and unloads the other model. A disturbed first answer is repeated together with its load. If the model being tested was itself unloaded meanwhile, it is loaded again and answers once without being measured, because a model is slower directly after a load.
+
+The median and the range are made of the valid samples. If there are none, the unverified ones are used and the result says so. A request that begins and ends within one sample is not noticed when it goes to the model being tested.
+
+The result has a warning when ModelKnots' time for the generation or the whole answer is more than 2% away from the engine's own. For the time to the first token, the two must also be more than 0.1 s apart, because oMLX starts its clock only after it has made the prompt ready.
 
 ## Development
 

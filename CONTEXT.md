@@ -26,7 +26,7 @@ One model with one preset in a run, with the configuration it had at that moment
 _Avoid_: "run" for this
 
 **Sample**:
-One timed request within a test. It is **valid**, **invalid** with a reason, or **unverified** when the provider cannot confirm that the prompt cache was unused or how many tokens came out.
+One timed request within a test. It is **valid**, **invalid** with a reason, or **unverified** when nobody can confirm that the prompt cache was unused, how many tokens came out or that nothing else was in use. A sample that someone else disturbed is repeated once, as a second **attempt**.
 _Avoid_: measurement, iteration
 
 **First answer**:

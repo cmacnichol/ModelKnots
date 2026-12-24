@@ -1,6 +1,6 @@
 # ModelKnots handoff
 
-Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> <model>` with `modelknots show`, which test one model and show the stored result ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). Both commands worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else is tested with a simulated oMLX only. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
+Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> <model>` with `modelknots show`, which test one model and show the stored result ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). Each sample is judged valid, invalid or unverified ([issue 5](https://github.com/cmacnichol/ModelKnots/issues/5)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). Both commands worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else, the judging included, is tested with a simulated oMLX only. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
 
 ## Goal
 
@@ -63,10 +63,10 @@ Made by the user on 2026-12-24:
 | What the user chooses defines a series | Provider, model, preset, prompt and output length. A new engine version or revision, or an edited setting, is a marked change within it |
 | One provider per run | With any number of models and presets. Without a choice, every chat model with its default preset |
 | One English prose prompt | [three-men-in-a-boat.txt](prompts/three-men-in-a-boat.txt), approved by the user on 2026-12-24: a public-domain text that ends with a task needing far more than 512 tokens to answer. Its source and token counts are in [prompts/README.md](prompts/README.md). Never edit it, because that starts a new series. An answer forced past its natural end tends to repeat, and drafting would look too fast. A code prompt can follow later as its own series |
-| Answers that began after the confirmation are never cut off | Wait up to 5 minutes for them to end, then skip the model and record why. Repeat an affected sample once |
+| Answers that began after the confirmation are never cut off | Wait up to 5 minutes for them to end, then skip the model and record why. Repeat an affected sample once. Before the repetition, wait for the other answer to end and unload the other model. Repeat a first answer together with its load |
 | Look at the whole host where possible | With Berth's address and admin key configured, do not start while it has active requests, and record what it has loaded. Record the engine's memory limit before each test |
 | Nothing is reloaded after a run | The engine or Berth loads models again as they are needed |
-| ModelKnots' own clock is the official one | It works the same for every engine. Store the engine's figures beside it and warn when they differ by more than 2% |
+| ModelKnots' own clock is the official one | It works the same for every engine. Store the engine's figures beside it and warn when the times for the generation or the whole answer differ by more than 2%. For the time to the first token they must also differ by more than 0.1 s, because oMLX starts its clock later. Times are compared and not speeds, since engines count the tokens of a speed differently |
 | OCR models are skipped unless named | A long text prompt says little about them |
 | Prompt cache kept out | The engine's own switch, else a short unique line at the start of each prompt. Record which |
 | Providers in a file, results in SQLite | `config/modelknots.yml` and `data/modelknots.db`, both kept out of Git. No keys in either, only the names of environment variables |
@@ -122,7 +122,7 @@ A load or a sample that takes longer than 10 minutes is stopped and stored as fa
 | Model as tested | Model ID at the provider, preset, engine type and version, folder, size, format, alias, source repository, exact revision, quantization |
 | Configuration | The settings below as JSON, and a fingerprint of those that affect speed |
 | Load | Origin, seconds and who measured them, bytes per second, whether it came from memory, memory used, the engine's memory limit, error. For a copied model also source tier, its role, copy seconds and bytes |
-| Sample | First answer or measured, prompt, cached and output tokens, time to first token, prompt and generation tokens per second, total time, the engine's own figures, how the prompt cache was kept out, the answer's text, valid, invalid or unverified with the reason |
+| Sample | First answer or measured, which attempt, the load before a first answer, prompt, cached and output tokens, time to first token, prompt and generation tokens per second, total time, the engine's own figures, how the prompt cache was kept out, the answer's text, valid, invalid or unverified with the reason |
 | End to end | Total seconds and its parts |
 
 **Origin** is one of:
@@ -145,7 +145,10 @@ Record "nothing saved for this model" as such; it is different from "could not b
 
 **Rules for a valid result:**
 
-- Cached tokens are 0, output tokens equal the number asked for, and no other model or request was active. When the provider cannot confirm the first two, the sample is unverified.
+- Cached tokens are 0, output tokens equal the number asked for, and no other model was in memory and no other request active, before or after the sample. What cannot be confirmed makes the sample unverified. The median uses the valid samples, or the unverified ones when there are no valid ones.
+- A load within a sample makes it invalid too, and counts as a disturbance.
+- When the tested model was unloaded meanwhile, it is loaded again and answers once without being measured, because a model is slower directly after a load. If it is gone again after that, the test ends with an error.
+- A request to the tested model that begins and ends within one sample is not noticed.
 - Switch the prompt cache off with the engine's own switch. Where there is none, begin each prompt with a short unique line.
 - Models are tested as configured. ModelKnots changes no engine settings.
 - Prompt speed is the tokens read (without cached ones) by the time to the first token. Generation speed is the output tokens **after the first** by the time from the first token to the last.
@@ -202,7 +205,7 @@ Read in the source and API schema of **0.8.9**, the version running on 2026-12-2
 | Active requests | `GET /admin/api/activity`, main key: `active_requests` and `waiting_requests` for each of `active_models.models`. **It counts none for a model that is still loading**, so take a model with `is_loading` in the model list as busy too. Nor does it count a request whose prompt is still being made ready: `idle_seconds` is then exactly 0 | Only without any request |
 | Load | `POST /v1/models/{id}/load` answers when loading is finished. For a loaded model it answers at once with `Already loaded`, so unload first and treat that answer as an error. `507` means there is not enough memory | Yes, for a model that was not loaded |
 | Unload | `POST /v1/models/{id}/unload`. **It aborts requests the model is answering.** `202` means it is still unloading, `400` that the model is not loaded, `409` that it is still loading | Yes, for idle models |
-| Timings | `POST /v1/chat/completions`, streamed with `stream_options: {"include_usage": true}`. The last `usage` has `time_to_first_token`, `prompt_tokens_per_second`, `generation_tokens_per_second` and `prompt_tokens_details.cached_tokens` | Yes |
+| Timings | `POST /v1/chat/completions`, streamed with `stream_options: {"include_usage": true}`. The last `usage` has `time_to_first_token`, `total_time`, `prompt_tokens_per_second`, `generation_tokens_per_second` and `prompt_tokens_details.cached_tokens` | Yes |
 | Exact output length | `max_tokens` with `ignore_eos: true` | Yes, 512 of 512. No answer ended early, so `ignore_eos` had nothing to prevent |
 | Prompt cache off | Header `X-oMLX-Cache: off` neither reads nor writes the prefix cache | Yes. The same prompt four times gave 0 cached tokens each time |
 | Named settings for one model | A user can save profiles for a model in oMLX and expose one as a model of its own, `<model>:<profile>`, where the second part is the profile's `api_name`, else its `name`. `exposed_profiles` in the model list holds them. A request to that name loads the model with the profile's settings, drafting included, and leaves the model's saved settings alone. The load call above does not know these names, so the first request does the loading. Applying a profile, in contrast, overwrites the model's saved settings | No |
@@ -216,12 +219,14 @@ Pitfalls:
 - **Small packets can arrive up to 46 ms late on Windows.** The network took 0.7 ms, but a small answer in two packets took 47 ms: the second one seems to wait until Windows acknowledges the first. In the trial, generation speeds were 0.04 to 0.9% below oMLX's own. Another computer may delay less, so compare only results measured from the same one.
 - Temperature 0 in the request overrides the temperature saved for the model: with 1.0 saved, four answers were identical.
 - An error during an answer comes inside the stream, with status `200`: a chunk with `error` instead of `choices`.
+- A finished request leaves the count before `[DONE]` is sent, so a request that is counted after an answer is someone else's. The model itself stays in use (`idle_seconds` is 0) for a moment longer. So look again for up to half a second when that is all there is.
 - When a client leaves, oMLX may take 2 seconds to notice and go on answering until then.
 - After 8 wrong keys from one computer, oMLX answers it `429` for 30 seconds, later 300, even with the right key.
 - **oMLX takes some OCR and image models for chat models.** It has no type for either. Its source has a list of OCR model types (`OCR_MODEL_TYPES`), without Ovis for example. ModelKnots uses that list, then the model's name.
 - With its document converter switched on, `GET /admin/api/models` also lists `markitdown`, which always says it is loaded. It is not a model and not counted in `GET /health`.
 - **The global settings response contains secrets**: `auth.sub_keys` and a web search API key. Pick the sections to save; never store the whole response.
 - `usage.model_load_duration` is missing for loads of 1 second or less, so time the load call.
+- A request for another preset can make oMLX load the same model again with other settings, and the next request loads it back. The model list shows it as loaded all the time. Only `model_load_duration` tells.
 - macOS may keep recently read files in memory, so a model used shortly before can load faster than from the SSD. Record whether it was in memory when the run began, and show that beside its load time.
 - With `force_sampling` on, for the model or engine-wide, oMLX uses its saved temperature and not the request's. Mark such a result, since it is not a temperature 0 run.
 - A prompt above the context limit gets `400` with the code `context_length_exceeded`. Only the prompt counts, not the output. The limit is the model's saved `max_context_window`, else its native length (capped by `max_context_window_policy` when set), else 32,768.

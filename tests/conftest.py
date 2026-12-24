@@ -3,8 +3,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from fake_omlx import FakeOmlx
+from fake_omlx import FakeOmlx, Model
 
+from modelknots import measure
 from modelknots.cli import main
 
 KEY_ENV = "MODELKNOTS_TEST_KEY"
@@ -59,3 +60,25 @@ providers:
     address: {omlx.address}
     key_env: {KEY_ENV}
 """
+
+
+@pytest.fixture
+def start(run, omlx, studio, monkeypatch, tmp_path):
+    """Runs a test of `Qwen3-30B-4bit` and answers the question with this."""
+    monkeypatch.setattr(measure, "POLL_S", 0.01)
+    monkeypatch.setattr(measure, "UNLOAD_S", 3)
+    monkeypatch.setattr(measure, "BUSY_S", 3)
+    omlx.models = [Model("Qwen3-30B-4bit"), Model("Gemma-4"), Model("Phi-5")]
+    (tmp_path / "prompt.txt").write_text("It was a dark night.\n", encoding="utf-8")
+
+    def start(*more: str, answer="y", model: str = "Qwen3-30B-4bit"):
+        start.asked = 0
+
+        def reply(question: str) -> str:
+            start.asked += 1
+            return answer() if callable(answer) else answer
+
+        monkeypatch.setattr("builtins.input", reply)
+        return run("run", "studio", model, "--prompt", "prompt.txt", *more, config=studio)
+
+    return start

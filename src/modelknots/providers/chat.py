@@ -4,12 +4,14 @@ import json
 import time
 from collections.abc import Callable
 from typing import Any
+from uuid import uuid4
 
 from modelknots.problems import Problem
 from modelknots.providers.base import Answer
 from modelknots.providers.http import Api, message
 
 PATH = "/v1/chat/completions"
+UNIQUE_LINE = "a unique first line"
 
 
 def ask(
@@ -20,10 +22,15 @@ def ask(
     *,
     extra: dict[str, Any],
     headers: dict[str, str],
+    cache_switch: str | None,
     figures: Callable[[dict[str, Any]], dict[str, float]],
 ) -> Answer:
-    """`extra` is what this engine needs in the request beside the usual. `figures` takes the
-    engine's own times and speeds from the chunk with the token counts."""
+    """`extra` is what this engine needs in the request beside the usual. `cache_switch` names what
+    in `extra` or `headers` keeps its prompt cache out. An engine without such a switch gets a
+    prompt that begins like no other. `figures` takes the engine's own times and speeds from the
+    chunk with the token counts."""
+    if not cache_switch:
+        prompt = f"{uuid4().hex}\n{prompt}"
     body = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -34,7 +41,8 @@ def ask(
     } | extra
     first: float | None = None
     ended: float | None = None
-    counted: dict[str, Any] | None = None
+    counted: dict[str, Any] = {}
+    done = False
     parts: dict[str, list[str]] = {"reasoning_content": [], "content": []}
 
     started = time.perf_counter()
@@ -45,6 +53,7 @@ def ask(
                 continue  # a comment that only keeps the connection open
             data = line.removeprefix("data:").strip()
             if data == "[DONE]":
+                done = True
                 break
             chunk = json.loads(data)
             if chunk.get("error"):
@@ -59,16 +68,21 @@ def ask(
                         first = first or now
                 if choice.get("finish_reason"):
                     ended = now
-        if first is None or ended is None or counted is None:
+        if first is None or ended is None or not (counted or done):
             raise Problem(f"the answer of {model} broke off before its end")
-        usage = counted["usage"]
+        usage = counted.get("usage") or {}
         return Answer(
             first_token_s=first - started,
             total_s=ended - started,
-            prompt_tokens=int(usage["prompt_tokens"]),
-            cached_tokens=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
-            output_tokens=int(usage["completion_tokens"]),
+            prompt_tokens=_count(usage.get("prompt_tokens")),
+            cached_tokens=_count((usage.get("prompt_tokens_details") or {}).get("cached_tokens")),
+            output_tokens=_count(usage.get("completion_tokens")),
+            cache_kept_out=cache_switch or UNIQUE_LINE,
             reasoning="".join(parts["reasoning_content"]),
             text="".join(parts["content"]),
             engine_figures=figures(counted),
         )
+
+
+def _count(value: Any) -> int | None:
+    return None if value is None else int(value)
