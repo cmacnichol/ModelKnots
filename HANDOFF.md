@@ -1,6 +1,6 @@
 # ModelKnots handoff
 
-Updated 2026-12-24. The design questions are answered. Built so far, and tested with a simulated oMLX only: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> <model>` with `modelknots show`, which test one model and show the stored result ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
+Updated 2026-12-24. The design questions are answered. Built so far, and tested with a simulated oMLX only: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> <model>` with `modelknots show`, which test one model and show the stored result ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). Next is a trial on the real oMLX ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)), which needs the user's go-ahead directly before it. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
 
 ## Goal
 
@@ -62,7 +62,7 @@ Made by the user on 2026-12-24:
 | What a provider cannot do is not measured | Store the part as not measured and never estimate it. The end-to-end total stays exact. A sample whose cached tokens or output length cannot be confirmed is unverified, beside valid and invalid. Berth's load time is not measured until it has a load command ([Berth #103](https://github.com/cmacnichol/Berth/issues/103)) |
 | What the user chooses defines a series | Provider, model, preset, prompt and output length. A new engine version or revision, or an edited setting, is a marked change within it |
 | One provider per run | With any number of models and presets. Without a choice, every chat model with its default preset |
-| One English prose prompt | A public-domain text that ends with a task needing far more than 512 tokens to answer. An answer forced past its natural end tends to repeat, and drafting would look too fast. A code prompt can follow later as its own series |
+| One English prose prompt | [three-men-in-a-boat.txt](prompts/three-men-in-a-boat.txt), approved by the user on 2026-12-24: a public-domain text that ends with a task needing far more than 512 tokens to answer. Its source and token counts are in [prompts/README.md](prompts/README.md). Never edit it, because that starts a new series. An answer forced past its natural end tends to repeat, and drafting would look too fast. A code prompt can follow later as its own series |
 | Answers that began after the confirmation are never cut off | Wait up to 5 minutes for them to end, then skip the model and record why. Repeat an affected sample once |
 | Look at the whole host where possible | With Berth's address and admin key configured, do not start while it has active requests, and record what it has loaded. Record the engine's memory limit before each test |
 | Nothing is reloaded after a run | The engine or Berth loads models again as they are needed |
@@ -271,7 +271,3 @@ Reads need no admin token, though a proxy in front may ask for a login. Requests
 - oMLX reports only itself. Berth can run `llama-server` and `mlx-serve` beside it, on the same GPU and memory. Berth's `GET /api/v1/state` lists its loads and requests, with the admin key.
 - **Once oMLX is behind Berth, step 1's direct calls stop working from another machine.** oMLX then listens on loopback only, and Berth unloads any model it did not load itself. Berth's documented API has no call that only loads a model: the first request does it. Berth passes the `X-oMLX-Cache` header on.
 - Requests count as real use in ModelHarbor, so every tested model looks recently used to its idle and demand rules.
-
-## Open question for the user
-
-**Prompt text.** The kind is settled, the text itself is not. The agent picks a public-domain English novel and shows the text to the user before the first run.
