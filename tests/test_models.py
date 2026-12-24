@@ -142,6 +142,14 @@ def test_shows_the_active_requests_by_model(run, omlx, studio):
     )
 
 
+def test_shows_a_request_that_is_still_being_prepared(run, omlx, studio):
+    omlx.models = [Model("Qwen3-30B-4bit", loaded=True, preparing=True)]
+
+    result = run("models", "studio", config=studio)
+
+    assert result.line("Active") == "Active Qwen3-30B-4bit (preparing a request)"
+
+
 def test_says_when_no_request_is_active(run, omlx, studio):
     omlx.models = [Model("Qwen3-30B-4bit", loaded=True)]
 

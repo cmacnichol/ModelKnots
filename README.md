@@ -2,11 +2,11 @@
 
 # ModelKnots
 
-ModelKnots will record the end-to-end performance of local models, together with the configuration each was tested with, and compare results over time. The name comes from knots, the measure of a ship's speed.
+ModelKnots records the end-to-end performance of local models. It will also store the configuration each was tested with and compare results over time. The name comes from knots, the measure of a ship's speed.
 
 ## Status
 
-**Early: it does not measure anything yet.** The one command so far shows what a provider offers and has loaded. It has been tested with a simulated oMLX only. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test one model at a time and store the result. It does not store the configuration or compare results yet, and it has been tested with a simulated oMLX only. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -60,6 +60,43 @@ Skipped
 ```
 
 Behind each chat model are its presets. With oMLX these are the default and the profiles exposed as models. An exposed profile that is itself called `default` is listed as `profile:default`. oMLX takes some OCR and image models for chat models, so ModelKnots also looks at the name.
+
+## Testing a model
+
+**A test unloads every model of the provider, before and after, and loads nothing again.** ModelKnots says what it will unload and asks first. It does not start while a request is active, and looks for new requests right before each unload.
+
+```powershell
+uv run modelknots run studio Qwen3-30B-4bit --prompt prompt.txt
+```
+
+It loads the model, sends the prompt for a first answer, then sends it three more times. Every answer is 512 tokens long unless `--output-tokens` says otherwise. The prompt can be any text file.
+
+The result goes into `data/modelknots.db`, a SQLite file that Git ignores, or into the file given with `--results`. A test that fails or is interrupted is stored too, with its error. If a client is still using a model at the end, ModelKnots waits up to 5 minutes, then leaves that model loaded and says so. Show the latest run, or another one by its number:
+
+```powershell
+uv run modelknots show
+```
+
+```text
+Run       1, 2026-12-24 15:27
+Engine    oMLX 0.8.9, through studio
+Prompt    prompt.txt, 512 tokens out, sha256 3d07b758d688
+
+Model     Qwen3-30B-4bit, default preset
+Tokens    16,012 in, 512 out
+
+End to end             3.03 s
+  Load                 1.50 s  longest
+  Time to first token  0.60 s
+  Generation           0.92 s
+
+                         First answer    Median of 3        Lowest to highest    oMLX's median
+Prompt tokens/s              26,619.2       26,590.2     26,581.9 to 26,602.2         26,690.0
+Generation tokens/s             552.5          556.2           554.1 to 556.3            568.0
+Time to first token            0.60 s         0.60 s         0.60 s to 0.60 s           0.60 s
+```
+
+These numbers come from the simulated oMLX. All times are ModelKnots' own, and the speeds are calculated from them and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote.
 
 ## Development
 

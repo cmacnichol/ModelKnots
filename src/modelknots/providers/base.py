@@ -13,6 +13,8 @@ class Model:
     id: str
     presets: tuple[str, ...]
     """The default one first."""
+    can_chat: bool
+    """Off when the engine itself says it is something else, so that a test could only fail."""
     skip_reason: str | None
     """Why it is left out unless named, or None for a chat model."""
     loaded: bool
@@ -27,6 +29,8 @@ class Active:
     running: int
     waiting: int
     """An engine may count none here for a model that is still loading."""
+    preparing: bool
+    """In use by a request that the engine does not count yet."""
 
 
 @dataclass(frozen=True)
@@ -37,12 +41,85 @@ class Snapshot:
     version: str | None
     models: tuple[Model, ...]
     active: tuple[Active, ...]
+    """Read last, since unloading a model cuts off its answers."""
+
+    def busy(self) -> list[str]:
+        """The models that answer a request, or that are loading and so may have one waiting."""
+        answering = [active.model for active in self.active]
+        loading = [model.id for model in self.models if model.loading]
+        return list(dict.fromkeys(answering + loading))
+
+
+@dataclass(frozen=True)
+class Memory:
+    """What the provider has in memory."""
+
+    models: int
+    bytes: int | None
+    """None when the provider does not tell."""
+
+    @property
+    def is_free(self) -> bool:
+        return not self.models and not self.bytes
+
+
+@dataclass(frozen=True)
+class Answer:
+    """One finished answer, with the times on ModelKnots' own clock."""
+
+    first_token_s: float
+    """Until the first text, whether it is reasoning or the answer."""
+    total_s: float
+    """Until the last token."""
+    prompt_tokens: int
+    cached_tokens: int | None
+    output_tokens: int
+    reasoning: str
+    text: str
+    engine_figures: dict[str, float]
+    """What the engine itself says, as far as it does: `first_token_s`, `prompt_tokens_per_s`,
+    `generation_tokens_per_s`, `total_s` and `load_s`."""
+
+    @property
+    def prompt_tokens_per_s(self) -> float | None:
+        read = self.prompt_tokens - (self.cached_tokens or 0)
+        return read / self.first_token_s if self.first_token_s > 0 else None
+
+    @property
+    def generation_s(self) -> float:
+        return self.total_s - self.first_token_s
+
+    @property
+    def generation_tokens_per_s(self) -> float | None:
+        """Without the first token, which is out when this time begins."""
+        more = self.output_tokens - 1
+        return more / self.generation_s if more > 0 and self.generation_s > 0 else None
 
 
 class Provider(Protocol):
     def look(self) -> Snapshot:
         """Reads only: it loads nothing and changes nothing."""
         ...
+
+    def memory(self) -> Memory:
+        """Reads only."""
+        ...
+
+    def unload(self, model: str) -> None:
+        """Asks for it. The model may stay in memory for a while. It ends answers in progress."""
+        ...
+
+    def load(self, model: str) -> None:
+        """Returns when the model is loaded."""
+        ...
+
+    def answer(self, model: str, prompt: str, output_tokens: int) -> Answer:
+        """At temperature 0, with exactly this many tokens and without the prompt cache."""
+        ...
+
+
+def engine_name(engine: str, version: str | None) -> str:
+    return f"{engine} {version}" if version else f"{engine}, version unknown"
 
 
 def skip_reason_by_name(model: str) -> str | None:

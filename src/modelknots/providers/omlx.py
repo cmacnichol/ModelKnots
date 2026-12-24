@@ -1,9 +1,21 @@
 """oMLX, through its admin API. What is known about it: HANDOFF.md, "oMLX"."""
 
+from functools import cached_property
 from typing import Any
+from urllib.parse import quote
 
 from modelknots.config import ProviderConfig
-from modelknots.providers.base import DEFAULT, Active, Model, Snapshot, skip_reason_by_name
+from modelknots.problems import Problem
+from modelknots.providers import chat
+from modelknots.providers.base import (
+    DEFAULT,
+    Active,
+    Answer,
+    Memory,
+    Model,
+    Snapshot,
+    skip_reason_by_name,
+)
 from modelknots.providers.http import Api
 
 CHAT_TYPES = ("llm", "vlm")
@@ -25,6 +37,15 @@ OCR_TYPES = {
 }
 """`OCR_MODEL_TYPES` in its source. It lacks some, so the name counts too."""
 
+FIGURES = {
+    "time_to_first_token": "first_token_s",
+    "prompt_tokens_per_second": "prompt_tokens_per_s",
+    "generation_tokens_per_second": "generation_tokens_per_s",
+    "total_time": "total_s",
+    "model_load_duration": "load_s",
+}
+"""Its own times and speeds in `usage`, and what ModelKnots calls them."""
+
 
 class Omlx:
     def __init__(self, config: ProviderConfig) -> None:
@@ -32,11 +53,52 @@ class Omlx:
 
     def look(self) -> Snapshot:
         return Snapshot(
+            engine="oMLX",
+            version=self._version,
             models=self._api.get("/admin/api/models", _models),
             active=self._api.get("/admin/api/activity", _active),
-            engine="oMLX",
-            version=self._api.get("/openapi.json", lambda schema: schema["info"].get("version")),
         )
+
+    @cached_property
+    def _version(self) -> str | None:
+        version = self._api.get("/openapi.json", lambda schema: schema["info"].get("version"))
+        return str(version) if version else None
+
+    def memory(self) -> Memory:
+        return self._api.get("/health", _memory)
+
+    def unload(self, model: str) -> None:
+        # 202: it is still unloading. 400: the model is not loaded, which is as good.
+        self._api.post(_path(model, "unload"), ok=(200, 202, 400))
+
+    def load(self, model: str) -> None:
+        # It says this at once, and the time would pass for a very fast load.
+        if self._api.post(_path(model, "load")).startswith("Already loaded"):
+            raise Problem(f"{model} was loaded by someone else at the same moment")
+
+    def answer(self, model: str, prompt: str, output_tokens: int) -> Answer:
+        return chat.ask(
+            self._api,
+            model,
+            prompt,
+            output_tokens,
+            extra={"ignore_eos": True},
+            headers={"X-oMLX-Cache": "off"},
+            figures=lambda chunk: {
+                name: float(chunk["usage"][own])
+                for own, name in FIGURES.items()
+                if chunk["usage"].get(own) is not None
+            },
+        )
+
+
+def _path(model: str, action: str) -> str:
+    return f"/v1/models/{quote(model, safe='')}/{action}"
+
+
+def _memory(answer: Any) -> Memory:
+    pool = answer["engine_pool"]
+    return Memory(models=int(pool["loaded_count"]), bytes=int(pool["current_model_memory"]))
 
 
 def _models(answer: Any) -> tuple[Model, ...]:
@@ -49,6 +111,7 @@ def _model(entry: dict[str, Any]) -> Model:
     return Model(
         id=entry["id"],
         presets=(DEFAULT, *(_preset(profile) for profile in entry.get("exposed_profiles") or ())),
+        can_chat=entry["model_type"] in CHAT_TYPES,
         skip_reason=_skip_reason(entry),
         loaded=bool(entry["loaded"]) and not built_in,
         loading=bool(entry["is_loading"]),
@@ -74,8 +137,12 @@ def _skip_reason(entry: dict[str, Any]) -> str | None:
 
 
 def _active(answer: Any) -> tuple[Active, ...]:
-    counted = (
-        Active(entry["id"], int(entry["active_requests"]), int(entry["waiting_requests"]))
-        for entry in answer["active_models"]["models"]
-    )
-    return tuple(active for active in counted if active.running or active.waiting)
+    found = []
+    for entry in answer["active_models"]["models"]:
+        running, waiting = int(entry["active_requests"]), int(entry["waiting_requests"])
+        # It counts a request only once the prompt is ready. Until then this is exactly 0.
+        in_use = entry["idle_seconds"] == 0
+        if running or waiting or in_use:
+            preparing = not running and not waiting
+            found.append(Active(entry["id"], running, waiting, preparing))
+    return tuple(found)
