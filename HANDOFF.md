@@ -1,6 +1,6 @@
 # ModelKnots handoff
 
-Updated 2026-12-24. The design questions are answered. Built so far, and tested with a simulated oMLX only: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> <model>` with `modelknots show`, which test one model and show the stored result ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). Next is a trial on the real oMLX ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)), which needs the user's go-ahead directly before it. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
+Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> <model>` with `modelknots show`, which test one model and show the stored result ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). Both commands worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else is tested with a simulated oMLX only. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
 
 ## Goal
 
@@ -190,28 +190,31 @@ Choose models, start runs, manage prompts and compare results in a browser. Begi
 
 ### oMLX
 
-Read in the source and API schema of **0.8.9**, the version running on 2026-12-24. No load, unload or benchmark call has been tried. oMLX releases every few days, so check these again if the version has changed.
+Read in the source and API schema of **0.8.9**, the version running on 2026-12-24. One test of one model was run against it that day, from a Windows PC on the same network. The last column says what that run confirmed. Nothing it used behaved differently from the source. oMLX releases every few days, so check these again if the version has changed.
 
-| Need | How |
-|---|---|
-| Version | `info.version` in `GET /openapi.json`, no key |
-| Loaded models and memory | `GET /health`, no key: `engine_pool.loaded_count` and `current_model_memory` |
-| Models, types and per-model settings | `GET /admin/api/models`, main key. Test those with `model_type` `llm` or `vlm` and without `is_helper`, which marks every kind of draft model (`is_dflash_draft` marks one kind). It is also set on a model that another model's settings name as its draft. `settings` appears only once some were saved for the model |
-| Engine-wide settings | `GET /admin/api/global-settings`, main key. Save only the `memory`, `scheduler`, `cache` and `sampling` sections |
-| Chip, GPU cores and memory | `GET /admin/api/device-info`, main key. Leave out `owner_hash`, which is derived from the hardware ID |
-| Active requests | `GET /admin/api/activity`, main key: `active_requests` and `waiting_requests` for each of `active_models.models`. **It counts none for a model that is still loading**, so take a model with `is_loading` in the model list as busy too. Nor does it count a request whose prompt is still being made ready: `idle_seconds` is then exactly 0 |
-| Load | `POST /v1/models/{id}/load` answers when loading is finished. For a loaded model it answers at once with `Already loaded`, so unload first and treat that answer as an error. `507` means there is not enough memory |
-| Unload | `POST /v1/models/{id}/unload`. **It aborts requests the model is answering.** `202` means it is still unloading, `400` that the model is not loaded, `409` that it is still loading |
-| Timings | `POST /v1/chat/completions`, streamed with `stream_options: {"include_usage": true}`. The last `usage` has `time_to_first_token`, `prompt_tokens_per_second`, `generation_tokens_per_second` and `prompt_tokens_details.cached_tokens` |
-| Exact output length | `max_tokens` with `ignore_eos: true` |
-| Prompt cache off | Header `X-oMLX-Cache: off` neither reads nor writes the prefix cache |
-| Named settings for one model | A user can save profiles for a model in oMLX and expose one as a model of its own, `<model>:<profile>`, where the second part is the profile's `api_name`, else its `name`. `exposed_profiles` in the model list holds them. A request to that name loads the model with the profile's settings, drafting included, and leaves the model's saved settings alone. The load call above does not know these names, so the first request does the loading. Applying a profile, in contrast, overwrites the model's saved settings |
+| Need | How | Tried |
+|---|---|---|
+| Version | `info.version` in `GET /openapi.json`, no key | Yes |
+| Loaded models and memory | `GET /health`, no key: `engine_pool.loaded_count` and `current_model_memory` | Yes. The memory goes back to exactly 0 |
+| Models, types and per-model settings | `GET /admin/api/models`, main key. Test those with `model_type` `llm` or `vlm` and without `is_helper`, which marks every kind of draft model (`is_dflash_draft` marks one kind). It is also set on a model that another model's settings name as its draft. `settings` appears only once some were saved for the model | Yes |
+| Engine-wide settings | `GET /admin/api/global-settings`, main key. Save only the `memory`, `scheduler`, `cache` and `sampling` sections | No |
+| Chip, GPU cores and memory | `GET /admin/api/device-info`, main key. Leave out `owner_hash`, which is derived from the hardware ID | No |
+| Active requests | `GET /admin/api/activity`, main key: `active_requests` and `waiting_requests` for each of `active_models.models`. **It counts none for a model that is still loading**, so take a model with `is_loading` in the model list as busy too. Nor does it count a request whose prompt is still being made ready: `idle_seconds` is then exactly 0 | Only without any request |
+| Load | `POST /v1/models/{id}/load` answers when loading is finished. For a loaded model it answers at once with `Already loaded`, so unload first and treat that answer as an error. `507` means there is not enough memory | Yes, for a model that was not loaded |
+| Unload | `POST /v1/models/{id}/unload`. **It aborts requests the model is answering.** `202` means it is still unloading, `400` that the model is not loaded, `409` that it is still loading | Yes, for idle models |
+| Timings | `POST /v1/chat/completions`, streamed with `stream_options: {"include_usage": true}`. The last `usage` has `time_to_first_token`, `prompt_tokens_per_second`, `generation_tokens_per_second` and `prompt_tokens_details.cached_tokens` | Yes |
+| Exact output length | `max_tokens` with `ignore_eos: true` | Yes, 512 of 512. No answer ended early, so `ignore_eos` had nothing to prevent |
+| Prompt cache off | Header `X-oMLX-Cache: off` neither reads nor writes the prefix cache | Yes. The same prompt four times gave 0 cached tokens each time |
+| Named settings for one model | A user can save profiles for a model in oMLX and expose one as a model of its own, `<model>:<profile>`, where the second part is the profile's `api_name`, else its `name`. `exposed_profiles` in the model list holds them. A request to that name loads the model with the profile's settings, drafting included, and leaves the model's saved settings alone. The load call above does not know these names, so the first request does the loading. Applying a profile, in contrast, overwrites the model's saved settings | No |
 
 Pitfalls:
 
 - **The first chunk of a streamed answer is not a token.** oMLX sends an empty one at once and every 10 seconds while it reads the prompt.
 - oMLX has no call that unloads a model only when it is idle. So read the activity last before each unload. A request that begins in the few milliseconds between can still be cut off.
 - oMLX sends characters such as U+2028 in an answer as they are. Split the stream at line feeds only.
+- **ModelKnots' time to first token is a little longer than oMLX's own**, by 0.05 to 0.08 s of 3.4 s (1.6 to 2.1%). oMLX starts its clock only after it has filled in the chat template and split the prompt into tokens. A client waits for that too, so ModelKnots' time is the right one.
+- **Small packets can arrive up to 46 ms late on Windows.** The network took 0.7 ms, but a small answer in two packets took 47 ms: the second one seems to wait until Windows acknowledges the first. In the trial, generation speeds were 0.04 to 0.9% below oMLX's own. Another computer may delay less, so compare only results measured from the same one.
+- Temperature 0 in the request overrides the temperature saved for the model: with 1.0 saved, four answers were identical.
 - An error during an answer comes inside the stream, with status `200`: a chunk with `error` instead of `choices`.
 - When a client leaves, oMLX may take 2 seconds to notice and go on answering until then.
 - After 8 wrong keys from one computer, oMLX answers it `429` for 30 seconds, later 300, even with the right key.

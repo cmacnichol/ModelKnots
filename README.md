@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It will also stor
 
 ## Status
 
-**Early.** It can test one model at a time and store the result. It does not store the configuration or compare results yet, and it has been tested with a simulated oMLX only. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test one model at a time and store the result. It does not store the configuration or compare results yet, and it has been tried with one model on a real oMLX (0.8.9). Everything else is tested with a simulated one. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -66,7 +66,7 @@ Behind each chat model are its presets. With oMLX these are the default and the 
 **A test unloads every model of the provider, before and after, and loads nothing again.** ModelKnots says what it will unload and asks first. It does not start while a request is active, and looks for new requests right before each unload.
 
 ```powershell
-uv run modelknots run studio Qwen3-30B-4bit --prompt prompts/three-men-in-a-boat.txt
+uv run modelknots run studio gemma-4-26B-A4B-it-QAT-MLX-4bit --prompt prompts/three-men-in-a-boat.txt
 ```
 
 It loads the model, sends the prompt for a first answer, then sends it three more times. Every answer is 512 tokens long unless `--output-tokens` says otherwise. The prompt in [prompts](prompts/README.md) is about 16,000 tokens of a public-domain novel with a task at the end. Any other text file works too, but results can only be compared when the prompt is the same.
@@ -78,25 +78,25 @@ uv run modelknots show
 ```
 
 ```text
-Run       1, 2026-12-24 15:56
+Run       1, 2026-12-24 16:21
 Engine    oMLX 0.8.9, through studio
 Prompt    three-men-in-a-boat.txt, 512 tokens out, sha256 816cce51175c
 
-Model     Qwen3-30B-4bit, default preset
-Tokens    15,760 in, 512 out
+Model     gemma-4-26B-A4B-it-QAT-MLX-4bit, default preset
+Tokens    16,050 in, 512 out
 
-End to end             3.07 s
-  Load                 1.50 s  longest
-  Time to first token  0.60 s
-  Generation           0.97 s
+End to end             14.24 s
+  Load                 4.33 s
+  Time to first token  4.00 s
+  Generation           5.92 s  longest
 
                          First answer    Median of 3        Lowest to highest    oMLX's median
-Prompt tokens/s              26,129.3       26,115.2     26,081.7 to 26,134.5         26,690.0
-Generation tokens/s             528.7          530.2           529.5 to 532.2            568.0
-Time to first token            0.60 s         0.60 s         0.60 s to 0.60 s           0.59 s
+Prompt tokens/s               4,014.8        4,674.9       4,650.4 to 4,717.9          4,766.2
+Generation tokens/s              86.3           89.3             83.3 to 89.6             89.8
+Time to first token            4.00 s         3.43 s         3.40 s to 3.45 s           3.37 s
 ```
 
-These numbers come from the simulated oMLX. All times are ModelKnots' own, and the speeds are calculated from them and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote.
+This is a real result, from a Mac on the local network. All times are ModelKnots' own, and the speeds are calculated from them and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote.
 
 ## Development
 
