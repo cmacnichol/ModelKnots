@@ -4,10 +4,16 @@ import argparse
 import io
 import signal
 import sys
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import ExitStack, closing, contextmanager
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import (
+    AbstractContextManager,
+    ExitStack,
+    closing,
+    contextmanager,
+    nullcontext,
+)
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from modelknots import (
@@ -16,6 +22,7 @@ from modelknots import (
     copying,
     figures,
     jobs,
+    lookup,
     measure,
     prompt,
     providers,
@@ -29,13 +36,16 @@ from modelknots import (
 )
 from modelknots.berth import Berth, HostCheck
 from modelknots.choosing import Choice, choose, find, is_listed
-from modelknots.comparing import Entry, is_same_request
+from modelknots.comparing import Entry
 from modelknots.config import ProviderConfig
 from modelknots.leftovers import DISMISS, Leftovers
 from modelknots.modelharbor import Artifact, Catalog, Library, Loan, ModelHarbor
 from modelknots.problems import Problem
 from modelknots.providers.base import Active, Snapshot, engine_name
 from modelknots.storage import NoResults, StorageFailed
+
+WEB = "127.0.0.1:8642"
+"""Where the web app is unless the user says so. Only this computer reaches it there."""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -132,6 +142,14 @@ def _parser() -> argparse.ArgumentParser:
         "the jobs at a time. Ctrl+C ends it, after a run that is going on has cleaned up"
     )
     serve = commands.add_parser("serve", help=description, description=description)
+    serve.add_argument(
+        "--web",
+        nargs="?",
+        const=WEB,
+        metavar="HOST:PORT",
+        help=f"also serve the web app, at {WEB} unless given. At an address that other computers "
+        "reach, it takes a password from MODELKNOTS_WEB_PASSWORD",
+    )
     for command in (models, run, show, compare, series, note, take_over, prompts, serve,
                     *of_jobs):
         command.add_argument(
@@ -169,7 +187,7 @@ def _add_what_to_test(command: argparse.ArgumentParser, about_the_note: str) -> 
     )
     command.add_argument(
         "--output-tokens",
-        type=_count,
+        type=_output_tokens,
         default=512,
         metavar="N",
         help="the length of every answer, 512 unless given",
@@ -230,48 +248,26 @@ def _add_jobs(
     return found
 
 
-def _clock_time(text: str) -> time:
-    try:
-        return jobs.clock_time(text)
-    except Problem as problem:
-        raise argparse.ArgumentTypeError(str(problem)) from None
+def _argument[T](read: Callable[[str], T]) -> Callable[[str], T]:
+    """For what is wrong with one, argparse names it and shows how to use the command."""
+
+    def argument(text: str) -> T:
+        try:
+            return read(text)
+        except Problem as problem:
+            raise argparse.ArgumentTypeError(str(problem)) from None
+
+    return argument
 
 
-def _number(text: str) -> int:
-    if not text.isdecimal() or not 0 < int(text[:20]) < 10**9:
-        raise argparse.ArgumentTypeError(f"{text!r} is no number from 1 to 999,999,999")
-    return int(text)
+_number = _argument(lookup.number)
+_output_tokens = _argument(lookup.output_tokens)
+_run_or_test = _argument(lookup.run_or_test)
+_clock_time = _argument(jobs.clock_time)
 
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
-
-
-@dataclass(frozen=True)
-class _TestName:
-    name: str
-    """NAME or NAME:PRESET."""
-    run: int | None
-    """None for the latest run that has it."""
-
-
-def _run_or_test(text: str) -> int | _TestName:
-    if text.isdecimal():
-        return _number(text)
-    # A model's name may hold a slash too.
-    before, slash, name = text.partition("/")
-    has_run = slash and before.isdecimal()
-    found = _TestName(name, _number(before)) if has_run else _TestName(text, None)
-    if not found.name:
-        raise argparse.ArgumentTypeError(f"{text!r} names no run and no test")
-    return found
-
-
-def _count(text: str) -> int:
-    count = _number(text)
-    if count < 2:
-        raise argparse.ArgumentTypeError("it takes at least 2 tokens to measure a speed")
-    return count
 
 
 def _models(arguments: argparse.Namespace) -> int:
@@ -647,11 +643,6 @@ def _job(arguments: argparse.Namespace) -> int:
 
 def _new_job(arguments: argparse.Namespace, settings: config.Config) -> jobs.Job:
     settings.provider(arguments.provider)
-    if arguments.every and not arguments.at:
-        raise Problem("a job that starts on certain days needs a time too, such as --at 23:00")
-    schedule = jobs.Schedule.read(arguments.at, arguments.every) if arguments.at else None
-    if schedule and not schedule.after(datetime.now(UTC)):
-        raise Problem(f"{arguments.at} has passed already")
     return jobs.Job(
         arguments.name,
         arguments.provider,
@@ -659,7 +650,7 @@ def _new_job(arguments: argparse.Namespace, settings: config.Config) -> jobs.Job
         prompt.find(arguments.prompt, lambda: _stored_prompts(_place(arguments, settings))),
         arguments.output_tokens,
         arguments.note or None,
-        schedule,
+        jobs.new_schedule(arguments.at, arguments.every),
         arguments.until,
         arguments.wait,
     )
@@ -695,7 +686,22 @@ def _serve(arguments: argparse.Namespace) -> int:
     for name in ("config", "results"):
         if path := getattr(arguments, name):
             options += [f"--{name}", str(path)]
-    service.serve(_place(arguments, settings), options, _say)
+    place = _place(arguments, settings)
+    at_work = service.Service(place, options, _say)
+    beside: AbstractContextManager[None] = nullcontext()
+    if arguments.web:
+        try:
+            # Only here, because its packages are optional.
+            from modelknots.web import server
+        except ImportError as error:
+            raise Problem(
+                f"the web app needs a package that is missing ({error.name}). "
+                "`uv sync --extra web` installs what it needs"
+            ) from None
+        beside = server.open_to(
+            arguments.web, at_work, arguments.config or config.DEFAULT_PATH, place, _say
+        )
+    service.serve(at_work, beside)
     return 0
 
 
@@ -744,32 +750,8 @@ def _numbers(runs: Mapping[int, int]) -> list[str]:
 
 def _compare(arguments: argparse.Namespace) -> int:
     with _stored(arguments) as store:
-        match arguments.first, arguments.second:
-            case int(first), int(second):
-                print(_compare_runs(store, first, second))
-            case _TestName() as one, _TestName() as other:
-                print(_compare_tests(store, one, other))
-            case _:
-                raise Problem("name two runs or two tests, not one of each")
+        print(lookup.compare(store, arguments.first, arguments.second))
     return 0
-
-
-def _compare_runs(store: results.Results, first: int, second: int) -> str:
-    if first == second:
-        raise Problem(f"both are the same run {first}")
-    return report_comparison.compare_runs(store.read(first), store.read(second))
-
-
-def _compare_tests(store: results.Results, first: _TestName, second: _TestName) -> str:
-    one, other = _find(store, first), _find(store, second)
-    if one == other:
-        raise Problem(f"both are the same test {one.test.choice.names[0]} of run {one.run.id}")
-    if not is_same_request(one.run, other.run):
-        raise Problem(
-            f"these tests cannot be compared: run {one.run.id} and run {other.run.id} had "
-            "another prompt or output length"
-        )
-    return report_comparison.compare_tests(one, other)
 
 
 def _series(arguments: argparse.Namespace) -> int:
@@ -777,23 +759,10 @@ def _series(arguments: argparse.Namespace) -> int:
     if isinstance(wanted, int):
         raise Problem(f"name a test, such as {wanted}/NAME or {wanted}/NAME:PRESET")
     with _stored(arguments) as store:
-        chosen = _find(store, wanted)
+        chosen = lookup.find(store, wanted)
         entries = [Entry(run, test) for run in store.read_all() for test in run.tests]
         print(report_comparison.follow(chosen, entries))
     return 0
-
-
-def _find(store: results.Results, wanted: _TestName) -> Entry:
-    """A whole name counts before a name with a preset."""
-    runs = [store.read(wanted.run)] if wanted.run else store.read_all()[::-1]
-    for run in runs:
-        for test in sorted(run.tests, key=lambda test: test.choice.model != wanted.name):
-            if wanted.name in test.choice.names:
-                return Entry(run, test)
-    if wanted.run is None:
-        raise Problem(f"no run has a test {wanted.name}")
-    there = ", ".join(test.choice.names[0] for test in runs[0].tests)
-    raise Problem(f"run {wanted.run} has no test {wanted.name}. It has: {there or 'none'}")
 
 
 def _list_library(library: Library) -> None:

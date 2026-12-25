@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Log in{% endblock %}
+{% block bar %}{% endblock %}
+{% block main %}
+<form class="card login" method="post" action="/login?next={{ next|urlencode }}">
+  {{ ui.logo() }}
+  <h1>ModelKnots</h1>
+  <label>Password<input type="password" name="password" required autofocus autocomplete="current-password"{% if is_wrong %} aria-invalid="true" aria-describedby="wrong"{% endif %}></label>
+  {% if is_wrong %}<p class="notice bad" id="wrong">That is not the password.</p>{% endif %}
+  <button>Log in</button>
+</form>
+{% endblock %}

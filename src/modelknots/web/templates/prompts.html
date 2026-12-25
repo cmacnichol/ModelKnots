@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Prompts{% endblock %}
+{% block main %}
+{{ ui.head("Prompts", "What the models read", "A prompt never changes, because a changed one would begin a new series. Add another one instead.") }}
+<section class="card">
+  {{ ui.strip("prompts", "Prompts") }}
+  <ul class="rows">
+    {% for each in built_in %}
+    <li><a class="strong" href="{{ link('/prompts/show', name=each.name) }}">{{ each.name }}</a><span class="grow">{{ each.about }}</span><span class="quiet">about {{ "{:,}".format(each.tokens) }} tokens</span><span class="badge">Built in</span></li>
+    {% endfor %}
+    {% for each in stored %}
+    <li><a class="strong" href="{{ link('/prompts/show', name=STORED ~ each.name) }}">{{ each.name }}</a>
+      <span class="grow">{% if used[each.name] is defined %}Used by {{ used[each.name]|join(", ") }}{% endif %}</span>
+      <span class="quiet">{{ "{:,}".format(each.text|length) }} characters</span>
+      {% if used[each.name] is not defined %}
+      <details class="sure"><summary class="button plain small">Remove</summary>
+        <form method="post" action="/prompts/remove"><p>Results with it stay.</p><input type="hidden" name="name" value="{{ each.name }}"><button class="danger">Remove {{ each.name }}</button></form>
+      </details>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+<form class="card" method="post" action="/prompts" enctype="multipart/form-data">
+  {{ ui.strip("new", "Add a prompt") }}
+  <div class="inside fields">
+    <label>Text file<input type="file" name="file" accept=".txt,.md,text/plain"><small>Or write the text below.</small></label>
+    <label>Name<input name="name" maxlength="100" placeholder="The name of the file, unless you choose one"></label>
+    <label class="all">Text<textarea name="text" rows="8"></textarea><small>End it with a task that needs far more than the output length, so that no answer is cut short of its natural end.</small></label>
+  </div>
+  <div class="inside"><button>Add prompt</button></div>
+</form>
+{% endblock %}

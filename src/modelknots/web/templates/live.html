@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Live{% endblock %}
+{% block main %}
+{% if not state.count %}
+{{ ui.head("Live", "Nothing is going on") }}
+<p class="notice">What you start here, and what the service starts by itself, is shown while it runs. <a href="/new">Start a run</a>.</p>
+{% else %}
+<div id="live" data-phase="{{ state.phase }}" data-over="{{ state.is_over|int }}">
+{% call ui.head("Live", "Stopped" if state.is_over and state.is_stopping else "Finished" if state.is_over and not state.error else "Ended" if state.is_over else "Your answer is needed" if state.question else "Running") %}
+{% if state.run %}<a class="button" href="/runs/{{ state.run }}">See run {{ state.run }}</a>{% endif %}
+{% if not state.is_over and not state.question %}
+<form method="post" action="/live/stop">
+  <input type="hidden" name="count" value="{{ state.count }}">
+  <button class="danger"{% if state.is_stopping %} disabled{% endif %}>{{ "Cleaning up" if state.is_stopping else "Stop" }}</button>
+</form>
+{% endif %}
+{% endcall %}
+{% if state.error %}<p class="notice bad">{{ state.error }}</p>{% endif %}
+{% if state.is_stopping and not state.is_over %}<p class="notice warn">It unloads what it loaded and gives copied models their place back. That can take minutes.</p>{% endif %}
+{% if state.question %}
+<form class="ask" method="post" action="/live/answer">
+  <input type="hidden" name="count" value="{{ state.count }}"><input type="hidden" name="at" value="{{ state.at }}">
+  <p>{{ "Start this run?" if state.question == "Start?" else state.question }}</p>
+  <button name="agrees" value="yes">{{ "Start" if state.question == "Start?" else "Yes" }}</button>
+  <button class="plain" name="agrees" value="no">{{ "Don't start" if state.question == "Start?" else "No" }}</button>
+</form>
+{% endif %}
+{{ ui.terminal(state.lines|join("\n"), "Output") }}
+</div>
+{% if not state.is_over %}<noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}
+{% endif %}
+{% endblock %}

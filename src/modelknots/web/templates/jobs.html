@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Jobs{% endblock %}
+{% block main %}
+{% call ui.head("Jobs", "Runs you have saved", "A job is started by hand, or by the service at its set times.") %}
+{{ ui.service_badge(service) }}<a class="button plain" href="/new">New job</a>
+{% endcall %}
+<section class="card">
+  {{ ui.strip("jobs", "Jobs") }}
+  {% if jobs %}
+  <ul class="rows">
+    {% for job, last in jobs %}
+    <li>
+      <a class="strong" href="{{ link('/jobs/show', name=job.name) }}">{{ job.name }}</a>
+      <span class="grow">{{ job.provider }}, {{ of_jobs.tests(job) }}<small>{{ last or "It has not run yet" }}</small></span>
+      <span class="quiet">{{ of_jobs.times(job)|join(", ") }}</span>
+      <form method="post" action="/jobs/start"><input type="hidden" name="name" value="{{ job.name }}"><button class="small plain"{% if is_busy %} disabled{% endif %}>Show the plan</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="empty">No job yet. <a href="/new">Choose what to test</a>, and save it at the bottom of that page.</p>{% endif %}
+</section>
+{% endblock %}

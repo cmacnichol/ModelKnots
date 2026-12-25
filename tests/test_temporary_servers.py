@@ -23,6 +23,7 @@ def test_they_answer_only_on_the_computer_they_run_on():
     assert {name: server["ports"] for name, server in servers.items() if "ports" in server} == {
         "db": ["127.0.0.1:15432:5432"],
         "grafana": ["127.0.0.1:13000:3000"],
+        "service": ["127.0.0.1:18642:8642"],
     }
     assert not any("network_mode" in server for server in servers.values())
 

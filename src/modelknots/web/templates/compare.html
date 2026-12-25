@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Compare{% endblock %}
+{% block main %}
+{{ ui.head("Compare", "What was different", "Two runs by their numbers, or two tests such as 12/NAME or 12/NAME:PRESET. Only tests with the same prompt and output length can be compared.") }}
+<section class="card">
+  {{ ui.strip("compare", "Compare") }}
+  <form class="inside inline">
+    <input name="with" value="{{ named[0] }}" list="tests" required aria-label="First run or test" placeholder="First run or test">
+    <input name="with" value="{{ named[1] }}" list="tests" required aria-label="Second run or test" placeholder="Second run or test">
+    <datalist id="tests">{% for test in tests %}<option value="{{ test }}">{% endfor %}</datalist>
+    <button>Compare</button>
+  </form>
+</section>
+{% if text %}{{ ui.terminal(text, "Comparison") }}{% endif %}
+{% endblock %}

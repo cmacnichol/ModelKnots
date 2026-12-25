@@ -275,7 +275,7 @@ On Linux, add `--user "$(id -u):$(id -g)"` when the folder `data` belongs to you
 3. **The passwords and keys** become secrets of the Swarm. This asks for each. Choose the three passwords yourself, and make a further secret for each other key that your config names:
 
    ```bash
-   for name in db_password charts_password grafana_password studio_key; do
+   for name in db_password web_password charts_password grafana_password studio_key; do
      IFS= read -rsp "$name: " value; echo
      printf %s "$value" | docker secret create "modelknots_$name" -
    done

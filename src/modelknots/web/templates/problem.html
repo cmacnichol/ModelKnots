@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Not done{% endblock %}
+{% block main %}
+{{ ui.head("Problem", "That did not work") }}
+<p class="notice bad">{{ why }}</p>
+<p><a class="button plain" href="/" data-back>Back</a></p>
+{% endblock %}

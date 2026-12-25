@@ -8,25 +8,32 @@
 # name, and deploy again.
 
 services:
-  # The service that starts jobs at their set times. Other commands are run in it with `docker exec`.
+  # The service that starts jobs at their set times and serves the web app. Other commands are run in it
+  # with `docker exec`.
   modelknots:
     image: registry.example.lan/modelknots:0.0.1
-    command: [serve]
+    command: [serve, --web, "0.0.0.0:8642"]
     hostname: "{{.Node.Hostname}}"  # so that each result names the node it was tested from
     # A stopped run waits for answers to end, and gives a copied model its tier back.
     stop_grace_period: 20m
     environment:
       TZ: Etc/UTC  # such as Europe/Berlin. The times of jobs go by it
       MODELKNOTS_DB_PASSWORD_FILE: /run/secrets/modelknots_db_password
+      # Whoever has it can start runs. Browsers send it as it is, so use a proxy with https if others
+      # share your network.
+      MODELKNOTS_WEB_PASSWORD_FILE: /run/secrets/modelknots_web_password
       # One for each key that your config names, each with a secret of its own.
       MODELKNOTS_STUDIO_KEY_FILE: /run/secrets/modelknots_studio_key
     secrets:
       - modelknots_db_password
+      - modelknots_web_password
       - modelknots_studio_key
     configs:
       - source: modelknots
         target: /var/lib/modelknots/config/modelknots.yml
     networks: [inside]
+    ports:
+      - 8642:8642
     deploy:
       replicas: 1
       update_config:
@@ -110,6 +117,8 @@ configs:
 
 secrets:
   modelknots_db_password:
+    external: true
+  modelknots_web_password:
     external: true
   modelknots_studio_key:
     external: true

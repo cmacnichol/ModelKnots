@@ -6,7 +6,7 @@ import signal
 import threading
 import time
 from collections.abc import Callable, Sequence
-from contextlib import closing, suppress
+from contextlib import AbstractContextManager, closing, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,6 +21,9 @@ LOOK_S = 5
 AGAIN_S = 30
 """When to try again after a start that began no run, for example because the provider was in use.
 Also when to look for results that were away."""
+ANSWER_S = 600
+"""When to take no for the answer to a question that was asked in the web app. No job can start
+while it is open."""
 
 
 class Service:
@@ -33,6 +36,8 @@ class Service:
         self._say = say
         self._runner = threading.Lock()
         self._command: Command | None = None
+        self.count = 0
+        """How many it has started. So it is the number of the last one."""
         self._for: Start | None = None
         """What this command was started for, when it was a set time."""
         self._not_before: dict[int, float] = {}
@@ -51,16 +56,21 @@ class Service:
     def is_busy(self) -> bool:
         return self._command is not None and not self._command.is_over
 
-    def begin(self, arguments: Sequence[str]) -> Command:
-        """What the user starts here. It asks as in a window."""
+    def begin(self, command: Sequence[str], names: Sequence[str]) -> Command:
+        """What the user starts here. It asks as in a window. The `names` are what the command is
+        about, and none of them is taken for an option."""
         with self._runner:
             if self.is_busy:
                 raise Problem("something else is going on here. Nothing was started")
             if self._is_stopping.is_set():
                 raise Problem("the service is about to end. Nothing was started")
             self._for = None
-            self._command = Command([*arguments, *self._options], self._say)
-            return self._command
+            return self._run([*command, *self._options, "--", *names])
+
+    def _run(self, arguments: Sequence[str]) -> Command:
+        self._command = Command(arguments, self._say)
+        self.count += 1
+        return self._command
 
     # What it does by itself
 
@@ -85,6 +95,7 @@ class Service:
                     f"another service has the jobs{f', on {seen.computer}' if seen else ''}. "
                     "This one waits for it to end"
                 )
+                self._take_no_for_an_answer()
                 time.sleep(LOOK_S)
             self._trouble = None
             self._say(
@@ -96,6 +107,7 @@ class Service:
                 time.sleep(LOOK_S)
 
     def _look(self, results: Results) -> None:
+        self._take_no_for_an_answer()
         now = datetime.now(UTC)
         jobs = results.jobs
         jobs.look_at_the_clock(now)
@@ -113,10 +125,15 @@ class Service:
                 elif not self.is_busy and time.monotonic() >= self._not_before.get(start.id, 0):
                     self._say(f"{_now()}  {start.job} is due")
                     self._for = start
-                    self._command = Command(
-                        ["job", "start", start.job, "--due", str(start.id), *self._options],
-                        self._say,
+                    self._run(
+                        ["job", "start", start.job, "--due", str(start.id), *self._options]
                     )
+
+    def _take_no_for_an_answer(self) -> None:
+        command = self._command
+        if command and command.question and command.quiet_s > ANSWER_S:
+            self._say(f"{_now()}  nobody has answered for {ANSWER_S // 60} minutes. So it is no")
+            command.answer(False)
 
     def _see_what_became_of_it(self, results: Results) -> None:
         if self._for is None or not self._command or not self._command.is_over:
@@ -146,15 +163,16 @@ class Service:
         if not command or command.is_over:
             return
         self._say("The service ends as soon as the run has cleaned up")
+        if not command.is_stopping:
+            command.stop()
         while True:
             try:
-                command.stop()
                 while not command.wait(0.5):
                     pass
                 return
             except KeyboardInterrupt:
                 # Whoever is so impatient ends the clean-up too.
-                continue
+                command.stop()
 
 
 def _counted(jobs: int) -> str:
@@ -169,12 +187,12 @@ def _interrupt(*_: object) -> None:
     raise KeyboardInterrupt
 
 
-def serve(place: Place, options: Sequence[str], say: Callable[[str], None]) -> None:
-    """Returns when it was stopped."""
+def serve(service: Service, beside: AbstractContextManager[None]) -> None:
+    """Returns when it was stopped. `beside` is there as long as the service is, so also while a run
+    cleans up."""
     is_first = os.getpid() == 1
     signal.signal(signal.SIGTERM, _interrupt)
-    service = Service(place, options, say)
-    with suppress(KeyboardInterrupt):
+    with suppress(KeyboardInterrupt), beside:
         service.work()
     if is_first:
         _end_the_others()

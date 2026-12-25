@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 
@@ -20,6 +21,9 @@ class Command:
         self._say = say
         self._output: list[str] = [""]
         """Its lines. The last one is not complete yet."""
+        self._printed_at = time.monotonic()
+        self.is_stopping = False
+        """Whether it was asked to stop."""
         self._lock = threading.Lock()
         environment = os.environ | {"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
         self._process = subprocess.Popen(
@@ -43,6 +47,7 @@ class Command:
         while read := os.read(self._printed.fileno(), 65536):
             first, *more = decoder.decode(read).replace("\r", "").split("\n")
             with self._lock:
+                self._printed_at = time.monotonic()
                 self._output[-1] += first
                 complete = [self._output[-1], *more][:-1]
                 self._output += more
@@ -61,6 +66,12 @@ class Command:
         with self._lock:
             last = self._output[-1]
         return last.removesuffix(ASKS) if last.endswith(ASKS) and not self.is_over else None
+
+    @property
+    def quiet_s(self) -> float:
+        """How long it has printed nothing."""
+        with self._lock:
+            return time.monotonic() - self._printed_at
 
     def answer(self, agrees: bool) -> None:
         """Does nothing when nothing was asked."""
@@ -95,8 +106,10 @@ class Command:
         return None
 
     def stop(self) -> None:
-        """As Ctrl+C does. A run then cleans up, which can take minutes."""
+        """As Ctrl+C does. A run then cleans up, which can take minutes. A second time ends that
+        too."""
         if self._process.poll() is None:
+            self.is_stopping = True
             self._process.send_signal(
                 signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGINT
             )

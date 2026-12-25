@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Runs{% endblock %}
+{% block main %}
+{{ ui.head("Runs", "Every run so far", "Tick two of them to see what was different.") }}
+<form class="card" action="/compare">
+  {% call ui.strip("runs", "Runs") %}<button class="small">Compare two</button>{% endcall %}
+  {% if runs %}
+  <ul class="rows">
+    {% for run in runs %}
+    <li>
+      <input type="checkbox" name="with" value="{{ run.id }}" aria-label="Compare run {{ run.id }}">
+      <a class="strong" href="/runs/{{ run.id }}">Run {{ run.id }}</a>
+      <span class="grow">{{ names(run, 4) }}{% if run.note %}<small>{{ run.note }}</small>{% endif %}</span>
+      <span class="quiet">{{ run.engine }} {{ run.engine_version or "" }}, through {{ run.provider }}</span>
+      {% if run.job %}<span class="badge">{{ run.job }}</span>{% endif %}
+      {{ ui.outcome(run) }}<time>{{ wording.when(run) }}</time>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="empty">No run yet. <a href="/new">Start the first one</a>.</p>{% endif %}
+</form>
+{% endblock %}

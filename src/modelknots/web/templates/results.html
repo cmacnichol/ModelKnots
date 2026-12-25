@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Results{% endblock %}
+{% block main %}
+{% call ui.head("Results", "The latest of every series", "A series is one model with one preset, through one provider, with the same prompt and output length. Only results of one prompt can be compared.") %}
+<a class="button plain" href="/compare">{{ ui.icon("compare") }}Compare</a>
+{% endcall %}
+<section class="card">
+  {% call ui.strip("results", "Results") %}
+  <input type="search" id="filter" placeholder="Search" aria-label="Search the results" hidden>
+  {% endcall %}
+  {% if results %}{{ ui.results(results) }}
+  {% else %}<p class="empty">Nothing has been measured yet. <a href="/new">Start a run</a> and its results appear here.</p>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Status{% endblock %}
+{% block main %}
+{% call ui.head("Status", "How your models do") %}{{ ui.service_badge(service) }}{% endcall %}
+<div class="tiles">
+  <div class="tile"><p>Runs</p><strong>{{ "{:,}".format(run_count) }}</strong><span>with {{ "{:,}".format(test_count) }} tests</span></div>
+  <div class="tile"><p>Last run</p>
+    {% if runs %}<strong>{{ wording.when(runs[0]) }}</strong><span><a href="/runs/{{ runs[0].id }}">Run {{ runs[0].id }}</a>, {{ of_jobs.outcomes(runs[0]) }}</span>
+    {% else %}<strong>None yet</strong><span><a href="/new">Start the first one</a></span>{% endif %}
+  </div>
+  <div class="tile"><p>Next job</p>
+    {% if next_job %}<strong>{{ wording.moment(next_job.next_due) }}</strong><span><a href="{{ link('/jobs/show', name=next_job.name) }}">{{ next_job.name }}</a></span>
+    {% else %}<strong>None</strong><span>{{ job_count }} saved, none with a time to come</span>{% endif %}
+  </div>
+</div>
+
+<section class="card">
+  {% call ui.strip("results", "Latest results") %}<a href="/results">All results</a>{% endcall %}
+  {% if results %}{{ ui.results(results) }}
+  {% else %}<p class="empty">Nothing has been measured yet. <a href="/new">Start a run</a> and its results appear here.</p>{% endif %}
+</section>
+
+<section class="card">
+  {% call ui.strip("runs", "Latest runs") %}<a href="/runs">All runs</a>{% endcall %}
+  {% if runs %}
+  <ul class="rows">
+    {% for run in runs %}
+    <li><a class="strong" href="/runs/{{ run.id }}">Run {{ run.id }}</a><span class="grow">{{ names(run, 3) }}{% if run.note %}<small>{{ run.note }}</small>{% endif %}</span>
+      {{ ui.outcome(run) }}<time>{{ wording.when(run) }}</time></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="empty">No run yet.</p>{% endif %}
+</section>
+{% endblock %}

@@ -414,9 +414,11 @@ def test_there_is_only_one_service_at_a_time(at_work):
 
 
 def test_a_job_undoes_at_a_set_time_what_a_job_has_left_and_nothing_else(
-    job, at_work, as_if_saved, start_with, with_harbor, glm, harbor, run, stored, tmp_path
+    job, at_work, as_if_saved, start_with, with_harbor, glm, harbor, run, stored, tmp_path,
+    monkeypatch,
 ):
     """Nobody is there to answer."""
+    monkeypatch.setattr(jobs, "LATE_S", 600)  # for the second round
     assert start_with(models=("glm-5",)).code == 0
     with opened(tmp_path) as db:
         # As if the first run had been killed right after the copy.

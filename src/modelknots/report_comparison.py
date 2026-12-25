@@ -152,7 +152,7 @@ def _compared(first: Entry, second: Entry) -> list[str]:
     after_copy = _where("right after the copy", _is_after_copy(first), _is_after_copy(second))
     return [
         *lines,
-        row("Load", each(_load), after_copy),
+        row("Load", each(load), after_copy),
         row("End to end", each(_total), _held_by_total(first, second)),
         row("Memory used", each(lambda entry: wording.memory_used(entry.test.memory_used_bytes))),
         row("Memory limit", each(lambda entry: wording.memory(entry.test.memory_limit_bytes))),
@@ -280,7 +280,7 @@ def _step(entry: Entry) -> str:
     states = wording.states(test) + ("" if state == State.VALID else f", first answer {state}")
     speeds = (wording.tokens_in(test), *wording.medians(test))
     total = f"{_total(entry)}{_marks(entry)}"
-    return _row_of_series(*begins, *speeds, _load(entry), total, states)
+    return _row_of_series(*begins, *speeds, load(entry), total, states)
 
 
 def _row_of_series(*cells: str) -> str:
@@ -288,7 +288,7 @@ def _row_of_series(*cells: str) -> str:
     return "  ".join(f"{cell:{width}}" for cell, width in zip(cells, widths, strict=False))
 
 
-def _load(entry: Entry) -> str:
+def load(entry: Entry) -> str:
     """Without the time of one from memory, which says nothing about the SSD."""
     if entry.first_answer is None:
         return wording.NOTHING

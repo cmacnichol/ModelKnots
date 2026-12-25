@@ -1,0 +1,43 @@
+{% import "_parts.html" as ui with context %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} - ModelKnots</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+{% block bar %}
+<div class="bar">
+  <a class="brand" href="/">{{ ui.logo() }}<span>ModelKnots</span></a>
+  <nav aria-label="Pages">
+    {% for to, name, sign in [
+      ("/", "Status", "status"), ("/results", "Results", "results"), ("/runs", "Runs", "runs"),
+      ("/new", "New run", "new"), ("/jobs", "Jobs", "jobs"), ("/prompts", "Prompts", "prompts"),
+    ] %}
+    {% set is_here = path == to or (to != "/" and path.startswith(to ~ "/"))
+       or (to == "/results" and path == "/series") or (to == "/runs" and path == "/compare") %}
+    <a href="{{ to }}"{% if is_here %} aria-current="page"{% endif %}>{{ ui.icon(sign) }}<span>{{ name }}</span></a>
+    {% endfor %}
+  </nav>
+  <div class="tools">
+    {% if is_busy and path != "/live" %}
+    <a class="badge {{ 'warn' if is_asking else 'info' }}" href="/live">{{ "It asks you" if is_asking else "Running" }}</a>
+    {% endif %}
+    <button type="button" class="tool" id="theme" hidden aria-label="Switch between light and dark">{{ ui.icon("theme") }}</button>
+    {% if takes_password %}
+    <form method="post" action="/logout"><button class="tool">{{ ui.icon("leave") }}<span>Log out</span></button></form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+<main id="main">
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

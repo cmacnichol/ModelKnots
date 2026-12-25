@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}{{ prompt.name }}{% endblock %}
+{% block main %}
+{{ ui.head("Prompt", prompt.name, "{:,}".format(prompt.text|length) ~ " characters, sha256 " ~ prompt.fingerprint[:12]) }}
+<section class="card">{{ ui.strip("prompts", "Text") }}<div class="inside reading">{{ prompt.text }}</div></section>
+{% endblock %}

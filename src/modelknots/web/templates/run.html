@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Run {{ run.id }}{% endblock %}
+{% block main %}
+{% call ui.head("Run", "Run " ~ run.id, wording.when(run) ~ ", " ~ run.engine ~ " " ~ (run.engine_version or "") ~ " through " ~ run.provider ~ ". " ~ run.prompt_name ~ ", " ~ "{:,}".format(run.output_tokens) ~ " tokens out") %}
+{% if run.job %}<a class="badge" href="{{ link('/jobs/show', name=run.job) }}">Job {{ run.job }}</a>{% endif %}
+{% if run.computer %}<span class="badge">From {{ run.computer }}</span>{% endif %}
+{{ ui.outcome(run) }}
+{% endcall %}
+
+<section class="card">
+  {{ ui.strip("results", "Tests") }}
+  <div class="wide">
+  <table>
+    <thead><tr><th>Model</th><th>Preset</th><th class="number">Prompt tokens</th><th class="number">Prompt tok/s</th><th class="number">Generation tok/s</th><th class="number">First token</th><th class="number">Load</th><th class="number">End to end</th><th>Samples</th></tr></thead>
+    <tbody>
+    {% for entry in entries %}
+    {% set test = entry.test %}
+    <tr>
+      <th scope="row"><a href="{{ link('/series', test=run.id ~ '/' ~ test.choice.names[0]) }}">{{ test.choice.model }}</a></th>
+      <td>{{ test.choice.preset }}</td>
+      {% if wording.trouble(test) %}
+      <td colspan="7"><span class="badge {{ 'bad' if test.error else 'warn' }}">{{ test.outcome }}</span> {{ test.skip_reason or test.error }}</td>
+      {% else %}
+      <td class="number">{{ wording.tokens_in(test) }}</td>
+      {% for value in wording.medians(test) %}<td class="number{{ ' strong' if loop.index == 2 }}">{{ value }}</td>{% endfor %}
+      <td class="number">{{ load(entry) }}</td>
+      <td class="number strong">{{ wording.end_to_end(test, entry.first_answer) }}{{ marks[test.id] }}</td>
+      <td>{{ wording.states(test) or "not ended" }}</td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% for line in explained %}<p class="quiet inside">{{ line }}</p>{% endfor %}
+</section>
+
+<section class="card">
+  {{ ui.strip("note", "Note") }}
+  <form class="inside inline" method="post" action="/runs/{{ run.id }}/note">
+    <input name="note" value="{{ run.note or '' }}" aria-label="Note" placeholder="What to remember about this run, such as that its host was busy">
+    <button class="plain">Save note</button>
+  </form>
+</section>
+
+<div class="choose">
+  {% for what in ("configuration", "answers") %}
+  {% set other = dict(shows, **{what: not shows[what]}) %}
+  <a class="button plain small" href="/runs/{{ run.id }}?configuration={{ other['configuration']|int }}&amp;answers={{ other['answers']|int }}#terminal">{{ "Hide" if shows[what] else "Show" }} {{ "what it was tested with" if what == "configuration" else "what the models wrote" }}</a>
+  {% endfor %}
+</div>
+{{ ui.terminal(text, "Run as text") }}
+{% endblock %}

@@ -1,4 +1,4 @@
-# ModelKnots with the driver for PostgreSQL. The README says how to use it.
+# ModelKnots with the driver for PostgreSQL and the web app. The README says how to use it.
 #
 #   docker build -t modelknots .
 #
@@ -12,7 +12,7 @@ WORKDIR /src
 COPY pyproject.toml uv.lock README.md ./
 COPY src src
 COPY prompts prompts
-RUN uv sync --locked --no-dev --extra postgres --no-editable
+RUN uv sync --locked --no-dev --extra postgres --extra web --no-editable
 
 FROM python:3.12-slim-bookworm
 COPY --from=build /opt/modelknots /opt/modelknots

@@ -10,6 +10,7 @@ import yaml
 from keeping import statements_of_the_readme
 
 from modelknots import config
+from modelknots.web.server import PASSWORD
 
 ROOT = Path(__file__).parent.parent
 DOCKER = ROOT / "docker"
@@ -36,10 +37,13 @@ def test_only_what_the_image_needs_can_get_into_it():
     }
 
 
-@pytest.mark.parametrize("file", [COMPOSE, STACK], ids=["compose", "stack"])
-def test_a_stopped_run_can_clean_up(file):
+IN_COMPOSE = [COMPOSE["services"][name] for name in ("modelknots", "service")]
+IN_STACK = STACK["services"]["modelknots"]
+
+
+@pytest.mark.parametrize("service", [*IN_COMPOSE, IN_STACK], ids=["command", "compose", "stack"])
+def test_a_stopped_run_can_clean_up(service):
     """As after Ctrl+C. Docker usually sends another signal, and kills after 10 seconds."""
-    service = file["services"]["modelknots"]
 
     assert "\nSTOPSIGNAL SIGINT\n" in IMAGE and "stop_signal" not in service
     assert service["stop_grace_period"] == "20m"
@@ -129,10 +133,31 @@ def test_grafana_in_the_stack_finds_the_figures_and_the_dashboard():
     assert secret in service["secrets"]
 
 
+@pytest.mark.parametrize("service", [IN_COMPOSE[1], IN_STACK], ids=["compose", "stack"])
+def test_the_web_app_is_reached_with_a_password(service):
+    assert "--extra web " in IMAGE
+    _, option, address = service["command"]
+    assert option == "--web" and address.startswith("0.0.0.0:")
+    [port] = service["ports"]
+    assert port.endswith(f":{address.partition(':')[2]}")
+    assert {PASSWORD, f"{PASSWORD}_FILE"} & set(service["environment"])
+
+
+def test_with_compose_only_this_computer_reaches_anything_and_nothing_runs_unasked():
+    """Everyone can read its passwords."""
+    for name, service in COMPOSE["services"].items():
+        assert all(str(port).startswith("127.0.0.1:") for port in service.get("ports", [])), name
+    command, service = IN_COMPOSE
+    assert command["profiles"] == ["command"] and service["profiles"] == ["service"]
+    # The rest is the same, so that both reach the same results and providers.
+    assert command["environment"].items() <= service["environment"].items()
+    assert command["volumes"] == service["volumes"]
+
+
 def test_the_stack_has_one_service_that_starts_the_jobs():
     """Two would only wait for each other, and a second one could not take over the volume."""
     service = STACK["services"]["modelknots"]
 
-    assert service["command"] == ["serve"] and "entrypoint" not in service
+    assert service["command"][0] == "serve" and "entrypoint" not in service
     assert service["deploy"] == {"replicas": 1, "update_config": {"order": "stop-first"}}
     assert service["hostname"] == "{{.Node.Hostname}}"

@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from itertools import batched
 from pathlib import Path
+from typing import Any
 
 from modelknots import __version__
 from modelknots.berth import HostCheck, Moment
@@ -575,6 +576,20 @@ class Results:
     def read_all(self) -> list[StoredRun]:
         """In order of time."""
         return _runs(self._storage.read)
+
+    def latest(self, limit: int) -> list[StoredRun]:
+        """The last one first."""
+        rows = self._storage.read(
+            "SELECT id FROM run ORDER BY started DESC, id DESC LIMIT ?", (limit,)
+        )
+        marks = ", ".join("?" * len(rows))
+        found = [row["id"] for row in rows]
+        return _runs(self._storage.read, f"run.id IN ({marks})", found)[::-1] if rows else []
+
+    def figures(self) -> list[dict[str, Any]]:
+        """Of every test that has some, in order of time."""
+        rows = self._storage.read("SELECT * FROM figures ORDER BY started, test_id")
+        return [dict(row) for row in rows]
 
     def lacks_figures(self) -> bool:
         """Whether a test that is over has none yet."""

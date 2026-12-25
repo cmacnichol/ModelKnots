@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ job.name }}{% endblock %}
+{% block main %}
+{% call ui.head("Job", job.name, of_jobs.times(job)|join(", ")) %}
+<form method="post" action="/jobs/start"><input type="hidden" name="name" value="{{ job.name }}"><button{% if is_busy %} disabled{% endif %}>{{ ui.icon("new") }}Show the plan</button></form>
+<details class="sure"><summary class="button plain">Remove</summary>
+  <form method="post" action="/jobs/remove"><p>Its runs stay.</p><input type="hidden" name="name" value="{{ job.name }}"><button class="danger">Remove {{ job.name }}</button></form>
+</details>
+{% endcall %}
+{% if job.schedule and not (service and service.is_at_work) %}<p class="notice warn">No service is at work, so nothing starts this job at its time.</p>{% endif %}
+<section class="card">
+  {{ ui.strip("settings", "What it tests") }}
+  <dl class="inside">
+    <dt>Provider</dt><dd>{{ job.provider }}</dd>
+    <dt>Tests</dt><dd>{% for name in job.models %}<span class="block">{{ name }}</span>{% else %}every chat model{% endfor %}</dd>
+    <dt>Prompt</dt><dd>{{ job.prompt.name }}, {{ "{:,}".format(job.output_tokens) }} tokens out</dd>
+    {% if job.note %}<dt>Note</dt><dd>{{ job.note }}</dd>{% endif %}
+    {% if job.schedule %}<dt>Waits</dt><dd>up to {{ job.wait_min }} minutes while {{ job.provider }} is in use</dd>{% endif %}
+  </dl>
+</section>
+<section class="card">
+  {{ ui.strip("runs", "So far") }}
+  {% if history %}
+  <ul class="rows">{% for line in history %}<li><span class="grow">{{ line }}</span></li>{% endfor %}</ul>
+  <p class="inside quiet">{% for number in runs %}<a href="/runs/{{ number }}">Run {{ number }}</a> {% endfor %}</p>
+  {% else %}<p class="empty">It has not run yet.</p>{% endif %}
+</section>
+{% endblock %}

@@ -82,6 +82,18 @@ class Schedule:
         return found
 
 
+def new_schedule(at: str | None, every: str | None) -> Schedule | None:
+    """For a job that is about to be saved."""
+    if not at:
+        if every:
+            raise Problem("a job that starts on certain days needs a time too, such as 23:00")
+        return None
+    schedule = Schedule.read(at, every)
+    if not schedule.after(datetime.now(UTC)):
+        raise Problem(f"{at} has passed already")
+    return schedule
+
+
 def clock_time(text: str) -> time:
     if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", text.strip(), re.ASCII):
         raise Problem(f"{text!r} is no time from 00:00 to 23:59")

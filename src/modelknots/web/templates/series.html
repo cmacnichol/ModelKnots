@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}{{ chosen.test.choice }}{% endblock %}
+{% block main %}
+{% call ui.head("Series", chosen.test.choice, "Through " ~ chosen.run.provider ~ ", with " ~ chosen.run.prompt_name ~ " and " ~ "{:,}".format(chosen.run.output_tokens) ~ " tokens out. " ~ tests ~ (" test" if tests == 1 else " tests")) %}
+<a class="button plain" href="/runs/{{ chosen.run.id }}">Run {{ chosen.run.id }}</a>
+{% endcall %}
+
+{% if charts %}
+<div class="charts">
+  {% for each in charts %}
+  <figure class="card chart">
+    <figcaption><h2>{{ each.name }}</h2><span>{{ each.better }}</span><strong>{{ each.latest }}</strong></figcaption>
+    <div class="wide">
+    <svg viewBox="0 0 {{ area.WIDTH }} {{ area.HEIGHT }}" role="img" aria-label="{{ each.name }} of {{ each.points|length }} tests, the latest {{ each.latest }}">
+      {% for tick in each.ticks %}
+      <path class="grid" d="M{{ area.LEFT }} {{ tick.y|round(1) }}H{{ area.WIDTH - area.RIGHT }}"/>
+      <text class="axis end" x="{{ area.LEFT - 8 }}" y="{{ (tick.y + 4)|round(1) }}">{{ tick.text }}</text>
+      {% endfor %}
+      {% for x, number in each.runs %}
+      <text class="axis middle" x="{{ x|round(1) }}" y="{{ area.HEIGHT - 8 }}">{{ number }}</text>
+      {% endfor %}
+      {% for change in changes %}
+      <path class="change" d="M{{ change.x|round(1) }} {{ area.TOP }}V{{ area.HEIGHT - area.BOTTOM }}"/>
+      <text class="letter middle" x="{{ change.x|round(1) }}" y="{{ area.TOP - 8 }}">{{ change.letter }}</text>
+      {% endfor %}
+      {% for x, why in each.missing %}
+      <g class="missing" tabindex="0" data-tip="{{ why }}"><path class="reach" d="M{{ x|round(1) }} {{ area.TOP }}V{{ area.HEIGHT - area.BOTTOM }}"/><path class="cross" d="m{{ (x - 4)|round(1) }} {{ area.HEIGHT - area.BOTTOM - 8 }} 8 8m0-8-8 8"/></g>
+      {% endfor %}
+      <polyline class="line" points="{{ each.line }}"/>
+      {% for point in each.points %}
+      <g class="point{{ ' hollow' if point.is_from_memory }}" tabindex="0" data-tip="{{ point.about }}">
+        <path class="reach" d="M{{ point.x|round(1) }} {{ area.TOP }}V{{ area.HEIGHT - area.BOTTOM }}"/>
+        {% if point.low - point.high > 1 %}<path class="spread" d="M{{ point.x|round(1) }} {{ point.low|round(1) }}V{{ point.high|round(1) }}"/>{% endif %}
+        <circle cx="{{ point.x|round(1) }}" cy="{{ point.y|round(1) }}" r="4.5"/>
+      </g>
+      {% endfor %}
+    </svg>
+    </div>
+  </figure>
+  {% endfor %}
+  {% if changes %}
+  <section class="card changed">
+    {{ ui.strip("settings", "What changed") }}
+    <ul class="rows">
+      {% for change in changes %}
+      <li><span class="key">{{ change.letter }}</span><span class="grow">{% for line in change.lines %}<span class="block">{{ line }}</span>{% endfor %}</span><a href="/runs/{{ change.run }}">Run {{ change.run }}</a></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
+<p class="legend">Each point is the median of a test, with a bar from its lowest to its highest sample. Below it is the number of its run. A hollow point had a load from memory, and a cross is a test that failed.</p>
+{% else %}
+<p class="notice warn">No test of this series was carried out to its end, so there is nothing to draw.</p>
+{% endif %}
+
+{{ ui.terminal(text, "Series as text") }}
+{% endblock %}

@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}New run{% endblock %}
+{% block main %}
+{{ ui.head("New run", "Test models", "Each model is loaded, answers the prompt once, and then three more times. Every model of the provider is unloaded before each test. You see the whole plan and are asked before anything starts.") }}
+
+<section class="card">
+  {{ ui.strip("settings", "Provider") }}
+  <form class="inside inline">
+    <select name="provider" aria-label="Provider" id="provider">
+      {% if not chosen %}<option value="" disabled selected>Choose a provider</option>{% endif %}
+      {% for each in providers %}<option value="{{ each.name }}"{% if each.name == chosen %} selected{% endif %}>{{ each.name }}, {{ each.type }}</option>{% endfor %}
+    </select>
+    <button class="plain">Look at it</button>
+    {% if snapshot %}
+    <span class="quiet">{{ snapshot.engine }} {{ snapshot.version or "" }}, {{ snapshot.loaded()|join(", ") ~ " loaded" if snapshot.loaded() else "nothing loaded" }}</span>
+    {% if snapshot.busy() %}<span class="badge warn">In use: {{ snapshot.busy()|join(", ") }}</span>{% else %}<span class="badge good">Idle</span>{% endif %}
+    {% endif %}
+  </form>
+</section>
+{% if trouble %}<p class="notice bad">{{ trouble }}</p>{% endif %}
+
+{% if snapshot %}
+<form method="post" action="/new">
+<input type="hidden" name="provider" value="{{ chosen }}">
+
+{% macro choice(name, presets, about=None) %}
+<div class="choice">
+  {% for preset in presets %}
+  {% if preset == DEFAULT %}
+  <label class="whole"><input type="checkbox" name="model" value="{{ name }}"><strong>{{ name }}</strong>{% if about %}<small>{{ about }}</small>{% endif %}</label>
+  {% endif %}
+  {% endfor %}
+  {% if presets|length > 1 %}
+  <div class="presets">
+    {% for preset in presets if preset != DEFAULT %}
+    <label><input type="checkbox" name="model" value="{{ name }}:{{ preset }}">{{ preset }}</label>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}
+
+<section class="card">
+  {{ ui.strip("results", "Models") }}
+  <div class="inside">
+    <p class="quiet">Pick a model for its default preset, and a preset below its name to test that one too. With none picked, every chat model is tested with its default preset.</p>
+    <div class="choices">
+      {% for model in snapshot.models if model.can_chat and not model.skip_reason %}
+      {{ choice(model.id, model.presets) }}
+      {% else %}<p class="quiet">It has no chat model.</p>{% endfor %}
+    </div>
+    {% if library and library.copyable %}
+    <h3>ModelHarbor would copy these to {{ library.tier }} first</h3>
+    <div class="choices">
+      {% for model in library.copyable %}
+      {{ choice(model.alias, (DEFAULT,), [wording.size(model.bytes) ~ " from " ~ model.source, wording.copying(model)]|select|join(", ")) }}
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if no_library %}<p class="quiet">What ModelHarbor could copy is not listed: {{ no_library }}</p>{% endif %}
+    {% set skipped = snapshot.models|selectattr("can_chat")|selectattr("skip_reason")|list %}
+    {% if skipped %}
+    <details><summary>{{ skipped|length }} that a run skips unless you pick them</summary>
+      <div class="choices">{% for model in skipped %}{{ choice(model.id, model.presets, model.skip_reason) }}{% endfor %}</div>
+    </details>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  {{ ui.strip("prompts", "What they answer") }}
+  <div class="inside fields">
+    <label class="two">Prompt
+      <select name="prompt">
+        {% for each in built_in %}<option value="{{ each.name }}">{{ each.name }}, about {{ "{:,}".format(each.tokens) }} tokens</option>{% endfor %}
+        {% for each in stored %}<option value="{{ STORED }}{{ each.name }}">{{ each.name }}, stored</option>{% endfor %}
+      </select>
+      <small>Results with another prompt cannot be compared.</small>
+    </label>
+    <label>Output tokens
+      <input name="output_tokens" type="number" min="2" value="512" required>
+      <small>The length of every answer. Each length has its own series.</small>
+    </label>
+    <label>Latest end
+      <input name="until" type="time">
+      <small>No further test begins after it. Empty for none.</small>
+    </label>
+    <label class="two">Note
+      <input name="note" maxlength="500" placeholder="What you changed since the last run">
+    </label>
+  </div>
+</section>
+
+<div class="go">
+  <button name="do" value="start"{% if is_busy %} disabled{% endif %}>{{ ui.icon("new") }}Show the plan</button>
+  <span class="quiet">{% if is_busy %}Something is <a href="/live">going on already</a>.{% else %}Nothing starts before you say yes to the plan.{% endif %}</span>
+</div>
+
+<details class="card later">
+  <summary class="strip">{{ ui.icon("jobs") }}<h2>Or save it as a job</h2></summary>
+  <div class="inside fields">
+    <label>Name<input name="name" maxlength="60" placeholder="nightly"></label>
+    <fieldset class="segmented">
+      <legend>When</legend>
+      <label><input type="radio" name="when" value="by hand" checked>By hand</label>
+      <label><input type="radio" name="when" value="days">On certain days</label>
+      <label><input type="radio" name="when" value="once">Once</label>
+    </fieldset>
+    <label class="if-time">Time<input name="at" type="time"><small>By the clock of the computer with the service{% if service %}, {{ service.zone }}{% endif %}.</small></label>
+    <fieldset class="days if-days">
+      <legend>Days</legend>
+      {% for day in DAYS %}<label><input type="checkbox" name="day" value="{{ day }}">{{ day|capitalize }}</label>{% endfor %}
+    </fieldset>
+    <label class="if-once">Date<input name="date" type="date" min="{{ today }}" value="{{ today }}"></label>
+    <label class="if-time">Wait up to<input name="wait" type="number" min="1" value="{{ wait_min }}"><small>Minutes, while the provider is in use.</small></label>
+  </div>
+  <p class="notice warn inside if-time">At its set time the job starts <strong>without asking</strong>, as soon as the provider is idle. It then unloads every model there.</p>
+  <div class="inside"><button class="plain" name="do" value="save">Save job</button></div>
+</details>
+</form>
+{% endif %}
+{% endblock %}

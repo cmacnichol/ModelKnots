@@ -1,0 +1,90 @@
+{# Icons of our own, on a grid of 20. #}
+{% macro icon(name) %}
+<svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+{% if name == "status" %}<path d="M3 17h14M5.5 14V9M10 14V4M14.5 14v-3"/>
+{% elif name == "results" %}<path d="M3 4h14M3 10h14M3 16h14M8 4v12"/>
+{% elif name == "runs" %}<path d="M10 2v3M10 15v3"/><circle cx="10" cy="10" r="4"/>
+{% elif name == "new" %}<path d="M6 3.5 16 10 6 16.5Z"/>
+{% elif name == "jobs" %}<circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/>
+{% elif name == "prompts" %}<path d="M4 3h8l4 4v10H4ZM12 3v4h4M7 11h6M7 14h4"/>
+{% elif name == "text" %}<path d="m4 6 4 4-4 4M10 15h6"/>
+{% elif name == "chart" %}<path d="M3 3v14h14M6 13l3-4 3 2 4-6"/>
+{% elif name == "settings" %}<path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/>
+{% elif name == "note" %}<path d="m4 16 1-4 8-8 3 3-8 8Z"/>
+{% elif name == "compare" %}<path d="M4 7h12l-3-3M16 13H4l3 3"/>
+{% elif name == "theme" %}<circle cx="10" cy="10" r="6.5"/><path class="solid" d="M10 3.5a6.5 6.5 0 0 1 0 13Z"/>
+{% elif name == "leave" %}<path d="M8 3H4v14h4M9 10h8M14 7l3 3-3 3"/>
+{% endif %}
+</svg>
+{% endmacro %}
+
+{% macro logo() %}
+<svg class="logo" viewBox="0 0 44 24" aria-hidden="true">
+  <path d="M1 12h9c6 0 5-9 12-9s7 18 0 18S16 12 22 12s5 0 6 0"/>
+  <path d="M31 12h12"/>
+</svg>
+{% endmacro %}
+
+{% macro head(over, title, about=None) %}
+<header class="head">
+  <div>
+    <p class="over">{{ over }}</p>
+    <h1>{{ title }}</h1>
+    {% if about %}<p class="about">{{ about }}</p>{% endif %}
+  </div>
+  {% if caller is defined %}<div class="actions">{{ caller() }}</div>{% endif %}
+</header>
+{% endmacro %}
+
+{% macro strip(name, text) %}
+<div class="strip">{{ icon(name) }}<h2>{{ text }}</h2>{% if caller is defined %}<div class="actions">{{ caller() }}</div>{% endif %}</div>
+{% endmacro %}
+
+{% macro outcome(run) %}
+<span class="badge {{ tone(run) }}">{{ of_jobs.outcomes(run) }}</span>
+{% endmacro %}
+
+{% macro terminal(text, name="Result as text") %}
+<section class="card">
+  {% call strip("text", name) %}<button type="button" class="small" data-copy="terminal" hidden>Copy</button>{% endcall %}
+  <pre class="terminal" id="terminal" tabindex="0">{{ text }}</pre>
+</section>
+{% endmacro %}
+
+{% macro results(found) %}
+<div class="wide">
+<table>
+  <thead><tr>
+    <th>Model</th><th>Preset</th><th class="number">Prompt tok/s</th><th class="number">Generation tok/s</th>
+    <th class="number">First token</th><th class="number">Load</th><th class="number">End to end</th>
+    <th>Engine</th><th>Provider</th><th>Prompt</th><th class="number">Tests</th><th>Latest</th>
+  </tr></thead>
+  <tbody>
+  {% for result in found %}
+  <tr>
+    <th scope="row"><a href="{{ link('/series', test=result.name) }}">{{ result.row["model"] }}</a></th>
+    <td>{{ result.row["preset"] }}</td>
+    <td class="number">{{ result.speed("prompt_tokens_per_s") }}</td>
+    <td class="number strong">{{ result.speed("generation_tokens_per_s") }}</td>
+    <td class="number">{{ result.seconds("time_to_first_token_s") }}</td>
+    <td class="number">{{ result.load }}</td>
+    <td class="number strong">{{ result.seconds("end_to_end_s") }}</td>
+    <td>{{ result.row["engine"] }} {{ result.row["engine_version"] or "" }}</td>
+    <td>{{ result.row["provider"] }}</td>
+    <td>{{ result.row["prompt"] }}, {{ "{:,}".format(result.row["output_tokens"]) }} out</td>
+    <td class="number">{{ result.tests }}</td>
+    <td><a href="/runs/{{ result.row['run'] }}">{{ wording.moment(result.started) }}</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+
+{% macro service_badge(service) %}
+{% if service and service.is_at_work %}
+<span class="badge good">Service at work on {{ service.computer }}</span>
+{% else %}
+<span class="badge warn">No service at work</span>
+{% endif %}
+{% endmacro %}

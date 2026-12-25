@@ -3,8 +3,9 @@
 #
 #   docker compose -f docker/temporary-servers.yml up -d --wait
 #   docker compose -f docker/temporary-servers.yml run --rm modelknots show
+#   docker compose -f docker/temporary-servers.yml --profile service up -d --wait
 #
-# Everyone can read the passwords here. So both servers answer on this computer only, and none of the
+# Everyone can read the passwords here. So all of it answers on this computer only, and none of the
 # passwords may be used anywhere else. The README says how to use them and how the results get to
 # another server. For a Swarm there is stack.example.yml.
 
@@ -64,7 +65,7 @@ services:
       start_interval: 1s
 
   # No server: `run --rm modelknots` runs one command, and `up` leaves it out.
-  modelknots:
+  modelknots: &modelknots
     image: modelknots
     build: ..
     profiles: [command]
@@ -73,8 +74,8 @@ services:
         condition: service_healthy
     # A stopped run waits for answers to end, and gives a copied model its tier back.
     stop_grace_period: 20m
-    environment:
-      TZ: ${TZ:-Etc/UTC}  # such as Europe/Berlin
+    environment: &environment
+      TZ: ${TZ:-Etc/UTC}  # such as Europe/Berlin. The times of jobs go by it
       MODELKNOTS_DB_PASSWORD: temporary
       # Without a value, a key comes from the shell or from the file docker/.env. Add each that your
       # config names.
@@ -91,6 +92,20 @@ services:
           create_host_path: false  # Docker Desktop makes a folder all the same when it is missing
     extra_hosts:
       - host.docker.internal:host-gateway  # what this computer is called in a container
+
+  # The web app, and what starts each job at its set times. `up` leaves it out unless you ask for it
+  # with `--profile service`, because a job that is due unloads every model of its provider.
+  service:
+    <<: *modelknots
+    command: [serve, --web, "0.0.0.0:8642"]
+    profiles: [service]
+    restart: unless-stopped
+    hostname: service  # what the results call the computer
+    ports:
+      - 127.0.0.1:18642:8642
+    environment:
+      <<: *environment
+      MODELKNOTS_WEB_PASSWORD: temporary-web
 
 configs:
   # Both logins are as the README has them for any server. This one is made when the volume is empty.

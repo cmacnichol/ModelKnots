@@ -68,13 +68,21 @@ def read_built_in(prompt: BuiltIn) -> Prompt:
 
 
 def read(path: Path) -> Prompt:
+    where = path.as_posix()
     try:
-        # Line ends become \n here, so the fingerprint is the same on every system.
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as error:
-        raise Problem(
-            f"the prompt {path.as_posix()} could not be read ({type(error).__name__})"
-        ) from None
+        content = path.read_bytes()
+    except OSError as error:
+        raise Problem(f"the prompt {where} could not be read ({type(error).__name__})") from None
+    return Prompt(path.name, text_of(content, where))
+
+
+def text_of(content: bytes, name: str) -> str:
+    """Of a file. `name` is for the message when it is no text."""
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise Problem(f"the prompt {name} could not be read ({type(error).__name__})") from None
     if not text.strip():
-        raise Problem(f"the prompt {path.as_posix()} is empty")
-    return Prompt(path.name, text)
+        raise Problem(f"the prompt {name} is empty")
+    # So the fingerprint is the same on every system.
+    return text.replace("\r\n", "\n").replace("\r", "\n")

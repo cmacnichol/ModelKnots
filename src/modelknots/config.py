@@ -63,7 +63,7 @@ class PostgresConfig:
         return f"the database {self.database} at {self.host}:{self.port}"
 
     def password(self) -> str:
-        password = _secret(self.password_env)
+        password = secret(self.password_env)
         if not password:
             raise Problem(f"{self.password_env}, the variable with the password of {self}, is not "
                           "set")
@@ -106,7 +106,7 @@ class Config:
         raise Problem(f"there is no provider {name!r} in {self.where}. It has: {names}")
 
 
-def _secret(variable: str) -> str:
+def secret(variable: str) -> str:
     """What the variable holds. Without it, what is in the file that a variable of the same name and
     `_FILE` names, which is how Docker hands over a secret. Empty when there is neither."""
     if value := os.environ.get(variable):
@@ -128,7 +128,7 @@ def _secret(variable: str) -> str:
 
 
 def _key(variable: str, whose: str) -> str:
-    key = _secret(variable).strip()
+    key = secret(variable).strip()
     if not key:
         raise Problem(f"{variable}, the variable with the key of {whose}, is not set")
     if not re.fullmatch(r"[!-~]+", key):
