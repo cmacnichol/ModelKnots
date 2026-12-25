@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC
 
 from modelknots import comparing
-from modelknots.comparing import Difference, Entry
+from modelknots.comparing import Entry, Step
 from modelknots.judging import State
 from modelknots.modelharbor import Artifact
 from modelknots.results import TESTED, Results, StoredRun
@@ -55,7 +55,8 @@ class Figures:
     revision: str | None
     configuration_fingerprint: str | None
     changes: str | None
-    """Since the test before it in the series, one in each line."""
+    """Since the test before it in the series, with the notes that came or went, one in each
+    line."""
     run_note: str | None
     outcome: str
     """One of the `OUTCOMES`."""
@@ -104,15 +105,17 @@ def bring_up_to_date(results: Results, *, only_if_missing: bool = False) -> str 
 def _of_all(runs: Sequence[StoredRun]) -> Mapping[int, Mapping[str, object]]:
     entries = [Entry(run, test) for run in runs for test in run.tests]
     found = {}
-    for series, own in comparing.every_series(entries):
-        changes = {step.entry.test.id: step.changes for step in comparing.follow(series.tests)}
-        for entry in own:
-            figures = _of(entry, own[0].name, changes.get(entry.test.id, []))
-            found[entry.test.id] = asdict(figures)
+    for own in comparing.every_series(entries):
+        # Of its own tests alone, because a chart draws no others between them.
+        has_one_before = False
+        for step in comparing.follow(own):
+            changes = _in_words(step) if has_one_before else []
+            found[step.entry.test.id] = asdict(_of(step.entry, own[0].name, changes))
+            has_one_before = has_one_before or not step.entry.test.skip_reason
     return found
 
 
-def _of(entry: Entry, series: str, changes: Sequence[Difference]) -> Figures:
+def _of(entry: Entry, series: str, changes: Sequence[str]) -> Figures:
     run, test = entry.run, entry.test
     artifact = test.artifact or Artifact()
     figures = Figures(
@@ -131,7 +134,7 @@ def _of(entry: Entry, series: str, changes: Sequence[Difference]) -> Figures:
         quantization=artifact.quantization,
         revision=artifact.revision,
         configuration_fingerprint=test.configuration.fingerprint if test.configuration else None,
-        changes="\n".join(map(_in_words, changes)) or None,
+        changes="\n".join(changes) or None,
         run_note=run.note,
         outcome=test.outcome,
         copy=FOR_THIS if test.copy else FOR_EARLIER if test.copied_for else NO_COPY,
@@ -164,8 +167,18 @@ def _of(entry: Entry, series: str, changes: Sequence[Difference]) -> Figures:
     return figures
 
 
-def _in_words(change: Difference) -> str:
-    """Without an address, which only the command `series` shows. A version can look like one."""
-    said = str(change)
-    is_safe = change.name == comparing.ENGINE_VERSION or not ADDRESS.search(said)
-    return said if is_safe else f"{change.name} changed"
+def _in_words(step: Step) -> list[str]:
+    """What the command `series` says before this test. Only there it can name an address."""
+    said = [
+        # A version can look like one.
+        str(change) if change.name == comparing.ENGINE_VERSION
+        else _without_address(str(change), f"{change.name} changed")
+        for change in step.changes
+    ]
+    said += [_without_address(f"no longer: {note}", "a note is gone") for note in step.ended_notes]
+    said += [_without_address(f"note: {note}", "a new note") for note in step.notes]
+    return said
+
+
+def _without_address(text: str, otherwise: str) -> str:
+    return otherwise if ADDRESS.search(text) else text

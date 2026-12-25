@@ -180,13 +180,13 @@ def _model_of(chosen: Entry, entries: Sequence[Entry]) -> str | None:
     return closest.model if closest else None
 
 
-def every_series(entries: Sequence[Entry]) -> list[tuple[Series, list[Entry]]]:
-    """Each with its own tests, which are those that `series` finds it for. When a run held a model
-    under two names, a series can also show a test that has another one for its own."""
-    found: dict[Hashable, Series] = {}
+def every_series(entries: Sequence[Entry]) -> list[list[Entry]]:
+    """The tests that `series` finds the same one for, in order of time. When a run held a model
+    under two names, that one can also show a test which has another one for its own."""
+    found: dict[Hashable, tuple[int, ...]] = {}
     """By all that `series` goes by, so that a thousand tests do not take a thousand times as long
     as one."""
-    together: dict[Hashable, tuple[Series, list[Entry]]] = {}
+    together: dict[tuple[int, ...], list[Entry]] = {}
     for entry in entries:
         run = entry.run
         what = (
@@ -198,9 +198,8 @@ def every_series(entries: Sequence[Entry]) -> list[tuple[Series, list[Entry]]]:
             run.output_tokens,
         )
         if what not in found:
-            found[what] = series(entry, entries)
-        ids = tuple(each.test.id for each in found[what].tests)
-        together.setdefault(ids, (found[what], []))[1].append(entry)
+            found[what] = tuple(each.test.id for each in series(entry, entries).tests)
+        together.setdefault(found[what], []).append(entry)
     return list(together.values())
 
 

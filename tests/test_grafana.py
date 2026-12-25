@@ -221,25 +221,62 @@ def test_end_to_end_times_with_a_copy_are_marked(grafana, each_day, run):
         "", "incomplete", "unverified, with a copy", "with a copy"
     ]
     # Its model was there already, because it was copied for the test before.
-    assert grafana.open(preset="fast").chart("End-to-end time") == [
-        ("valid", 3.3)
-    ]
+    fast = grafana.open(preset="fast")
+    assert fast.chart("End-to-end time") == [("without its copy", 3.3)]
+    assert fast.table("Tests of this series")[0]["Marks"] == "without its copy"
 
 
 @only_in_postgresql
-def test_every_mark_in_a_chart_has_its_look(grafana):
-    """Without one it would look like a valid test."""
-    for title in OVER_TIME:
-        [panel] = [panel for panel in DASHBOARD["panels"] if panel["title"] == title]
-        looks = {each["matcher"]["options"]: each["properties"] for each in
-                 panel["fieldConfig"]["overrides"]}
-        marks = {"valid", "unverified"}
-        if title == "End-to-end time":
-            marks |= {"with a copy", "unverified, with a copy", "incomplete"}
-        assert set(looks) == marks
-        as_points = {name for name, look in looks.items()
-                     if {"id": "custom.drawStyle", "value": "points"} in look}
-        assert as_points == marks - {"valid"}
+def test_a_load_from_memory_is_marked(grafana, each_day, run):
+    from_memory = 0.1
+    each_day()
+    each_day(Past(load_s=from_memory))
+    each_day(Past(load_s=from_memory, copy=COPIED, verdicts=(UNVERIFIED,) * 4))
+    run("show")
+
+    opened = grafana.open()
+
+    marks = ["", "load from memory", "unverified, load from memory, with a copy"]
+    assert [mark for mark, _ in opened.chart("End-to-end time")] == ["valid", *marks[1:]]
+    assert [row["Marks"] for row in opened.table("Tests of this series")] == marks[::-1]
+    assert opened.table("$prompt, $length tokens")[0]["Marks"] == marks[-1]
+    shown = run("series", QWEN).out
+    assert shown.count("from memory  ") == 2
+
+def look(title: str, mark: str) -> dict[str, object]:
+    """How a chart draws what has this mark. The last rule that fits wins."""
+    [panel] = [panel for panel in DASHBOARD["panels"] if panel["title"] == title]
+    found = {"custom.drawStyle": panel["fieldConfig"]["defaults"]["custom"]["drawStyle"]}
+    for each in panel["fieldConfig"]["overrides"]:
+        rule = each["matcher"]
+        if rule["id"] == "byName":
+            fits = mark == rule["options"]
+        else:
+            fits = re.search(rule["options"].strip("/"), mark)
+        if fits:
+            found |= {one["id"]: one["value"] for one in each["properties"]}
+    return found
+
+
+@pytest.mark.parametrize("title", OVER_TIME)
+def test_only_valid_tests_are_on_the_line_and_the_unverified_have_a_colour_of_their_own(title):
+    marks = ["valid", "unverified"]
+    if title == "End-to-end time":
+        marks += ["with a copy", "incomplete", "without its copy", "load from memory"]
+        marks += [f"unverified, {mark}" for mark in marks[2:]]
+    looks = {mark: look(title, mark) for mark in marks}
+
+    lines = [mark for mark in marks if looks[mark]["custom.drawStyle"] == "line"]
+    assert lines == ["valid"]
+    colours = {mark: looks[mark]["color"]["fixedColor"] for mark in marks}
+    assert {mark for mark in marks if colours[mark] == colours["unverified"]} == {
+        mark for mark in marks if "unverified" in mark
+    }
+    assert [mark for mark in marks if colours[mark] == colours["valid"]] == ["valid"]
+    if title == "End-to-end time":
+        assert colours["with a copy"] != colours["incomplete"]
+        big = {mark for mark in marks if "custom.pointSize" in looks[mark]}
+        assert big == {"with a copy", "unverified, with a copy"}
 
 
 @only_in_postgresql

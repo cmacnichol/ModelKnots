@@ -469,7 +469,7 @@ The figures of each test for charts, since issue 25 (layout 11, in the file too)
 
 - **`figures.bring_up_to_date(results)` is the one function to call** after anything that changes results, such as taking over a file. It calculates the rows of all tests again and writes those that differ, because a new test can show that two series are one. It runs at the end of a run, however that ended, after `note`, and in `show`, `compare` and `series` when a test has no row. It never fails but returns what to tell the user. Do not call it within a transaction.
 - The numbers come from `comparing.py` and `results.py`, which `show` and `series` use too. Nothing is calculated in SQL.
-- **A row has one series, while `series` can show one test in two:** when a run held a model under two names and another run only one of them. So a test belongs to the series that `series RUN/NAME` shows for it (`comparing.every_series`).
+- **A row has one series, while `series` can show one test in two:** when a run held a model under two names and another run only one of them. So a test belongs to the series that `series RUN/NAME` shows for it (`comparing.every_series`), and its `changes` are since the test before it there, which a chart draws beside it.
 - A test without an end may still be going on, so it gets its row only once its run has ended or its provider has a later run. Then it has failed.
 - `changes` leaves out every value that looks like an address, also in a setting: the `device` of `llama-server` can name another computer. The reason why a test failed is not stored there at all.
 - A series goes by `started`, as a chart does, and not by the numbers of the runs.
@@ -480,7 +480,7 @@ The dashboard for Grafana, since issue 26 (`grafana/modelknots.json`). The READM
 
 - It is one file, written to be imported: the data source is chosen there, and its fixed UID `modelknots` lets a later version take the place of an earlier one. After a change in Grafana's editor, export it "for sharing externally" and check that the file still has no name of your own.
 - `tests/test_grafana.py` asks a real PostgreSQL every query in it, as the login for charts. So a change of the table `figures` that breaks the dashboard is noticed. It cannot see what Grafana makes of the answers, so look at it after a change.
-- **Colour says whether a test is valid, and a bigger point that the time holds a copy.** A fourth colour could not be told apart from these by everyone.
+- **Only valid tests without any mark are on the line.** The other end-to-end times have the marks of `series` for a name: orange for all that are unverified, green for a copy, gray for the rest. A fourth hue beside blue, orange and green could not be told apart by everyone, so a bigger point says that an unverified time holds a copy.
 - The comparison takes only tests with the text of the prompt that the chosen series has, and one per model and preset.
 - Tried with Grafana 11.5.2 and PostgreSQL 18 in containers, with made-up results over eight weeks: two engine versions, a new revision, an edited setting, and tests that failed, were skipped, unverified, copied or incomplete.
 

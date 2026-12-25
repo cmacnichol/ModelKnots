@@ -33,6 +33,7 @@ from past import (
     past_run,
     seen,
     skipped,
+    with_notes,
     with_settings,
 )
 
@@ -366,6 +367,37 @@ def test_each_test_is_in_the_series_that_the_command_shows_for_it(run, charted):
         assert {str(one.run) for one in rows if one.series == row.series} <= set(runs)
 
 
+def test_a_change_is_since_the_test_before_it_in_the_same_series_of_the_table(run, charted):
+    past_run(Past("A-copy"), Past())
+    past_run(Past("A-copy"), version="0.9.0")
+    past_run(version="0.9.0")
+    run("show")
+
+    # `series` also has the test of run 2 between those two, and names the change there.
+    assert [(row.series, row.changes) for row in charted()] == [
+        ("1/A-copy", None),
+        (f"1/{QWEN}", None),
+        ("1/A-copy", "engine version from 0.8.9 to 0.9.0"),
+        (f"1/{QWEN}", "engine version from 0.8.9 to 0.9.0"),
+    ]
+
+
+def test_notes_about_the_configuration_that_come_and_go_are_changes(run, charted):
+    slow, asked = "a part was read from the SSD", "http://192.0.2.20/x did not answer"
+    past_run(skipped())
+    past_run(Past(configuration=with_notes("known from the start")))
+    past_run(Past(configuration=with_notes("known from the start", slow, asked)))
+    past_run(Past(configuration=with_notes("known from the start", slow, asked)))
+    past_run(Past(configuration=with_notes("known from the start")))
+    run("show")
+
+    assert [row.changes for row in charted()] == [
+        None, None, f"note: {slow}\na new note", None, f"no longer: {slow}\na note is gone"
+    ]
+    shown = run("series", QWEN).out
+    assert f"Note: {slow}" in shown and f"No longer: {slow}" in shown
+
+
 def test_what_another_provider_calls_by_this_name_makes_no_series(run, charted):
     past_run(Past("local-model", artifact=None))
     past_run(Past("local-model"), provider="laptop")
@@ -385,28 +417,34 @@ def test_all_series_together_are_those_that_are_found_one_by_one():
         None, artifact(), artifact("someone/Other"), artifact(quantization=None), artifact("x/Y")
     )
     for _ in range(40):
-        choices = [(name, preset) for name in "ABC" for preset in ("default", "fast")]
+        engine = chance.choice(("omlx", "omlx", "llama-server"))
+        presets = ("default", "fast") if engine == "omlx" else ("default",)
+        choices = [(name, preset) for name in "ABC" for preset in presets]
         past_run(
             *(
                 Past(name, preset=preset, artifact=chance.choice(sources))
-                for name, preset in chance.sample(choices, chance.randint(1, 4))
+                for name, preset in chance.sample(choices, chance.randint(1, 3))
             ),
             provider=chance.choice(("studio", "laptop")),
-            provider_type=chance.choice(("omlx", "omlx", "llama-server")),
+            provider_type=engine,
             output_tokens=chance.choice((512, 512, 256)),
         )
     with closing(Results(place(), create=False)) as store:
         entries = [Entry(run, test) for run in store.read_all() for test in run.tests]
 
-    together = {
-        entry.test.id: series
-        for series, own in comparing.every_series(entries)
-        for entry in own
-    }
+    def alone(entry: Entry) -> list[int]:
+        return [each.test.id for each in comparing.series(entry, entries).tests]
 
-    assert len(together) == len(entries)
-    for entry in entries:
-        assert together[entry.test.id].tests == comparing.series(entry, entries).tests
+    together = comparing.every_series(entries)
+
+    assert sorted(entry.test.id for own in together for entry in own) == [
+        entry.test.id for entry in entries
+    ]
+    for own in together:
+        assert all(alone(entry) == alone(own[0]) for entry in own)
+        assert {entry.test.id for entry in own} <= set(alone(own[0]))
+        assert own == [entry for entry in entries if entry in own]
+    assert len({tuple(alone(own[0])) for own in together}) == len(together)
 
 
 # When they are stored

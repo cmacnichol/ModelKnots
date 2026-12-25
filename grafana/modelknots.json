@@ -207,7 +207,7 @@
       "id": 2,
       "type": "timeseries",
       "title": "End-to-end time",
-      "description": "The copy to the serving tier if there was one, the load and the first answer. A big point holds a copy. An incomplete one lacks it, because nobody can tell how long the copy took. A test that failed or was skipped has none and is not drawn.",
+      "description": "The copy to the serving tier if there was one, the load and the first answer. Only the points on the line can be held against each other as they are. The name of any other says why. A test that failed or was skipped has none and is not drawn.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "${DS_MODELKNOTS}"
@@ -228,7 +228,7 @@
           "format": "time_series",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT started AS time, CASE\n    WHEN end_to_end_is_incomplete = 1 THEN 'incomplete'\n    WHEN copy != 'for this test' THEN first_answer\n    WHEN first_answer = 'valid' THEN 'with a copy'\n    ELSE first_answer || ', with a copy'\n  END AS metric, end_to_end_s AS value\nFROM modelknots.figures\nWHERE series = '$series' AND $__timeFilter(started) AND end_to_end_s IS NOT NULL\nORDER BY started, test_id"
+          "rawSql": "SELECT started AS time, coalesce(nullif(concat_ws(', ',\n    CASE WHEN first_answer != 'valid' THEN first_answer END,\n    CASE WHEN load_from_memory = 1 THEN 'load from memory' END,\n    CASE WHEN end_to_end_is_incomplete = 1 THEN 'incomplete'\n      WHEN copy = 'for this test' THEN 'with a copy'\n      WHEN copy = 'for an earlier test' THEN 'without its copy' END\n  ), ''), 'valid') AS metric, end_to_end_s AS value\nFROM modelknots.figures\nWHERE series = '$series' AND $__timeFilter(started) AND end_to_end_s IS NOT NULL\nORDER BY started, test_id"
         }
       ],
       "fieldConfig": {
@@ -266,15 +266,15 @@
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "unverified"
+              "id": "byRegexp",
+              "options": "/^(?!valid$)/"
             },
             "properties": [
               {
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#e76624"
+                  "fixedColor": "#8e8e8e"
                 }
               },
               {
@@ -295,21 +295,13 @@
                   "mode": "fixed",
                   "fixedColor": "#00a888"
                 }
-              },
-              {
-                "id": "custom.drawStyle",
-                "value": "points"
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 13
               }
             ]
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "unverified, with a copy"
+              "id": "byRegexp",
+              "options": "/unverified/"
             },
             "properties": [
               {
@@ -318,33 +310,18 @@
                   "mode": "fixed",
                   "fixedColor": "#e76624"
                 }
-              },
-              {
-                "id": "custom.drawStyle",
-                "value": "points"
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 13
               }
             ]
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "incomplete"
+              "id": "byRegexp",
+              "options": "/with a copy/"
             },
             "properties": [
               {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#8e8e8e"
-                }
-              },
-              {
-                "id": "custom.drawStyle",
-                "value": "points"
+                "id": "custom.pointSize",
+                "value": 13
               }
             ]
           }
@@ -669,7 +646,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT started AS \"Tested\", run AS \"Run\", concat_ws(' ', engine, engine_version) AS \"Engine\",\n  end_to_end_s AS \"End to end\", time_to_first_token_s AS \"First token\",\n  prompt_tokens_per_s AS \"Prompt\", generation_tokens_per_s AS \"Generation\",\n  concat_ws(', ',\n    CASE WHEN outcome != 'tested' THEN outcome END,\n    CASE WHEN samples = first_answer AND samples != 'valid' THEN samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND samples != 'valid' THEN 'samples ' || samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND first_answer != 'valid' THEN 'first answer ' || first_answer END,\n    CASE WHEN end_to_end_is_incomplete = 1 THEN 'incomplete' WHEN copy = 'for this test' THEN 'with a copy' END\n  ) AS \"Marks\",\n  replace(changes, E'\\n', '; ') AS \"Changes\"\nFROM modelknots.figures\nWHERE series = '$series' AND $__timeFilter(started)\nORDER BY started DESC, test_id DESC"
+          "rawSql": "SELECT started AS \"Tested\", run AS \"Run\", concat_ws(' ', engine, engine_version) AS \"Engine\",\n  end_to_end_s AS \"End to end\", time_to_first_token_s AS \"First token\",\n  prompt_tokens_per_s AS \"Prompt\", generation_tokens_per_s AS \"Generation\",\n  concat_ws(', ',\n    CASE WHEN outcome != 'tested' THEN outcome END,\n    CASE WHEN samples = first_answer AND samples != 'valid' THEN samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND samples != 'valid' THEN 'samples ' || samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND first_answer != 'valid' THEN 'first answer ' || first_answer END,\n    CASE WHEN load_from_memory = 1 THEN 'load from memory' END,\n    CASE WHEN end_to_end_is_incomplete = 1 THEN 'incomplete'\n      WHEN copy = 'for this test' THEN 'with a copy'\n      WHEN copy = 'for an earlier test' THEN 'without its copy' END\n  ) AS \"Marks\",\n  replace(changes, E'\\n', '; ') AS \"Changes\"\nFROM modelknots.figures\nWHERE series = '$series' AND $__timeFilter(started)\nORDER BY started DESC, test_id DESC"
         }
       ],
       "fieldConfig": {
@@ -716,7 +693,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 180
+                "value": 230
               }
             ]
           },
@@ -744,7 +721,7 @@
               },
               {
                 "id": "decimals",
-                "value": 1
+                "value": 2
               },
               {
                 "id": "custom.width",
@@ -784,7 +761,7 @@
               },
               {
                 "id": "decimals",
-                "value": 0
+                "value": 1
               },
               {
                 "id": "custom.width",
@@ -872,7 +849,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT CASE preset WHEN 'default' THEN model ELSE model || ', ' || preset END AS \"Model\",\n  concat_ws(', ',\n    CASE WHEN outcome != 'tested' THEN outcome END,\n    CASE WHEN samples = first_answer AND samples != 'valid' THEN samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND samples != 'valid' THEN 'samples ' || samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND first_answer != 'valid' THEN 'first answer ' || first_answer END,\n    CASE WHEN end_to_end_is_incomplete = 1 THEN 'incomplete' WHEN copy = 'for this test' THEN 'with a copy' END\n  ) AS \"Marks\",\n  generation_tokens_per_s AS \"Generation\", prompt_tokens_per_s AS \"Prompt\",\n  time_to_first_token_s AS \"First token\", end_to_end_s AS \"End to end\",\n  started AS \"Tested\", concat_ws(' ', engine, engine_version) AS \"Engine\"\nFROM (\n  SELECT DISTINCT ON (model, preset) * FROM (\n    SELECT DISTINCT ON (series) * FROM modelknots.figures\n    WHERE provider = '$provider' AND CAST(output_tokens AS text) = '$length' AND outcome = 'tested'\n      AND prompt_fingerprint = (SELECT prompt_fingerprint FROM modelknots.figures WHERE series = '$series' LIMIT 1)\n    ORDER BY series, started DESC, test_id DESC\n  ) AS latest_of_series\n  ORDER BY model, preset, started DESC, test_id DESC\n) AS latest\nORDER BY generation_tokens_per_s DESC NULLS LAST, model, preset"
+          "rawSql": "SELECT CASE preset WHEN 'default' THEN model ELSE model || ', ' || preset END AS \"Model\",\n  concat_ws(', ',\n    CASE WHEN outcome != 'tested' THEN outcome END,\n    CASE WHEN samples = first_answer AND samples != 'valid' THEN samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND samples != 'valid' THEN 'samples ' || samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND first_answer != 'valid' THEN 'first answer ' || first_answer END,\n    CASE WHEN load_from_memory = 1 THEN 'load from memory' END,\n    CASE WHEN end_to_end_is_incomplete = 1 THEN 'incomplete'\n      WHEN copy = 'for this test' THEN 'with a copy'\n      WHEN copy = 'for an earlier test' THEN 'without its copy' END\n  ) AS \"Marks\",\n  generation_tokens_per_s AS \"Generation\", prompt_tokens_per_s AS \"Prompt\",\n  time_to_first_token_s AS \"First token\", end_to_end_s AS \"End to end\",\n  started AS \"Tested\", concat_ws(' ', engine, engine_version) AS \"Engine\"\nFROM (\n  SELECT DISTINCT ON (model, preset) * FROM (\n    SELECT DISTINCT ON (series) * FROM modelknots.figures\n    WHERE provider = '$provider' AND CAST(output_tokens AS text) = '$length' AND outcome = 'tested'\n      AND prompt_fingerprint = (SELECT prompt_fingerprint FROM modelknots.figures WHERE series = '$series' LIMIT 1)\n    ORDER BY series, started DESC, test_id DESC\n  ) AS latest_of_series\n  ORDER BY model, preset, started DESC, test_id DESC\n) AS latest\nORDER BY generation_tokens_per_s DESC NULLS LAST, model, preset"
         }
       ],
       "fieldConfig": {
@@ -958,7 +935,7 @@
               },
               {
                 "id": "decimals",
-                "value": 0
+                "value": 1
               },
               {
                 "id": "color",
@@ -1044,7 +1021,7 @@
               },
               {
                 "id": "decimals",
-                "value": 1
+                "value": 2
               },
               {
                 "id": "color",
@@ -1103,7 +1080,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 180
+                "value": 230
               }
             ]
           }

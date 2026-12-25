@@ -648,7 +648,7 @@ ModelKnots stores what it has calculated for each test, so that a chart shows th
 | `series` | The series it is in, by the name of the first test there, such as `1/Qwen3-30B-4bit`. `modelknots series 1/Qwen3-30B-4bit` shows the same one |
 | `provider`, `model`, `preset`, `prompt`, `prompt_fingerprint`, `output_tokens` | What the user chose. `model` is its name in the engine, and `prompt` the name of the file |
 | `engine`, `engine_version`, `source_repository`, `quantization`, `revision`, `configuration_fingerprint` | What it was tested with |
-| `changes` | What changed since the test before it in the series, in words, one change in each line |
+| `changes` | What changed since the test before it in the series, in words, one change in each line. The notes of `series` about the configuration are there too |
 | `run_note` | The [note](#a-note-about-a-run) about its run |
 | `outcome` | `tested`, `failed` or `skipped`. Only a test that was `tested` has anything in the columns from `samples` on |
 | `copy`, `copy_s` | Whether ModelHarbor copied the model: `none`, `for this test` or `for an earlier test` of the run. And how long that took |
@@ -668,7 +668,7 @@ When a run tested one model under two names, each test is in the series that `mo
 
 ### A login for charts
 
-The table holds no answers, no prompts and no addresses. When a change or an error names an address, it only says that something changed or failed. So give a chart program a login of its own that can read this table and nothing else. Once ModelKnots has made its tables, run this in the database, with a password of your own and as a user who may make logins, such as `postgres`:
+The table holds no answers, no prompts and no addresses. When a change names an address, it only says what has changed. Why a test failed is not in it at all. So give a chart program a login of its own that can read this table and nothing else. Once ModelKnots has made its tables, run this in the database, with a password of your own and as a user who may make logins, such as `postgres`:
 
 ```sql
 CREATE ROLE modelknots_charts LOGIN PASSWORD 'choose one';
@@ -695,7 +695,7 @@ At the top you choose provider, model, preset, prompt and output length. Togethe
 - **One model over time:** the end-to-end time, the time to first token and both speeds. A dashed line marks each change, such as a new engine version, at the test where it begins. Point at its foot to read what changed. The table below has the same tests in numbers, and those that failed or were skipped. A chart does not draw these.
 - **Latest test of every model:** all models of the provider beside each other, with the same prompt and output length. When the latest test of a model failed or was skipped, the one before it is shown.
 
-A blue point is a valid test, and an orange one is unverified. In the end-to-end time, a big point holds a [copy](#what-the-copy-took), so it is not on the line of the others. A gray one is incomplete, because nobody can tell how long the copy took.
+The line goes through the valid tests, in blue. An orange point is unverified. The end-to-end time has more points beside the line, which cannot be held against the others as they are: a green one with a [copy](#what-the-copy-took), and a gray one for anything else, such as a [load from memory](#the-load). Below the chart each has its name, in the words of `modelknots series`. A point with a copy is bigger, also when it is unverified.
 
 It was tried with Grafana 11.5.2.
 
