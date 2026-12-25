@@ -64,6 +64,7 @@ class Past:
     configuration: Configuration | None = CONFIGURATION
     memory_limit: int | None = 96 * 1024**3
     loaded_bytes: int | None = 3_000_000_000
+    memory_used: int | None = 3 * 1024**3
     host_before: HostCheck | None = None
     host_after: HostCheck | None = None
     error: str | None = None
@@ -98,6 +99,8 @@ class Past:
             store.set_host_check(test, "after", self.host_after)
         if self.loaded_bytes is not None:
             store.set_loaded_bytes(test, self.loaded_bytes)
+        if self.memory_used is not None:
+            store.set_memory_used(test, self.memory_used)
         store.end_test(test, error=self.error, skip_reason=self.skip_reason)
 
 

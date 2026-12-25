@@ -16,8 +16,8 @@ from modelknots.results import StoredRun
 def compare_runs(first: StoredRun, second: StoredRun) -> str:
     found = comparing.pair(first, second)
     lines = [
-        wording.headed("First", [_run(first)]),
-        wording.headed("Second", [_run(second)]),
+        wording.headed("First", _run(first)),
+        wording.headed("Second", _run(second)),
         wording.prompt(first)
         if comparing.is_same_request(first, second)
         else "Prompt    another prompt or output length, so no tests can be compared",
@@ -42,7 +42,7 @@ def compare_runs(first: StoredRun, second: StoredRun) -> str:
 def compare_tests(first: Entry, second: Entry) -> str:
     return "\n".join([
         *(
-            wording.headed(head, [f"{entry.test.choice}, {_run(entry.run)}"])
+            wording.headed(head, _run(entry.run, f"{entry.test.choice}, "))
             for head, entry in (("First", first), ("Second", second))
         ),
         wording.prompt(first.run),
@@ -51,11 +51,12 @@ def compare_tests(first: Entry, second: Entry) -> str:
     ])
 
 
-def _run(run: StoredRun) -> str:
-    return (
-        f"run {run.id}, {wording.when(run)}{'' if run.ended else ', not ended'}, "
-        f"{engine_name(run.engine, run.engine_version)} through {run.provider}"
-    )
+def _run(run: StoredRun, of: str = "") -> list[str]:
+    return [
+        f"{of}run {run.id}, {wording.when(run)}{'' if run.ended else ', not ended'}, "
+        f"{engine_name(run.engine, run.engine_version)} through {run.provider}",
+        *([f"Note: {run.note}"] if run.note else []),
+    ]
 
 
 def _named(entry: Entry) -> str:
@@ -146,6 +147,7 @@ def _compared(first: Entry, second: Entry) -> list[str]:
         *lines,
         row("Load", each(_load)),
         row("End to end", each(_total), _with_load_from_memory(first, second)),
+        row("Memory used", each(lambda entry: wording.memory_used(entry.test.memory_used_bytes))),
         row("Memory limit", each(lambda entry: wording.memory(entry.test.memory_limit_bytes))),
         row("Samples", each(lambda entry: wording.states(entry.test))),
         row("First answer", each(_state_of_first)),
@@ -247,6 +249,8 @@ def follow(chosen: Entry, entries: Sequence[Entry]) -> str:
                        "End to end", "Samples"),
     ]
     for step in steps:
+        if note := step.entry.run.note:
+            lines.append(f"       Run note: {note}")
         lines += [f"       Change: {change}" for change in step.changes]
         lines += [f"       No longer: {note}" for note in step.ended_notes]
         lines += [f"       Note: {note}" for note in step.notes]

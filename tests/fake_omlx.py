@@ -107,6 +107,11 @@ class Model:
     """How much of them a load reads, when it leaves out a part."""
     offloads_bytes: int = 0
     """How much of them stays on the SSD, as with the experts of some models."""
+    memory_bytes: int | None = 2 * 1024**3
+    """How much its memory grew with the load. When it saw no growth, None here, it says what it had
+    planned instead."""
+    tells_memory: bool = True
+    """Off for an oMLX that does not say it."""
     gguf: bool = False
     profiles: dict[str, bool] = field(default_factory=dict)
     """The saved profiles by name, and whether each is exposed as a model."""
@@ -133,12 +138,13 @@ class Model:
         planned = whole if self.loads_bytes is None else int(self.loads_bytes * share)
         # What stays on the SSD is subtracted without the 5%.
         planned -= self.offloads_bytes
+        measured = (self.memory_bytes or planned) if self.loaded else None
         return entry | {
             "estimated_size": whole,
             # What it holds counts only while the model is loaded.
             "resident_estimated_size": planned if self.loaded else whole,
             "model_format": "gguf" if self.gguf else None,
-        }
+        } | ({"actual_size": measured} if self.tells_memory else {})
 
     def listed(self) -> dict[str, Any]:
         entry: dict[str, Any] = {

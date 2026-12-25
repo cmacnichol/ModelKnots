@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="backslashreplace")
 
     commands = {"models": _models, "run": _run, "show": _show, "compare": _compare,
-                "series": _series}
+                "series": _series, "note": _note}
     try:
         return commands[arguments.command](arguments)
     except Problem as problem:
@@ -88,6 +88,12 @@ def _parser() -> argparse.ArgumentParser:
         metavar="N",
         help="the length of every answer, 512 unless given",
     )
+    run.add_argument(
+        "--note",
+        type=_one_line,
+        metavar="TEXT",
+        help="what to remember about this run. `modelknots note` adds or changes it later",
+    )
 
     description = "show a stored run"
     show = commands.add_parser("show", help=description, description=description)
@@ -113,7 +119,16 @@ def _parser() -> argparse.ArgumentParser:
         help="a test as NAME or NAME:PRESET. The series is the one that the latest test of that "
         "name is part of. RUN/NAME is that of a certain run",
     )
-    for command in (run, show, compare, series):
+    description = "write a note about a stored run, such as that its host was busy"
+    note = commands.add_parser("note", help=description, description=description)
+    note.add_argument("run", type=_number, help="its number")
+    note.add_argument(
+        "text",
+        type=_one_line,
+        help="what to remember about it, in quotes. It takes the place of an earlier note, and an "
+        'empty one ("") removes that',
+    )
+    for command in (run, show, compare, series, note):
         command.add_argument(
             "--results",
             type=Path,
@@ -128,6 +143,10 @@ def _number(text: str) -> int:
     if not text.isdecimal() or not 0 < int(text[:20]) < 10**9:
         raise argparse.ArgumentTypeError(f"{text!r} is no number from 1 to 999,999,999")
     return int(text)
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
 
 
 @dataclass(frozen=True)
@@ -186,6 +205,8 @@ def _run(arguments: argparse.Namespace) -> int:
     print(f"Provider  {setup.name} at {setup.address}")
     print(f"Prompt    {text.name}, {arguments.output_tokens:,} tokens out, "
           f"a first answer and {measure.SAMPLES} samples for each test")
+    for line in wording.note(arguments.note):
+        print(line)
     print(f"Tests     {len(choices)}, in this order")
     for number, choice in enumerate(choices, 1):
         print(f"  {number:{width}}  {choice}")
@@ -214,7 +235,9 @@ def _run(arguments: argparse.Namespace) -> int:
         _say_what_else_is_loaded(now, setup)
     loaded = provider.look().loaded()
     with closing(results.Results(arguments.results, create=True)) as store:
-        run_id = store.start_run(setup, snapshot, text, arguments.output_tokens)
+        run_id = store.start_run(
+            setup, snapshot, text, arguments.output_tokens, arguments.note or None
+        )
         plan = measure.Plan(
             choices,
             text,
@@ -257,6 +280,17 @@ def _show(arguments: argparse.Namespace) -> int:
         print(report.show(
             run, configuration=arguments.configuration, answers=arguments.answers
         ))
+    return 0
+
+
+def _note(arguments: argparse.Namespace) -> int:
+    with closing(results.Results(arguments.results, create=False)) as store:
+        run = store.read(arguments.run)
+        store.set_note(run.id, arguments.text or None)
+    has = f"has the note: {arguments.text}" if arguments.text else "has no note"
+    print(f"Run {run.id} {has}")
+    if run.note and run.note != arguments.text:
+        print(f"Before it was: {run.note}")
     return 0
 
 

@@ -30,6 +30,11 @@ def prompt(run: StoredRun) -> str:
     )
 
 
+def note(text: str | None) -> list[str]:
+    """What the user wrote about a run, if anything."""
+    return [f"Note      {text}"] if text else []
+
+
 def when(run: StoredRun) -> str:
     return f"{run.started.astimezone():%Y-%m-%d %H:%M}"
 
@@ -67,7 +72,16 @@ def measures() -> Iterator[tuple[Measure, Callable[[float], str]]]:
 
 
 def memory(limit: int | None) -> str:
-    return "not reported" if limit is None else f"{limit / 1024**3:,.1f} GiB"
+    return "not reported" if limit is None else _gib(limit)
+
+
+def memory_used(used: int | None) -> str:
+    """By a model. A result from before this was recorded has none either."""
+    return "unknown" if used is None else _gib(used)
+
+
+def _gib(size: int) -> str:
+    return f"{size / 1024**3:,.1f} GiB"
 
 
 def end_to_end(first: Sample | None, load: Load | None) -> str:

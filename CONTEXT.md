@@ -25,6 +25,10 @@ _Avoid_: static model, single model
 One pass through one provider over the models and presets chosen for it, confirmed by the user before it starts.
 _Avoid_: session, benchmark; "run" for one request
 
+**Run note**:
+What the user wrote about a run, such as that the host was busy. It changes no verdict and is no change in a series.
+_Avoid_: "note" alone where one about the settings could be meant; comment, label
+
 **Test**:
 One model with one preset in a run, with the configuration it had at that moment. A test is **failed** when it ended with an error or never came to an end, and **skipped** when it did not load the model, because the provider stayed in use or the run was interrupted before it. Otherwise it is **tested**, whatever its samples are worth.
 _Avoid_: "run" for this
@@ -68,6 +72,10 @@ A part of a result that the provider gave no way to time. It is never estimated.
 
 **End-to-end time**:
 From asking for a model to the last token of its first answer: the copy if there was one, the load and the first answer.
+
+**Memory used**:
+How much memory the engine measured for a model after its load, without what a prompt takes besides. An engine's estimate is not taken for it.
+_Avoid_: "memory limit" for this; that is how much the engine allowed itself
 
 **Origin**:
 Where a tested model's files came from: **local** (already on the inference host's SSD when the run began), **copied** (brought there for this run) or **unknown**.

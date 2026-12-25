@@ -159,7 +159,7 @@ class _TestInProgress:
                 loads = None if before.loads is None else before.loads + own_loads
                 undisturbed = self._store_and_judge(sample, loads)
                 if number == FIRST_ANSWER:
-                    self._read_loaded_bytes()
+                    self._read_footprint()
                 if undisturbed:
                     break
 
@@ -196,15 +196,17 @@ class _TestInProgress:
                 self.results.add_to_verdicts(self.test_id, verdict)
                 self.say(f"note: {verdict.reason}")
 
-    def _read_loaded_bytes(self) -> None:
+    def _read_footprint(self) -> None:
         """After the first answer, because nothing may come between that and the load. But no later:
         someone may load the model with another preset, which reads another part of it."""
         try:
-            loaded_bytes = self.provider.loaded_bytes(self.choice.model)
+            footprint = self.provider.footprint(self.choice.model)
         except Problem:
             return
-        if loaded_bytes is not None:
-            self.results.set_loaded_bytes(self.test_id, loaded_bytes)
+        if footprint.read_bytes is not None:
+            self.results.set_loaded_bytes(self.test_id, footprint.read_bytes)
+        if footprint.memory_bytes is not None:
+            self.results.set_memory_used(self.test_id, footprint.memory_bytes)
 
     def _first_answer(self, attempt: int) -> Sample:
         model, is_fixed = self.choice.model, self.plan.is_fixed
@@ -222,7 +224,7 @@ class _TestInProgress:
         except BaseException:
             if load_s is not None:
                 self.results.set_load(self.test_id, load_s)
-                self._read_loaded_bytes()
+                self._read_footprint()
             raise
         return Sample(FIRST_ANSWER, attempt, answer, load_s, NOT_JUDGED)
 

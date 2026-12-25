@@ -89,6 +89,17 @@ class Memory:
 
 
 @dataclass(frozen=True)
+class Footprint:
+    """What a loaded model took. Each is None when the model is not loaded or the engine does not
+    tell."""
+
+    read_bytes: int | None = None
+    """How much of its files the load has read."""
+    memory_bytes: int | None = None
+    """How much memory the engine measured for it, and never what the engine only expects."""
+
+
+@dataclass(frozen=True)
 class Answer:
     """One finished answer, with the times on ModelKnots' own clock. Both hold the load as well when
     the model was loaded within this answer."""
@@ -167,9 +178,8 @@ class Provider(Protocol):
         """Reads only."""
         ...
 
-    def loaded_bytes(self, model: str) -> int | None:
-        """How many bytes of its files the load of this model has read. None when it is not loaded
-        or the engine does not tell. Reads only."""
+    def footprint(self, model: str) -> Footprint:
+        """Reads only."""
         ...
 
     def configuration(self, model: str, preset: str) -> Configuration:

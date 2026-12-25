@@ -15,6 +15,7 @@ from modelknots.providers.base import (
     DEFAULT,
     Active,
     Answer,
+    Footprint,
     Memory,
     Model,
     Snapshot,
@@ -193,8 +194,10 @@ class Omlx:
     def memory(self) -> Memory:
         return self._api.get("/health", _memory)
 
-    def loaded_bytes(self, model: str) -> int | None:
-        return self._api.get("/v1/models/status", lambda answer: _loaded_bytes(answer, model))
+    def footprint(self, model: str) -> Footprint:
+        return self._api.get(
+            "/v1/models/status", lambda answer: _footprint(_entry(answer, model))
+        )
 
     def configuration(self, model: str, preset: str) -> Configuration:
         models, everything = "/admin/api/models", "/admin/api/global-settings"
@@ -282,10 +285,17 @@ def _loads(answer: Any) -> int | None:
     return None if count is None else int(count)
 
 
-def _loaded_bytes(answer: Any, model: str) -> int | None:
-    entry = _entry(answer, model)
+def _footprint(entry: dict[str, Any]) -> Footprint:
     if not entry["loaded"]:
-        return None
+        return Footprint()
+    measured = entry.get("actual_size")
+    if measured == entry.get("resident_estimated_size"):
+        # It saw no growth, and repeats here what it had planned.
+        measured = None
+    return Footprint(_read_bytes(entry), int(measured) if measured else None)
+
+
+def _read_bytes(entry: dict[str, Any]) -> int | None:
     all_files = entry.get("estimated_size")
     if not all_files:
         return None

@@ -183,6 +183,12 @@ def test_the_size_of_the_model_tells_how_fast_it_was_read(run_test, llama, confi
     assert re.search(r"5\.0 GB at [12]\d\.\d\d GB/s, from memory", result.line("Load"))
 
 
+def test_it_does_not_tell_how_much_memory_a_model_uses(run_test, run):
+    assert run_test().code == 0
+
+    assert run("show").line("Memory") == "Memory used by the model unknown"
+
+
 def test_a_load_without_a_warm_up_has_no_size(run_test, llama):
     # Then the files are read only as the answers need them.
     llama.models[0].arguments = ("--no-warmup",)

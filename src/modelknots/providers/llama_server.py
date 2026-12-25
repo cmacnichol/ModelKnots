@@ -19,6 +19,7 @@ from modelknots.providers.base import (
     DEFAULT,
     Active,
     Answer,
+    Footprint,
     Memory,
     Model,
     Snapshot,
@@ -166,8 +167,11 @@ class LlamaServer:
     def memory(self) -> Memory:
         return Memory(models=self._api.get("/models", _count_running), bytes=None, limit=None)
 
-    def loaded_bytes(self, model: str) -> int | None:
-        return self._api.get("/models", lambda answer: _loaded_bytes(_entry(answer, model)))
+    def footprint(self, model: str) -> Footprint:
+        # It does not tell how much memory a model takes.
+        return self._api.get(
+            "/models", lambda answer: Footprint(_loaded_bytes(_entry(answer, model)))
+        )
 
     def configuration(self, model: str, preset: str) -> Configuration:
         if self._is_router:

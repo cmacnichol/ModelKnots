@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. It works through oMLX and through the `llama-server` of llama.cpp. It has been tried with one model on a real oMLX (0.8.9), and with one model file under several names on a real `llama-server` (b10099). Looking models up has been tried on a real ModelHarbor, outside of a run. Everything else, such as runs over several models of oMLX and its presets, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. It works through oMLX and through the `llama-server` of llama.cpp. It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor, and with one model file under several names on a real `llama-server` (b10099). Everything else, such as the presets of oMLX and the memory a model uses, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -139,6 +139,8 @@ uv run modelknots run studio Qwen3-30B-4bit Qwen3-30B-4bit:fast --prompt prompts
 
 Each test loads the model, sends the prompt for a first answer, then sends it three more times. Every answer is 512 tokens long unless `--output-tokens` says otherwise. The prompt in [prompts](prompts/README.md) is about 16,000 tokens of a public-domain novel with a task at the end. Any other text file works too, but results can only be compared when the prompt is the same.
 
+To remember something about a run, such as what you changed before it, add `--note "TEXT"`. A [note](#a-note-about-a-run) can also be written later.
+
 The results go into `data/modelknots.db`, a SQLite file that Git ignores, or into the file given with `--results`. Each part is stored as soon as it is known, so an interrupted run keeps what it has.
 
 What can happen during a run:
@@ -172,6 +174,7 @@ Settings  max_context_window 65536, dflash_draft_model Qwen3-30B-DFlash, dflash_
 Config    sha256 8c13661f2d78 (all of it: --configuration)
 Tokens    15,760 in, 512 out
 Cache     kept out with X-oMLX-Cache: off
+Memory    17.4 GiB used by the model after its load
 Samples   3 valid, 1 invalid
   Sample 2, attempt 1: invalid, Gemma-4-26B-8bit was in memory or in use at the same time
 
@@ -199,6 +202,16 @@ Summary   3 tested, 1 failed
   Some-Large-Model-8bit, default preset  failed: studio at http://ai-01.example.lan:8000 answered /v1/models/Some-Large-Model-8bit/load with an error: Not enough memory to load the model (status 507)
 ```
 
+### A note about a run
+
+ModelKnots cannot see everything that slows a run down, such as another program on the host. Write down what you know about it, with the number of the run:
+
+```powershell
+uv run modelknots note 3 "The host was busy"
+```
+
+`show`, `compare` and `series` show the note. It changes no verdict and makes no difference between two tests. Another note takes its place, and an empty one (`""`) removes it. Both say what it was before.
+
 ### Presets
 
 The default preset is the model as it is saved. With oMLX, every other preset is a profile that is exposed as a model. ModelKnots sends its requests to that name, so the settings saved for the model stay as they are.
@@ -224,6 +237,10 @@ The operating system keeps files that were read shortly before in memory. A load
 A result keeps the SSD speed that was set when it was measured. A later change counts for new runs only, and a comparison names it under "Differs".
 
 The size comes from the engine. When oMLX leaves out a part of a model, such as the one that sees images, only the rest counts. A load whose time was not measured has none of these marks, but a comparison says under "Unknown" that it may have come from memory. In the summary of a run, `*` marks an end-to-end time with a load from memory.
+
+### The memory
+
+"Memory" is how much memory the engine measured for the model when it was loaded. The memory that a prompt takes besides is not in it. It is "unknown" when the engine did not measure it: `llama-server` never does, and oMLX sometimes only repeats the size it had planned. ModelKnots stores no estimate. Results from before this was recorded have none either.
 
 ### Other models on the host
 
@@ -335,6 +352,7 @@ Time to first token                   0.60 s                  0.50 s  16.6% fast
                             0.60 s to 0.60 s        0.50 s to 0.50 s
 Load                                  2.50 s                  2.50 s
 End to end                            4.02 s                  3.93 s
+Memory used                         17.4 GiB                17.4 GiB
 Memory limit                        96.0 GiB                96.0 GiB
 Samples                              3 valid                 3 valid
 First answer                           valid                   valid
@@ -353,7 +371,7 @@ These numbers come from the simulated services. Below each median is the range o
 |---|---|
 | Faster or slower | Every sample of one test is beyond every sample of the other, and each test has three that count. The share is that of the medians |
 | No clear difference | The samples overlap, or one of the tests has fewer than three that count ("too few") |
-| No verdict | Load and end-to-end times, because each test has only one of them |
+| No verdict | Load and end-to-end times and the memory used, because each test has only one of them |
 | From memory | The time of a [load from memory](#the-load) is left out, and the end-to-end time that holds it is marked. When nobody can tell, "Unknown" names it |
 | Unverified | One of the tests is made of unverified samples. It is compared all the same |
 | Not compared | A test failed or was skipped, or all its samples are invalid |
@@ -396,7 +414,7 @@ Model     mlx-community/Qwen3-30B-4bit, 4bit
        * with a load from memory
 ```
 
-Each change is marked above the first test that was carried out with it, and so is a note that begins ("Note") or ends ("No longer"). It does not start a new series. When something was unknown for a test, the next one for which it is known is compared with the last one before.
+Each change is marked above the first test that was carried out with it, and so is a note about the settings that begins ("Note") or ends ("No longer"). It does not start a new series. What you [wrote about a run](#a-note-about-a-run) is above its test ("Run note"). When something was unknown for a test, the next one for which it is known is compared with the last one before.
 
 The series is the one that the latest test of that name is part of. `RUN/NAME` shows that of an older test, for example with another prompt. "Left out" counts the tests of the same model and preset that belong to another series, and those of another model that had the same name. When a run tested one model under two names, only one of the two is in the series.
 

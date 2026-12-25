@@ -21,6 +21,7 @@ def show(run: StoredRun, *, configuration: bool = False, answers: bool = False) 
         f"{'' if run.ended else ', not ended'}",
         f"Engine    {engine_name(run.engine, run.engine_version)}, through {run.provider}",
         wording.prompt(run),
+        *wording.note(run.note),
     ]
     for test in run.tests:
         lines += ["", *_test(run, test)]
@@ -71,6 +72,7 @@ def _test(run: StoredRun, test: StoredTest) -> list[str]:
         lines.append(f"Tokens    {wording.count(answer.prompt_tokens)} in, "
                      f"{wording.count(answer.output_tokens)} out")
         lines.append(f"Cache     {_cache(answer)}")
+    lines += _memory(test)
     lines += [*_verdicts(test), *_warnings(run, test)]
     lines += ["", *_end_to_end(run, test)]
     if test.first_answer:
@@ -179,6 +181,14 @@ def _cache(answer: Answer) -> str:
     if answer.cache_kept_out is None:
         return "how it was kept out was not recorded"
     return f"kept out with {answer.cache_kept_out}"
+
+
+def _memory(test: StoredTest) -> list[str]:
+    if test.memory_used_bytes is not None:
+        used = wording.memory_used(test.memory_used_bytes)
+        return [f"Memory    {used} used by the model after its load"]
+    was_loaded = test.first_answer or test.load
+    return ["Memory    used by the model unknown"] if was_loaded else []
 
 
 def _verdicts(test: StoredTest) -> list[str]:

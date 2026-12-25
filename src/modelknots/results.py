@@ -21,7 +21,7 @@ from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
 
 DEFAULT_PATH = Path("data/modelknots.db")
-LAYOUT = 7
+LAYOUT = 8
 """Kept in the file as `user_version`. Raise it with every change of the tables, and add the way
 from the one before to `CHANGES`."""
 TABLES = f"""
@@ -39,7 +39,8 @@ CREATE TABLE run (
     prompt_fingerprint TEXT NOT NULL,
     output_tokens INTEGER NOT NULL,
     modelknots_version TEXT NOT NULL,
-    ssd_bytes_per_s REAL
+    ssd_bytes_per_s REAL,
+    note TEXT
 );
 CREATE TABLE test (
     id INTEGER PRIMARY KEY,
@@ -65,7 +66,8 @@ CREATE TABLE test (
     loaded_bytes INTEGER,
     load_bytes_per_s REAL,
     host_before TEXT,
-    host_after TEXT
+    host_after TEXT,
+    memory_used_bytes INTEGER
 );
 CREATE TABLE sample (
     id INTEGER PRIMARY KEY,
@@ -100,7 +102,9 @@ load of the test read, and `was_loaded` whether the model was loaded when the ru
 from memory when its `load_bytes_per_s` is above the run's `ssd_bytes_per_s`, which the config file
 had for the SSD. The speed of a load and the fingerprint are there for queries: ModelKnots itself
 calculates them again. `host_before` and `host_after` are what Berth saw on the host, as JSON. They
-are empty without a Berth, and `problem` in them says why nothing could be checked."""
+are empty without a Berth, and `problem` in them says why nothing could be checked.
+`memory_used_bytes` is what the engine measured for the model after its load, so without the memory
+that a long prompt takes besides. `note` is what the user wrote about the run."""
 CHANGES = {
     1: (
         "ALTER TABLE sample RENAME TO old_sample",
@@ -184,6 +188,10 @@ CHANGES = {
         "ALTER TABLE test ADD COLUMN host_before TEXT",
         "ALTER TABLE test ADD COLUMN host_after TEXT",
     ),
+    7: (
+        "ALTER TABLE run ADD COLUMN note TEXT",
+        "ALTER TABLE test ADD COLUMN memory_used_bytes INTEGER",
+    ),
 }
 """What turns a file with this layout into one with the next. These stay as they are when `TABLES`
 changes."""
@@ -240,6 +248,9 @@ class StoredTest:
     that far."""
     host_after: HostCheck | None
     """The same after the last sample."""
+    memory_used_bytes: int | None
+    """By the model after its load. None when nothing was loaded, when the engine did not measure it
+    or when it was stored before this was recorded."""
     samples: tuple[Sample, ...]
     """In the order they were taken."""
 
@@ -289,6 +300,8 @@ class StoredRun:
     prompt_name: str
     prompt_fingerprint: str
     output_tokens: int
+    note: str | None
+    """What the user wrote about it."""
     tests: tuple[StoredTest, ...]
 
 
@@ -341,7 +354,12 @@ class Results:
         self._db.close()
 
     def start_run(
-        self, provider: ProviderConfig, snapshot: Snapshot, prompt: Prompt, output_tokens: int
+        self,
+        provider: ProviderConfig,
+        snapshot: Snapshot,
+        prompt: Prompt,
+        output_tokens: int,
+        note: str | None = None,
     ) -> int:
         return self._insert(
             "run",
@@ -356,7 +374,11 @@ class Results:
             output_tokens=output_tokens,
             modelknots_version=__version__,
             ssd_bytes_per_s=provider.ssd_bytes_per_s,
+            note=note,
         )
+
+    def set_note(self, run: int, note: str | None) -> None:
+        self._db.execute("UPDATE run SET note = ? WHERE id = ?", (note, run))
 
     def end_run(self, run: int) -> None:
         self._db.execute("UPDATE run SET ended = ? WHERE id = ?", (_now(), run))
@@ -412,6 +434,9 @@ class Results:
                 "UPDATE sample SET load_bytes_per_s = :bytes / load_s WHERE test_id = :test",
                 {"bytes": loaded_bytes, "test": test},
             )
+
+    def set_memory_used(self, test: int, used: int) -> None:
+        self._db.execute("UPDATE test SET memory_used_bytes = ? WHERE id = ?", (used, test))
 
     def set_host_check(self, test: int, moment: Moment, check: HostCheck) -> None:
         self._db.execute(f"UPDATE test SET host_{moment} = ? WHERE id = ?", (check.to_json(), test))
@@ -493,6 +518,7 @@ class Results:
             prompt_name=run["prompt_name"],
             prompt_fingerprint=run["prompt_fingerprint"],
             output_tokens=run["output_tokens"],
+            note=run["note"],
             tests=tuple(self._test(row, run["ssd_bytes_per_s"]) for row in tests.fetchall()),
         )
 
@@ -514,6 +540,7 @@ class Results:
             ssd_bytes_per_s=ssd_bytes_per_s,
             host_before=_host_check(row["host_before"]),
             host_after=_host_check(row["host_after"]),
+            memory_used_bytes=row["memory_used_bytes"],
             samples=tuple(_sample(row) for row in samples),
         )
 
