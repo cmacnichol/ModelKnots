@@ -10,7 +10,7 @@ from modelknots import wording
 from modelknots.comparing import Measure, values
 from modelknots.configuration import Configuration, Part, in_words
 from modelknots.judging import Sample, State, differences
-from modelknots.modelharbor import Artifact
+from modelknots.modelharbor import Artifact, Copied, gb
 from modelknots.providers.base import DEFAULT, Answer, engine_name
 from modelknots.results import OUTCOMES, Load, StoredRun, StoredTest
 
@@ -39,13 +39,13 @@ def _summary(tests: Sequence[StoredTest]) -> list[str]:
     counted = [f"{outcomes[name]} {name}" for name in OUTCOMES if outcomes[name]]
     width = max(len(str(test.choice)) for test in tests)
     rows = [f"  {str(test.choice):{width}}  {_in_short(test)}" for test in tests]
-    loads = [test.load for test in tests if not wording.trouble(test)]
+    marks = [_marks(test) for test in tests if not wording.trouble(test)]
     return [
         f"Summary   {', '.join(counted)}",
         f"  {'':{width}}  {'End to end':>12} {'Prompt tokens':>14} {'Prompt tokens/s':>16} "
         f"{'Generation tokens/s':>20}  Samples",
         *rows,
-        *(f"  {line}" for line in wording.explained(loads)),
+        *(f"  {line}" for line in wording.explained(marks)),
     ]
 
 
@@ -54,17 +54,22 @@ def _in_short(test: StoredTest) -> str:
         return why
     reading, generating, _ = wording.medians(test)
     tokens, states = wording.tokens_in(test), wording.states(test)
-    total = wording.end_to_end(test.first_answer, test.load)
+    total = f"{wording.end_to_end(test, test.first_answer)}{_marks(test)}"
     return f"{total:>12} {tokens:>14} {reading:>16} {generating:>20}  {states}"
+
+
+def _marks(test: StoredTest) -> str:
+    return wording.marks(test, test.first_answer)
 
 
 def _test(run: StoredRun, test: StoredTest) -> list[str]:
     lines = [f"Model     {test.choice}"]
     if test.skip_reason:
-        return [*lines, f"Skipped   {test.skip_reason}"]
+        return [*lines, f"Skipped   {test.skip_reason}", *_copied(test), *_took(test.copy)]
     if test.error:
         lines.append(f"Failed    {test.error}")
     lines += _artifact(run, test.artifact)
+    lines += _copied(test)
     lines += _settings(test.configuration)
     lines += _others(test)
     if test.first_answer:
@@ -116,6 +121,34 @@ def _artifact(run: StoredRun, artifact: Artifact | None) -> list[str]:
         name = "" if artifact.model else f"it goes by its name in {run.engine}: "
         lines.append(f"Note      {name}{artifact.unknown_because}")
     return lines
+
+
+def _copied(test: StoredTest) -> list[str]:
+    if test.copied_for:
+        why = (
+            f"for an earlier test of this run, {test.copied_for}, so the end-to-end time below "
+            "does not hold the copy"
+        )
+        return [wording.headed("Copied", [why])]
+    if not test.copy:
+        return []
+    models = [wording.copied(model) for model in test.copy.models]
+    return [wording.headed("Copied", models or ["what, and from where, was not recorded"])]
+
+
+def _took(copy: Copied | None) -> list[str]:
+    """For a test without an end-to-end time, whose copy may have served later ones."""
+    if not copy:
+        return []
+    copy_s, waited_s = _known(copy.seconds), _known(copy.waited_s)
+    return [
+        f"Copy      {copy_s}  {', '.join(_of_copy(copy))}",
+        f"Waiting   {waited_s}  for the copy",
+    ]
+
+
+def _known(seconds: float | None) -> str:
+    return wording.NOT_KNOWN if seconds is None else wording.seconds(seconds)
 
 
 def _settings(configuration: Configuration | None) -> list[str]:
@@ -230,8 +263,8 @@ def _name(test: StoredTest, sample: Sample) -> str:
 
 
 def _end_to_end(run: StoredRun, test: StoredTest) -> list[str]:
-    """The three parts always add up to the total."""
-    first = test.first_answer
+    """The parts always add up to the total. What was waited for is beside them."""
+    first, copy = test.first_answer, test.copy
 
     def shown(seconds: float | None) -> str:
         return wording.NOT_MEASURED if first and seconds is None else wording.seconds(seconds)
@@ -248,20 +281,43 @@ def _end_to_end(run: StoredRun, test: StoredTest) -> list[str]:
             notes["Time to first token"] = ["without that load"]
     if test.load and load_s is not None:
         notes["Load"] = [*notes.get("Load", []), *_of_load(run, test, test.load)]
+    if copy:
+        notes["Copy"] = _of_copy(copy)
     parts = [
+        *([("Copy", copy.seconds)] if copy else []),
         ("Load", load_s),
         ("Time to first token", reading_s),
         ("Generation", first.answer.generation_s if first else None),
     ]
-    total = first.end_to_end_s if first else None
-    doubt = f"  {first.verdict.state}" if first and first.verdict.state != State.VALID else ""
+    total = test.end_to_end_s
+    doubts = ["incomplete"] if total is not None and test.is_incomplete else []
+    if first and first.verdict.state != State.VALID:
+        doubts.append(first.verdict.state)
     longest = max((seconds for _, seconds in parts if seconds is not None), default=None)
-    lines = [f"End to end             {shown(total)}{doubt}"]
+
+    def line(name: str, value: str, marks: Sequence[str]) -> str:
+        return f"{name:21}  {'  '.join(filter(None, (value, ', '.join(marks))))}"
+
+    lines = [line("End to end", shown(total), doubts)]
     for name, seconds in parts:
-        marks = ["longest"] if total and seconds == longest else []
-        marks += notes.get(name, [])
-        lines.append(f"  {name:19}  {'  '.join(filter(None, (shown(seconds), ', '.join(marks))))}")
+        # Without a time, the copy may have been longer than any of the others.
+        marks = ["longest"] if total and seconds == longest and not test.is_incomplete else []
+        value = _known(seconds) if name == "Copy" else shown(seconds)
+        lines.append(line(f"  {name}", value, [*marks, *notes.get(name, [])]))
+    if copy:
+        notes_on_waiting = ["for the copy", "not in the end-to-end time"]
+        lines.append(line("Waiting", _known(copy.waited_s), notes_on_waiting))
     return lines
+
+
+def _of_copy(copy: Copied) -> list[str]:
+    """What to know about its time."""
+    if copy.seconds is None:
+        return [copy.unknown_because or "it was not recorded"]
+    notes = ["reported by ModelHarbor"]
+    if copy.bytes and copy.bytes_per_s:
+        notes.append(f"{gb(copy.bytes)} at {wording.bytes_speed(copy.bytes_per_s)}")
+    return notes
 
 
 def _of_load(run: StoredRun, test: StoredTest, load: Load) -> list[str]:
@@ -282,6 +338,8 @@ def _of_load(run: StoredRun, test: StoredTest, load: Load) -> list[str]:
             else f"ssd_read_gb_per_s was not set for {run.provider}"
         )
         notes.append(f"cannot tell whether from memory: {why}")
+    if test.copy and not load.is_from_memory:
+        notes.append("right after the copy, so a part may have come from memory")
     return notes
 
 

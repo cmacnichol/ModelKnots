@@ -4,6 +4,7 @@ anything there. Never ask it to remove an artifact: that deletes every copy."""
 
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from enum import StrEnum
 from ipaddress import ip_address
 from typing import Any
@@ -19,6 +20,8 @@ ANSWER_S = 10
 """How long it may take for one answer. A run waits for it, so this is short."""
 JOBS = 200
 """How many of its latest jobs to look at."""
+CLOCKS_S = 1
+"""How much more time than ModelKnots' clock the one of ModelHarbor may count for the same."""
 
 
 class Origin(StrEnum):
@@ -255,6 +258,51 @@ class Standing:
     """Why the job failed. Nobody but the user has it tried again."""
 
 
+@dataclass(frozen=True)
+class CopiedModel:
+    """One that ModelHarbor brought to the serving tier. What is not known is None."""
+
+    alias: str
+    source: str | None = None
+    """The tier that it really came from."""
+    source_role: str | None = None
+    bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class Copied:
+    """A copy for a test that is done."""
+
+    models: tuple[CopiedModel, ...]
+    """The one to be tested, then what came along because it needs that."""
+    seconds: float | None
+    """What the transfer took with the check of the files, on ModelHarbor's clock. None when nobody
+    can tell."""
+    waited_s: float | None
+    """The rest of the time from asking for it until the engine listed the model."""
+    unknown_because: str | None
+    """Why it has no time."""
+
+    @property
+    def bytes(self) -> int | None:
+        sizes = [model.bytes for model in self.models]
+        return None if None in sizes else sum(size or 0 for size in sizes)
+
+    @property
+    def bytes_per_s(self) -> float | None:
+        return self.bytes / self.seconds if self.bytes and self.seconds else None
+
+    def within(self, elapsed_s: float) -> "Copied":
+        """`elapsed_s` is the time from asking for it until the engine listed the model, on this
+        computer's clock. The clocks may differ, but what each one counted for the same does not."""
+        if self.seconds is None:
+            return self
+        if self.seconds > elapsed_s + CLOCKS_S:
+            why = "by ModelHarbor's clock it took longer than ModelKnots waited for it"
+            return replace(self, seconds=None, unknown_because=why)
+        return replace(self, waited_s=max(elapsed_s - self.seconds, 0))
+
+
 class ModelHarbor:
     def __init__(self, setup: ModelHarborConfig | None, provider: ProviderConfig) -> None:
         """The user may not have a ModelHarbor."""
@@ -353,6 +401,23 @@ class ModelHarbor:
         jobs = self._get(f"/api/jobs?limit={JOBS}", lambda answer: _Jobs.read(answer, tier))
         return self._get(
             "/api/catalog/artifacts", lambda answer: _standing(artifact, tier, goal, jobs, answer)
+        )
+
+    def finished_copies(self) -> set[int]:
+        """The numbers of the jobs for them, among the latest."""
+        return self._get(
+            f"/api/jobs?limit={JOBS}",
+            lambda answer: {job["id"] for job in answer["jobs"] if _is_finished_copy(job)},
+        )
+
+    def copied(self, loan: Loan, before: Collection[int]) -> Copied:
+        """What it did for this, once it is done. `before` is what `finished_copies` returned before
+        it was asked: a later one is for this, whatever the clocks say."""
+        roles = self._get(
+            "/api/tiers", lambda answer: {tier["name"]: tier["role"] for tier in answer}
+        )
+        return self._get(
+            f"/api/jobs?limit={JOBS}", lambda answer: _copied(loan, before, roles, answer["jobs"])
         )
 
     def _get[T](self, path: str, read: Callable[[Any], T]) -> T:
@@ -709,6 +774,81 @@ def _standing(artifact: int, tier: str, goal: Goal, jobs: _Jobs, answer: Any) ->
         held_up=held_up and held_up.removeprefix("waiting: "),
         failed=failed,
     )
+
+
+def _is_finished_copy(job: Any) -> bool:
+    return bool(job["op"] == Goal.COPY and job["state"] == "done")
+
+
+def _copied(
+    loan: Loan, before: Collection[int], roles: Mapping[str, str], jobs: list[Any]
+) -> Copied:
+    mine = [
+        job
+        for job in jobs
+        if _is_finished_copy(job) and job["tier"] == loan.tier and job["id"] not in before
+    ]
+    # The latest of each. One that was cancelled left nothing, so the next began from the start.
+    found = [(
+        loan.model.alias,
+        next((job for job in mine if job["artifact_id"] == loan.model.artifact), None),
+    )]
+    for label, _ in loan.model.brings:
+        found.append((label, next((job for job in mine if job["artifact"] == label), None)))
+    spans, unknown = [], []
+    for name, job in found:
+        try:
+            spans.append(_span(job))
+        except Problem as problem:
+            unknown.append(f"{name}: {problem}" if len(found) > 1 else str(problem))
+    return Copied(
+        tuple(
+            CopiedModel(
+                name,
+                job["source_tier"],
+                roles.get(job["source_tier"]),
+                # It copies every file, also one that is there already. 0 is an unknown size.
+                job["bytes_done"] or None,
+            )
+            if job
+            else CopiedModel(name)
+            for name, job in found
+        ),
+        seconds=None if unknown else _together(spans).total_seconds(),
+        waited_s=None,
+        unknown_because="; ".join(unknown) or None,
+    )
+
+
+def _span(job: Any | None) -> tuple[datetime, datetime]:
+    """From when to when a finished job worked, on ModelHarbor's clock. It holds the check of the
+    files. Raises a problem when the job does not tell. ModelHarbor's own statistics leave out those
+    begun twice or finished late too."""
+    if not job:
+        raise Problem("ModelHarbor lists no copy that it finished for this")
+    if job["attempts"] != 1:
+        raise Problem(
+            f"ModelHarbor began it {job['attempts']} times, and only says when it did first"
+        )
+    if job["detail"]:
+        # Usually there is none. When its agent was not heard for a while, `finished` is too late.
+        raise Problem(f"ModelHarbor says about its end: {job['detail']}")
+    if not job["started"] or not job["finished"]:
+        raise Problem(f"ModelHarbor does not say when it {'ended' if job['started'] else 'began'}")
+    began, ended = (datetime.fromisoformat(job[name]) for name in ("started", "finished"))
+    if ended < began:
+        raise Problem("by ModelHarbor's clock it ended before it began")
+    return began, ended
+
+
+def _together(spans: Collection[tuple[datetime, datetime]]) -> timedelta:
+    """How long at least one of them was going on."""
+    whole, until = timedelta(), None
+    for began, ended in sorted(spans):
+        begins = began if until is None else max(began, until)
+        whole += max(ended - begins, timedelta())
+        until = ended if until is None else max(ended, until)
+    return whole
 
 
 OPEN = ("proposed", "queued", "running", "cancelling")

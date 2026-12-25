@@ -9,7 +9,15 @@ from datetime import datetime
 
 from modelknots.choosing import Choice
 from modelknots.http import Refused
-from modelknots.modelharbor import Goal, Loan, ModelHarbor, Request, Standing
+from modelknots.modelharbor import (
+    Copied,
+    CopiedModel,
+    Goal,
+    Loan,
+    ModelHarbor,
+    Request,
+    Standing,
+)
 from modelknots.problems import Problem
 from modelknots.results import Results
 
@@ -18,6 +26,8 @@ WAIT_S = 300
 """How long to wait for ModelHarbor while nothing gets any further."""
 SETTLE_S = 10
 """For how long a request may still be carried out after its answer got lost."""
+FIGURES_S = 10
+"""How long to go on asking what a copy took. The test does not depend on it."""
 FOR_THE_TEST = "ModelKnots: on this tier only for a test"
 BACK = "ModelKnots: the tier it had before the test"
 
@@ -54,6 +64,11 @@ class CopyForTest:
         """That request. None when its answer got lost."""
         self._back: Request | None = None
         """The one to give it its tier back."""
+        self._finished_before: set[int] = set()
+        """The copies that ModelHarbor had finished before it was asked for this one."""
+        self._asked_at = 0.0
+        """When it was, on this computer's clock."""
+        self._has_figures = False
         self._is_put_back = False
         self._has_given_up = False
         self._has_waited = False
@@ -94,6 +109,7 @@ class CopyForTest:
     def _ask(self, test_id: int) -> None:
         # The user may have taken long to answer. What is on the tier by now has to stay there.
         self._loan = loan = self._harbor.library().for_test(self.alias)
+        self._finished_before = self._harbor.finished_copies()
         asked = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
         self._note = f"{FOR_THE_TEST} of {self.alias}, asked {asked}"
         self._copy = self._results.start_copy(test_id, self._harbor.address, loan)
@@ -102,6 +118,7 @@ class CopyForTest:
         self._say(
             f"Waiting for ModelHarbor to copy {self.alias} from {loan.model.source} to {loan.tier}"
         )
+        self._asked_at = time.monotonic()
         try:
             self._request = self._harbor.assign(self.artifact, loan.tier, self._note)
         except Refused:
@@ -114,6 +131,26 @@ class CopyForTest:
     def names(self) -> list[str]:
         """What the engine calls it. Empty as long as ModelHarbor has not seen it there."""
         return self._harbor.look().names(self.artifact)
+
+    def store_what_it_took(self) -> None:
+        """Call this as soon as the engine lists the model. What cannot be told is stored as not
+        known. For a later test that shares the copy, nothing is left to do."""
+        assert self._copy is not None
+        if self._has_figures:
+            return
+        self._has_figures = True
+        elapsed_s = time.monotonic() - self._asked_at
+        self._results.set_copied(self._copy, self._copied().within(elapsed_s))
+
+    def _copied(self) -> Copied:
+        began = time.monotonic()
+        while True:
+            try:
+                return self._harbor.copied(self._loan, self._finished_before)
+            except Problem as problem:
+                if time.monotonic() - began >= FIGURES_S:
+                    return Copied((CopiedModel(self.alias),), None, None, str(problem))
+            time.sleep(ASK_S)
 
     def _wait_for_the_copy(self, when: str) -> None:
         """`when` is how what others do now stands to the copy: `while` or `since` it was made."""

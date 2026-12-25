@@ -319,9 +319,12 @@ def unknown(entry: Entry, *, with_host: bool) -> list[str]:
             names[at : at + len(parts)] = [whole]
     first = entry.first_answer
     is_known = entry.load and entry.load.is_from_memory is not None
-    if first and first.end_to_end_s is not None and not entry.test.error and not is_known:
-        # Also when the load was not measured, because the end-to-end time holds it.
-        names.append("whether the load came from memory")
+    if first and first.end_to_end_s is not None and not entry.test.error:
+        if not is_known:
+            # Also when the load was not measured, because the end-to-end time holds it.
+            names.append("whether the load came from memory")
+        if entry.test.is_incomplete:
+            names.append("how long the copy took")
     return names
 
 

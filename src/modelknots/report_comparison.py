@@ -143,10 +143,17 @@ def _compared(first: Entry, second: Entry) -> list[str]:
         values = [comparing.values(entry.test, measure) for entry in (first, second)]
         ranges = [f"{show(min(one))} to {show(max(one))}" if one else "" for one in values]
         lines += [row(measure.name, both, _judged(measure, first, second)), row("", ranges)]
+    copies = [entry.test.copy for entry in (first, second)]
+    if any(copies) or first.test.copied_for or second.test.copied_for:
+        is_known = any(copy and copy.seconds is not None for copy in copies)
+        lines.append(row("Copy", each(_copy), "reported by ModelHarbor" * is_known))
+        if any(sources := each(_sources_of_copy)):
+            lines.append(row("", sources))
+    after_copy = _where("right after the copy", _is_after_copy(first), _is_after_copy(second))
     return [
         *lines,
-        row("Load", each(_load)),
-        row("End to end", each(_total), _with_load_from_memory(first, second)),
+        row("Load", each(_load), after_copy),
+        row("End to end", each(_total), _held_by_total(first, second)),
         row("Memory used", each(lambda entry: wording.memory_used(entry.test.memory_used_bytes))),
         row("Memory limit", each(lambda entry: wording.memory(entry.test.memory_limit_bytes))),
         row("Samples", each(lambda entry: wording.states(entry.test))),
@@ -255,7 +262,8 @@ def follow(chosen: Entry, entries: Sequence[Entry]) -> str:
         lines += [f"       No longer: {note}" for note in step.ended_notes]
         lines += [f"       Note: {note}" for note in step.notes]
         lines.append(_step(step.entry))
-    lines += [f"       {line}" for line in wording.explained(step.entry.load for step in steps)]
+    marks = [_marks(step.entry) for step in steps]
+    lines += [f"       {line}" for line in wording.explained(marks)]
     return "\n".join(lines)
 
 
@@ -271,7 +279,7 @@ def _step(entry: Entry) -> str:
     state = _state_of_first(entry)
     states = wording.states(test) + ("" if state == State.VALID else f", first answer {state}")
     speeds = (wording.tokens_in(test), *wording.medians(test))
-    total = wording.end_to_end(entry.first_answer, entry.load)
+    total = f"{_total(entry)}{_marks(entry)}"
     return _row_of_series(*begins, *speeds, _load(entry), total, states)
 
 
@@ -292,16 +300,55 @@ def _load(entry: Entry) -> str:
     return f"{wording.seconds(entry.load.seconds)}{whose}"
 
 
+def _copy(entry: Entry) -> str:
+    if entry.test.copied_for:
+        return "for an earlier test"
+    if entry.test.copy is None:
+        return "none"
+    seconds = entry.test.copy.seconds
+    return wording.NOT_KNOWN if seconds is None else wording.seconds(seconds)
+
+
+def _sources_of_copy(entry: Entry) -> str:
+    """A slower tier makes a copy slower."""
+    models = entry.test.copy.models if entry.test.copy else ()
+    tiers = dict.fromkeys(model.source for model in models if model.source)
+    return f"from {', '.join(tiers)}" if tiers else ""
+
+
+def _is_after_copy(entry: Entry) -> bool:
+    """Whether a part of its load may have come from memory for that reason. One that did as a whole
+    has no time."""
+    return bool(entry.test.copy and entry.load and not entry.load.is_from_memory)
+
+
 def _total(entry: Entry) -> str:
-    """Without a mark, because the row has a note about the load."""
-    return wording.end_to_end(entry.first_answer, None)
+    return wording.end_to_end(entry.test, entry.first_answer)
 
 
-def _with_load_from_memory(first: Entry, second: Entry) -> str:
+def _marks(entry: Entry) -> str:
+    return "" if entry.test.error else wording.marks(entry.test, entry.first_answer)
+
+
+def _held_by_total(first: Entry, second: Entry) -> str:
+    """What the marks say about each end-to-end time, in words."""
+    found = [
+        _where(what, mark in _marks(first), mark in _marks(second))
+        for mark, what in (
+            ("+", "with a copy"),
+            ("?", "incomplete"),
+            ("^", "without its copy"),
+            ("*", "with a load from memory"),
+        )
+    ]
+    return ", ".join(filter(None, found))
+
+
+def _where(what: str, in_first: bool, in_second: bool) -> str:
     where = {
         (True, True): IN_BOTH, (True, False): IN_FIRST, (False, True): IN_SECOND
-    }.get((wording.is_from_memory(first.load), wording.is_from_memory(second.load)))
-    return f"with a load from memory {where}" if where else ""
+    }.get((in_first, in_second))
+    return f"{what} {where}" if where else ""
 
 
 def _state_of_first(entry: Entry) -> str:

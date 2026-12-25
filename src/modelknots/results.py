@@ -3,7 +3,7 @@ what it has."""
 
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -15,13 +15,13 @@ from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration
 from modelknots.judging import Sample, State, Verdict, for_median, together
-from modelknots.modelharbor import Artifact, Loan, Origin
+from modelknots.modelharbor import Artifact, Copied, CopiedModel, Loan, Origin
 from modelknots.problems import Problem
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
 
 DEFAULT_PATH = Path("data/modelknots.db")
-LAYOUT = 9
+LAYOUT = 10
 """Kept in the file as `user_version`. Raise it with every change of the tables, and add the way
 from the one before to `CHANGES`."""
 TABLES = f"""
@@ -102,7 +102,18 @@ CREATE TABLE copy (
     tier_before TEXT NOT NULL,
     asked TEXT NOT NULL,
     put_back TEXT,
-    taken_off TEXT
+    taken_off TEXT,
+    copy_s REAL,
+    waited_s REAL,
+    unknown_reason TEXT
+);
+CREATE TABLE copied (
+    id INTEGER PRIMARY KEY,
+    copy_id INTEGER NOT NULL REFERENCES copy (id),
+    alias TEXT NOT NULL,
+    source_tier TEXT,
+    source_role TEXT,
+    bytes INTEGER
 );
 PRAGMA user_version = {LAYOUT};
 COMMIT;
@@ -120,7 +131,13 @@ are empty without a Berth, and `problem` in them says why nothing could be check
 that a long prompt takes besides. `note` is what the user wrote about the run. A `copy` is stored
 before ModelHarbor, at the address in `modelharbor`, is asked to make it. Until `put_back`, when its
 assigned tier needed no restoring any more, the model may still be assigned to `tier` instead of
-`tier_before`. Until `taken_off`, it may still be on `tier`."""
+`tier_before`. Until `taken_off`, it may still be on `tier`. `copy_s` is what the transfer took
+with the check of the files, on ModelHarbor's clock. It is a part of the end-to-end time, and
+`unknown_reason` says why it is empty. `waited_s` is the rest of the time from `asked` until the
+engine listed the model, and no part of the end-to-end time. `copied` has each model that was
+transferred for a copy, the tested one first and then what came along, such as its draft model. Its
+`source_tier` is the one it really came from. A test that found its model copied for an earlier
+test of the run has no `copy`."""
 CHANGES = {
     1: (
         "ALTER TABLE sample RENAME TO old_sample",
@@ -225,6 +242,21 @@ CHANGES = {
         )
         """,
     ),
+    9: (
+        "ALTER TABLE copy ADD COLUMN copy_s REAL",
+        "ALTER TABLE copy ADD COLUMN waited_s REAL",
+        "ALTER TABLE copy ADD COLUMN unknown_reason TEXT",
+        """
+        CREATE TABLE copied (
+            id INTEGER PRIMARY KEY,
+            copy_id INTEGER NOT NULL REFERENCES copy (id),
+            alias TEXT NOT NULL,
+            source_tier TEXT,
+            source_role TEXT,
+            bytes INTEGER
+        )
+        """,
+    ),
 }
 """What turns a file with this layout into one with the next. These stay as they are when `TABLES`
 changes."""
@@ -286,6 +318,24 @@ class StoredTest:
     or when it was stored before this was recorded."""
     samples: tuple[Sample, ...]
     """In the order they were taken."""
+    copy: Copied | None
+    """What was copied to the serving tier for this test. None when nothing was."""
+    copied_for: Choice | None
+    """The earlier test of the run that its model was copied for, if it was."""
+
+    @property
+    def end_to_end_s(self) -> float | None:
+        """With the copy, unless that has no time. None when it was not measured."""
+        first = self.first_answer
+        if first is None or first.end_to_end_s is None:
+            return None
+        copy_s = self.copy.seconds if self.copy else None
+        return first.end_to_end_s + (copy_s or 0)
+
+    @property
+    def is_incomplete(self) -> bool:
+        """Whether its end-to-end time lacks a copy, because nobody can tell how long it took."""
+        return self.copy is not None and self.copy.seconds is None
 
     @property
     def load(self) -> Load | None:
@@ -445,6 +495,22 @@ class Results:
             asked=_now(),
         )
 
+    def set_copied(self, copy: int, copied: Copied) -> None:
+        with self._all_or_nothing():
+            self._db.execute(
+                "UPDATE copy SET copy_s = ?, waited_s = ?, unknown_reason = ? WHERE id = ?",
+                (copied.seconds, copied.waited_s, copied.unknown_because, copy),
+            )
+            for model in copied.models:
+                self._insert(
+                    "copied",
+                    copy_id=copy,
+                    alias=model.alias,
+                    source_tier=model.source,
+                    source_role=model.source_role,
+                    bytes=model.bytes,
+                )
+
     def set_put_back(self, copy: int) -> None:
         self._db.execute("UPDATE copy SET put_back = ? WHERE id = ?", (_now(), copy))
 
@@ -562,7 +628,10 @@ class Results:
         return [self._run(run) for run in runs]
 
     def _run(self, run: sqlite3.Row) -> StoredRun:
-        tests = self._db.execute("SELECT * FROM test WHERE run_id = ? ORDER BY id", (run["id"],))
+        rows = self._db.execute("SELECT * FROM test WHERE run_id = ? ORDER BY id", (run["id"],))
+        tests: list[StoredTest] = []
+        for row in rows.fetchall():
+            tests.append(self._test(row, run["ssd_bytes_per_s"], tests))
         return StoredRun(
             id=run["id"],
             started=datetime.fromisoformat(run["started"]),
@@ -576,14 +645,30 @@ class Results:
             prompt_fingerprint=run["prompt_fingerprint"],
             output_tokens=run["output_tokens"],
             note=run["note"],
-            tests=tuple(self._test(row, run["ssd_bytes_per_s"]) for row in tests.fetchall()),
+            tests=tuple(tests),
         )
 
-    def _test(self, row: sqlite3.Row, ssd_bytes_per_s: float | None) -> StoredTest:
+    def _test(
+        self, row: sqlite3.Row, ssd_bytes_per_s: float | None, earlier: Sequence[StoredTest]
+    ) -> StoredTest:
+        """`earlier` are the tests before it in the same run."""
         samples = self._db.execute(
             "SELECT * FROM sample WHERE test_id = ? ORDER BY id", (row["id"],)
         ).fetchall()
         stored = row["configuration"]
+        artifact = _artifact(row)
+        # A test that ended before the engine listed the model has no artifact.
+        copy = self._copy(row["id"], is_certain=artifact is not None)
+        copied_for = None if copy else next(
+            (
+                test.choice
+                for test in reversed(earlier)
+                if test.copy and test.copy.models and test.choice.model == row["model"]
+            ),
+            None,
+        )
+        if artifact and artifact.origin == Origin.COPIED and not copy and not copied_for:
+            copy = Copied((), None, None, None)
         return StoredTest(
             choice=Choice(row["model"], row["preset"]),
             load_s=row["load_s"],
@@ -591,7 +676,7 @@ class Results:
             skip_reason=row["skip_reason"],
             configuration=stored and Configuration.from_json(stored),
             memory_limit_bytes=row["memory_limit_bytes"],
-            artifact=_artifact(row),
+            artifact=artifact,
             was_loaded=None if row["was_loaded"] is None else bool(row["was_loaded"]),
             loaded_bytes=row["loaded_bytes"],
             ssd_bytes_per_s=ssd_bytes_per_s,
@@ -599,6 +684,28 @@ class Results:
             host_after=_host_check(row["host_after"]),
             memory_used_bytes=row["memory_used_bytes"],
             samples=tuple(_sample(row) for row in samples),
+            copy=copy,
+            copied_for=copied_for,
+        )
+
+    def _copy(self, test: int, *, is_certain: bool) -> Copied | None:
+        """`is_certain` is whether the model arrived, even when nothing else was recorded."""
+        copy = self._db.execute("SELECT * FROM copy WHERE test_id = ?", (test,)).fetchone()
+        if copy is None:
+            return None
+        models = self._db.execute(
+            "SELECT * FROM copied WHERE copy_id = ? ORDER BY id", (copy["id"],)
+        ).fetchall()
+        if not models and not is_certain:
+            return None
+        return Copied(
+            tuple(
+                CopiedModel(row["alias"], row["source_tier"], row["source_role"], row["bytes"])
+                for row in models
+            ) or (CopiedModel(copy["alias"]),),
+            copy["copy_s"],
+            copy["waited_s"],
+            copy["unknown_reason"],
         )
 
     def _insert(self, table: str, **values: object) -> int:

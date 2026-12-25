@@ -189,6 +189,7 @@ class _TestInProgress:
             for model in snapshot.models:
                 if model.id in names:
                     self.say(f"The engine lists it as {model.id}")
+                    copy.store_what_it_took()
                     self.results.set_model(self.test_id, model.id)
                     try:
                         return check(model, self.choice.preset)

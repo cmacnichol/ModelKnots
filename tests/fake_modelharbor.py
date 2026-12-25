@@ -3,9 +3,11 @@ and, for moves and jobs, of 75c9978 does. Tests change what it knows and how it 
 
 import json
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
@@ -14,6 +16,7 @@ from fake_omlx import Model as OmlxModel
 from serving import serving
 
 SSD, NAS = "ssd", "nas"
+_BEGAN = time.perf_counter()
 
 
 @dataclass
@@ -161,6 +164,13 @@ class Job:
     """How much of the work, in steps."""
     detail: str | None = None
     waits_for: str | None = None
+    source: str | None = None
+    """The tier that a copy comes from."""
+    attempts: int = 0
+    """How often an agent has taken it up."""
+    started: datetime | None = None
+    """When an agent first did. It stays when the job is released or tried again."""
+    finished: datetime | None = None
 
     def listed(self, steps: int) -> dict[str, Any]:
         total = self.artifact.bytes or 0
@@ -170,15 +180,22 @@ class Job:
             "artifact": self.artifact.label,
             "artifact_id": self.artifact.id,
             "tier": self.tier,
-            "source_tier": NAS if self.op == "copy" else None,
+            "source_tier": self.source,
             "state": self.state,
             "rule": "pinned" if self.op == "copy" else "policy",
             "reason": f"assigned to {self.artifact.assigned}",
             "detail": self.detail,
             "bytes_total": total,
             "bytes_done": total * self.done // steps,
+            "attempts": self.attempts,
+            "started": _as_json(self.started),
+            "finished": _as_json(self.finished),
             "waits_for": self.waits_for,
         }
+
+
+def _as_json(moment: datetime | None) -> str | None:
+    return moment.isoformat().replace("+00:00", "Z") if moment else None
 
 
 @dataclass
@@ -221,6 +238,14 @@ class FakeModelHarbor:
     """Whether it does those transfers with its own agent. Until they end it makes no new jobs."""
     stuck: bool = False
     """Its running jobs do not get any further."""
+    agents: int = 1
+    """How many jobs run at the same time. Each agent runs one."""
+    releases: int = 0
+    """How often an agent stops within a copy, so that the job is taken up again from its start."""
+    route: str | None = None
+    """The only tier that its agents can copy from, when it is not the fastest with a copy."""
+    clock_is_off: timedelta = timedelta(days=3)
+    """How far its clock is ahead of the one of this computer."""
     asked: list[dict[str, Any]] = field(default_factory=list)
     """The body of every request for a move."""
     log: list[str] = field(default_factory=list)
@@ -375,20 +400,32 @@ class FakeModelHarbor:
         used = self._space(self.serving)["used_bytes"]
         return used + (artifact.bytes or 0) > int(self.budget * self.high_water)
 
+    def now(self) -> datetime:
+        since = timedelta(seconds=time.perf_counter() - _BEGAN)
+        return datetime(2026, 12, 25, tzinfo=UTC) + since + self.clock_is_off
+
     def _wanted(self) -> Iterator[tuple[str, Artifact]]:
+        needed = {
+            label
+            for artifact in self.artifacts
+            if artifact.assigned == self.serving and not artifact.superseded
+            for label in artifact.needs
+        }
         lacking = [
             each for each in self.artifacts
             if each.assigned == self.serving and not each.superseded and self._lacks_room(each)
         ]
-        for artifact in self.artifacts:
-            if lacking and self.makes_room and artifact.assigned is None:
+        # What a model needs travels first.
+        for artifact in sorted(self.artifacts, key=lambda each: each.label not in needed):
+            is_needed = artifact.label in needed
+            if lacking and self.makes_room and artifact.assigned is None and not is_needed:
                 if self.serving in artifact.copies:
                     yield "remove", artifact
                 continue
             on_serving = artifact.copies.get(self.serving)
-            if artifact.superseded or artifact.assigned is None:
+            if artifact.superseded or (artifact.assigned is None and not is_needed):
                 continue
-            if artifact.assigned == self.serving:
+            if artifact.assigned == self.serving or is_needed:
                 if on_serving != "verified":
                     yield "copy", artifact
             elif on_serving and artifact.copies.get(artifact.assigned) == "verified":
@@ -428,21 +465,34 @@ class FakeModelHarbor:
         if self.others_first and self.is_busy_itself:
             return
         for job in self.jobs:
-            if job.state == "queued" and (job.op, job.artifact) not in wanted:
+            if job.state == "proposed" and (job.op, job.artifact) in wanted:
+                job.state = "queued"  # The assignment approves what a rule had proposed.
+            elif job.state == "queued" and (job.op, job.artifact) not in wanted:
                 job.state, job.detail = "cancelled", "no longer needed, or blocked by a guard"
+                job.finished = self.now()
             elif job.state == "queued":
                 job.waits_for, job.detail = self.no_agent, self.holds or self._makes_room_for(job)
-                if not (job.waits_for or job.detail or self.others_first):
+                running = sum(other.state == "running" for other in self.jobs)
+                is_held = job.waits_for or job.detail or self.others_first
+                if not is_held and running < self.agents:
                     self._begin(job)
             elif job.state == "running" and not self.stuck:
                 self._go_on(job)
-        for op, artifact in wanted:
+        for op, artifact in list(self._wanted()):
             before = [job for job in self.jobs if job.artifact is artifact]
             is_running = any(job.state == "running" for job in before)
             last = [job.state for job in before if job.op == op][-1:]
             # The user has a failed one tried again, nobody else.
             if not (is_running or last in (["queued"], ["failed"]) or self._blocked(op, artifact)):
-                self.jobs.append(Job(len(self.jobs) + 1, op, artifact, self.serving))
+                source = self._source(artifact) if op == "copy" else None
+                number = len(self.jobs) + 1
+                self.jobs.append(Job(number, op, artifact, self.serving, source=source))
+
+    def _source(self, artifact: Artifact) -> str | None:
+        colder = [tier for tier in self.roles if tier != self.serving]
+        return self.route or next(
+            (tier for tier in colder if artifact.copies.get(tier) == "verified"), None
+        )
 
     def _makes_room_for(self, job: Job) -> str | None:
         """A copy waits for every removal on its tier, whether or not it needs that room."""
@@ -456,18 +506,26 @@ class FakeModelHarbor:
 
     def _begin(self, job: Job) -> None:
         job.state, job.detail = "running", None
+        job.started = job.started if job.attempts else self.now()
+        job.attempts, job.done, job.finished = job.attempts + 1, 0, None
         self.log.append(f"begin to {job.op} {job.artifact.alias}")
         if job.op == "copy":
             job.artifact.copies[job.tier] = "transferring"
 
     def _go_on(self, job: Job) -> None:
         job.done += 1
+        if job.op == "copy" and self.releases:
+            self.releases -= 1
+            job.state, job.detail = "queued", "waiting: the agent stopped"
+            del job.artifact.copies[job.tier]
+            return
         if reason := self.fails.get(f"{job.op} {job.artifact.alias}") or self.fails.get(job.op):
             job.state, job.detail = "failed", reason
+            job.finished = self.now()
             if job.op == "copy":
                 del job.artifact.copies[job.tier]
         elif job.done >= self.steps:
-            job.state = "done"
+            job.state, job.detail, job.finished = "done", None, self.now()
             if job.op == "copy":
                 job.artifact.copies[job.tier] = "verified"
             else:

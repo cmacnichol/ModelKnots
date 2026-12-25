@@ -349,6 +349,19 @@ How several copies in one run work, since issue 17:
 - The `note` of a request names the model besides the time, because two requests can come within one second.
 - When giving the tier back was given up, it is not tried again in the same run. The note at the end says what to do.
 
+How the copy time works, since issue 19:
+
+- **It comes from ModelHarbor's job for the copy**: from `started` to `finished`. The check of the files lies between them. Both are times of the ModelHarbor service, also when an agent on another computer copies, so the times of all jobs go by one clock.
+- **A time of ModelHarbor is never taken from one of ModelKnots.** ModelKnots measures on its own clock from right before the request until the engine lists the model. The waiting time is that duration less the duration of the copy. When the copy seems to have taken over 1 second longer than all of it, a clock was set meanwhile, and both are not known.
+- Which job it was: ModelKnots looks up which copies are `done` right before it asks. The latest one that is `done` after that, for the same artifact and tier, is its own. So no clock is needed for that either, and a job that a rule had proposed before counts too.
+- **The time is not known** when the job was begun more than once (`attempts`), because `started` stays that of the first time, when a done job has a `detail`, such as that it finished after its lease ran out, or when a time is missing. ModelHarbor's own statistics leave out copies begun twice or finished late as well.
+- **Several jobs**, such as one for a draft model: the copy time is how long at least one of them was going on. What overlaps counts once, a pause between them is waiting. When the time of one is not known, that of the copy is not either. The speed is all bytes over this time. ModelKnots waits only until the tested model is verified. When something that comes along can end later, which issue 20 makes possible, it has to wait for that too, or the copy time is not known.
+- The source tier and its role are those of the job. The one in the question before the run is only expected.
+- The table `copy` has `copy_s`, `waited_s` and `unknown_reason` since layout 10. The new table `copied` has a row for each model, the tested one first. A `copy` without rows there is from layout 9, or its test ended before the engine listed the model.
+- The figures are read once the engine lists the model. When ModelHarbor does not answer, ModelKnots asks for another 10 seconds. The test goes on either way.
+- A test with origin `copied` and no row in `copy` had its model copied for an earlier test of the same run. `show` names that test. When there is none, the end-to-end time is incomplete.
+- **What can still be compared**: all speeds and the time to the first token. The load only with care: right after a copy, a part of the files may come from the file cache, and `ssd_read_gb_per_s` shows only when most of it did. So the load keeps its time, with a note. End-to-end times get a mark or a note that says what is in them.
+
 How the list of models to copy works, since issue 15:
 
 - A model is offered when its role is `target`, ModelHarbor says `verified` or `compatible` for the type of engine it watches there, its type and name are those of a chat model, and a colder tier has a verified copy. Models for other engines are only counted.
@@ -566,7 +579,7 @@ Reads need no admin token, though a proxy in front may ask for a login. Requests
 | What keeps a model in use | `GET /api/catalog/artifacts`: `in_use[]` with `kind` (`loaded`, `profile`, `workload`, `dependency`) and `name`. All but `loaded` also hold while no engine has it loaded |
 | Withdraw a request | `POST /api/moves/{id}/cancel`, refused with 409 once it no longer waits |
 | Whether requests are carried out | The user sets for requests from `api` whether they are automatic, wait for approval (`state` is `pending`) or are turned off (403) |
-| Copy time and source tier | `GET /api/jobs`: `source_tier`, `started`, `finished`, `bytes_total`. The time includes checking the files |
+| Copy time and source tier | `GET /api/jobs`: `source_tier`, `started`, `finished`, `attempts`, `bytes_done`, `bytes_total`, `detail`. The time includes checking the files, which are hashed while they are copied. A copy always transfers every file, so for a done job `bytes_done` is the whole size, and 0 when that is unknown. `started` is when it was begun for the first time, `attempts` how often it was |
 
 - **A copy or removal that failed is not tried again until the user has it retried.** Until then ModelHarbor makes no new job of that kind for the model on that tier. A failed download does not keep it from copying.
 - Jobs are made by the worker's next pass, so right after an assignment there is none. While ModelHarbor's built-in local agent transfers something, there is no pass at all.

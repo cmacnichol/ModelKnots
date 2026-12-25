@@ -36,6 +36,7 @@ ADDED = {
     7: {"test": ("host_before", "host_after")},
     8: {"run": ("note",), "test": ("memory_used_bytes",)},
     9: {"copy": ()},
+    10: {"copied": (), "copy": ("copy_s", "waited_s", "unknown_reason")},
 }
 """The columns that came with each layout of the results file. A table without any is new itself."""
 
@@ -43,7 +44,7 @@ ADDED = {
 def to_layout(layout: int, path: Path) -> None:
     """Turns a results file into one of that older layout."""
     with closing(sqlite3.connect(path)) as db:
-        for newer in range(layout + 1, max(ADDED) + 1):
+        for newer in range(max(ADDED), layout, -1):
             for table, columns in ADDED[newer].items():
                 if not columns:
                     db.execute(f"DROP TABLE {table}")

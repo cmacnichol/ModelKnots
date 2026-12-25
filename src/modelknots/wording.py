@@ -7,14 +7,22 @@ from statistics import median
 from modelknots.berth import LOADED, HostCheck, OtherModel
 from modelknots.comparing import MEASURES, Measure, values
 from modelknots.judging import Sample, State
-from modelknots.modelharbor import Copyable, Loan, gb
+from modelknots.modelharbor import CopiedModel, Copyable, Loan, gb
 from modelknots.results import Load, StoredRun, StoredTest
 
 NOTHING = "-"
 """For a part the test did not get to."""
 NOT_MEASURED = "not measured"
 """For a part that was there, but that the provider gave no way to measure."""
-FROM_MEMORY_MARK = "*"
+NOT_KNOWN = "not known"
+"""For a copy that nobody can tell the time of."""
+MARKS = {
+    "*": "with a load from memory",
+    "+": "with the copy. A part of the load right after it may have come from memory",
+    "?": "incomplete, because nobody can tell how long the copy took",
+    "^": "without the copy, which was for an earlier test of the run",
+}
+"""Behind an end-to-end time that is not to be held against another one without a thought."""
 
 
 def headed(head: str, values: Sequence[str], width: int = 10) -> str:
@@ -162,22 +170,41 @@ def copying(model: Copyable) -> str:
     return ", ".join(parts)
 
 
+def copied(model: CopiedModel) -> str:
+    if model.source is None:
+        source = "an unknown tier"
+    else:
+        source = f"{model.source} ({model.source_role or 'unknown'} tier)"
+    return f"{model.alias}, {size(model.bytes)}, from {source}"
+
+
 def _gib(size: int) -> str:
     return f"{size / 1024**3:,.1f} GiB"
 
 
-def end_to_end(first: Sample | None, load: Load | None) -> str:
-    """Has `FROM_MEMORY_MARK` when the load in this time came from memory."""
+def end_to_end(test: StoredTest, first: Sample | None) -> str:
+    """`first` is its first answer, or None when that says nothing."""
     if first is None:
         return NOTHING
-    if first.end_to_end_s is None:
-        return NOT_MEASURED
-    return f"{seconds(first.end_to_end_s)}{FROM_MEMORY_MARK * is_from_memory(load)}"
+    return NOT_MEASURED if test.end_to_end_s is None else seconds(test.end_to_end_s)
 
 
-def explained(loads: Iterable[Load | None]) -> list[str]:
-    """What the mark means, if one of these loads causes it."""
-    return [f"{FROM_MEMORY_MARK} with a load from memory"] * any(map(is_from_memory, loads))
+def marks(test: StoredTest, first: Sample | None) -> str:
+    """Those of the `MARKS` that belong behind this time."""
+    if first is None or test.end_to_end_s is None:
+        return ""
+    found = "*" if is_from_memory(test.load) else ""
+    if test.copy:
+        found += "?" if test.is_incomplete else "+"
+    elif test.copied_for:
+        found += "^"
+    return found
+
+
+def explained(used: Iterable[str]) -> list[str]:
+    """What these marks mean."""
+    behind = "".join(used)
+    return [f"{mark} {meaning}" for mark, meaning in MARKS.items() if mark in behind]
 
 
 def is_from_memory(load: Load | None) -> bool:

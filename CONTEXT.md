@@ -57,6 +57,12 @@ _Avoid_: "host" alone for this; in a configuration that is the chip and memory
 A model that ModelHarbor brings to the serving tier because a run asked for it, and takes off again after its test. For that time the serving tier is the model's assigned tier, and then the one it had before is again. A model that was on the serving tier already never is one. Tests of several presets of the model can share one copy, and a run has only one at a time.
 _Avoid_: download, temporary copy
 
+**Copy time**:
+How long ModelHarbor transferred the files of a copy for a test, with its check of them, on its own clock. Of several models, such as one with its draft model, what overlaps counts once. It is a part of the end-to-end time, and **not known** when ModelHarbor cannot tell it.
+
+**Waiting time**:
+The rest of the time from asking for a copy until the engine lists the model: other transfers, an approval, the refresh. It is stored beside the copy time and is no part of the end-to-end time.
+
 **Refresh**:
 ModelHarbor having an engine look for new models after files on the serving tier changed. It unloads everything, so no load begins while one is pending.
 _Avoid_: reload; that is a model being loaded again
@@ -79,7 +85,7 @@ _Avoid_: "artifact" for this; an artifact is one exact revision
 A part of a result that the provider gave no way to time. It is never estimated. A time that only the engine could measure, such as a load within an answer, is marked as the engine's.
 
 **End-to-end time**:
-What it takes from asking for a model to the last token of its first answer: the copy if there was one, the load and the first answer. Waiting for a copy is not in it.
+What it takes from asking for a model to the last token of its first answer: the copy if there was one, the load and the first answer. Waiting for a copy is not in it. It is **incomplete** when the copy time is not known. When the copy was made for an earlier test of the run, only that test has it.
 
 **Memory used**:
 How much memory the engine measured for a model after its load, without what a prompt takes besides. An engine's estimate is not taken for it.

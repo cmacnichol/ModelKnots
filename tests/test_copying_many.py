@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from conftest import Result
 from fake_modelharbor import NAS, SSD, Artifact, Job
 
 from modelknots import cli, copying, measure
@@ -413,6 +414,41 @@ def test_a_copy_makes_way_for_another_one_in_between(run_of, omlx, moves, stored
         (1, "glm-5"), (2, "kimi-k3"), (3, "glm-5")
     ]
     assert are_as_before()
+
+
+def test_what_a_shared_copy_took_is_stored_once(run_of, run, stored, when_it_says):
+    took, times = [], "SELECT copy_s, waited_s FROM copy ORDER BY id"
+    when_it_says("Test 2 of 3", lambda: took.extend(stored(times)))
+
+    assert run_of("glm-5:fast", "glm-5", "kimi-k3").code == 0
+
+    assert stored("SELECT copy_id, alias FROM copied ORDER BY id") == [(1, "glm-5"), (2, "kimi-k3")]
+    assert None not in took[0] and stored(times)[0] == took[0]
+    _, fast, default, kimi = run("show").out.split("\nModel ")
+    assert "Copied    glm-5, 17.0 GB, from nas (ready tier)" in fast and "\n  Copy  " in fast
+    assert f"Copied    for an earlier test of this run, {GLM}, fast preset, so" in default
+    assert "\n  Copy  " not in default and "\nWaiting" not in default
+    assert "Copied    kimi-k3, " in kimi and "\n  Copy  " in kimi
+
+
+def test_a_preset_points_to_the_copy_that_it_used(run_of, run):
+    assert run_of("glm-5", "kimi-k3", "glm-5:fast", "glm-5:slow").code == 0
+
+    slow = run("show").out.split("\nModel ")[-1]
+    assert f"Copied    for an earlier test of this run, {GLM}, fast preset, so" in slow
+
+
+def test_a_skipped_test_shows_the_copy_that_was_made_for_it(run_of, run, stored):
+    assert run_of("glm-5:turbo", "glm-5").code == 1
+
+    [(copy_s, waited_s)] = stored("SELECT copy_s, waited_s FROM copy")
+    _, skipped_one, next_one = run("show").out.split("\nModel ")
+    shown = Result(0, skipped_one, "")
+    assert shown.under("Copied") == ["glm-5, 17.0 GB, from nas (ready tier)"]
+    speed = f"17.0 GB at {17 / copy_s:,.2f} GB/s"
+    assert shown.line("Copy ") == f"Copy {copy_s:.2f} s reported by ModelHarbor, {speed}"
+    assert shown.line("Waiting") == f"Waiting {waited_s:.2f} s for the copy"
+    assert f"for an earlier test of this run, {GLM}, turbo preset, so" in next_one
 
 
 def test_a_model_that_is_not_copied_makes_no_copy_go_away(run_of, kimi, moves):

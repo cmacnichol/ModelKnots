@@ -11,7 +11,7 @@ from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration, Part
 from modelknots.judging import VALID, Sample, State, Verdict
-from modelknots.modelharbor import Artifact, Origin
+from modelknots.modelharbor import Artifact, Copied, Copyable, Loan, Origin
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
 from modelknots.results import DEFAULT_PATH, Results
@@ -26,6 +26,10 @@ CONFIGURATION = Configuration(
     engine_wide=Part({"scheduler.prefill_priority": "context"}),
     request=Part({"temperature": 0}),
     host=Part({"chip": "M3 Ultra"}),
+)
+
+LOAN = Loan(
+    Copyable(7, "qwen3-30b", 17 * 10**9, "nas", (), True, "nas", None), "ssd", None, "nas"
 )
 
 
@@ -67,6 +71,8 @@ class Past:
     memory_used: int | None = 3 * 1024**3
     host_before: HostCheck | None = None
     host_after: HostCheck | None = None
+    copy: Copied | None = None
+    """What ModelHarbor copied for it."""
     error: str | None = None
     skip_reason: str | None = None
 
@@ -77,6 +83,9 @@ class Past:
         store.set_memory_limit(test, self.memory_limit)
         if self.artifact:
             store.set_artifact(test, self.artifact)
+        if self.copy:
+            copy = store.start_copy(test, "http://ai-01.example.lan:8400", LOAN)
+            store.set_copied(copy, self.copy)
         times = zip(self.reading_s, self.writing_s, self.verdicts, strict=True)
         for number, (reading_s, writing_s, verdict) in enumerate(times):
             answer = Answer(

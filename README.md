@@ -210,7 +210,7 @@ Generation tokens/s             556.4          557.3           557.1 to 559.4   
 Time to first token            0.60 s         0.60 s         0.60 s to 0.60 s           0.60 s
 ```
 
-These numbers come from the simulated oMLX and ModelHarbor. All times are ModelKnots' own, except in the first answer of a [preset](#presets), and all speeds are calculated from its own times and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote, and `--configuration` what it was tested with.
+These numbers come from the simulated oMLX and ModelHarbor. All times are ModelKnots' own, except in the first answer of a [preset](#presets) and for a [copy](#what-the-copy-took), and all speeds are calculated from its own times and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote, and `--configuration` what it was tested with.
 
 A run with several tests ends with a summary:
 
@@ -258,6 +258,8 @@ The operating system keeps files that were read shortly before in memory. A load
 A result keeps the SSD speed that was set when it was measured. A later change counts for new runs only, and a comparison names it under "Differs".
 
 The size comes from the engine. When oMLX leaves out a part of a model, such as the one that sees images, only the rest counts. A load whose time was not measured has none of these marks, but a comparison says under "Unknown" that it may have come from memory. In the summary of a run, `*` marks an end-to-end time with a load from memory.
+
+Right after [ModelHarbor copied a model](#a-model-that-is-not-on-the-ssd), a part of its files may still be in memory. Such a load has a note about it when it is not marked as "from memory".
 
 ### The memory
 
@@ -345,6 +347,45 @@ Skips     ModelHarbor cannot copy some-huge-model-8bit for a test: it has 310.0 
 **If ModelKnots is killed or the computer goes off during the run, the model stays assigned to the SSD.** Assign it to its old tier in ModelHarbor then. The table `copy` in the results file has the tier in `tier_before`. Cleaning up after that is [issue 18](https://github.com/cmacnichol/ModelKnots/issues/18).
 
 For now, such a model needs an assigned tier in ModelHarbor, and nothing that is copied along, such as a draft model. A model that ModelHarbor counts as in use even when it is not loaded, such as one that a workload of Berth names, is refused, because its copy would stay on the SSD. The other cases are [planned](HANDOFF.md#step-2-choosing-models-through-modelharbor).
+
+#### What the copy took
+
+The copy is the first part of the end-to-end time:
+
+```text
+Origin    copied
+Copied    glm-5-4bit, 132.0 GB, from nas (ready tier)
+
+End to end             1,166.88 s
+  Copy                 1,143.26 s  longest, reported by ModelHarbor, 132.0 GB at 0.12 GB/s
+  Load                 21.40 s  132.0 GB at 6.17 GB/s, not loaded when the run began, right after the copy, so a part may have come from memory
+  Time to first token  0.90 s
+  Generation           1.32 s
+Waiting                31.20 s  for the copy, not in the end-to-end time
+```
+
+These numbers are made up.
+
+| | |
+|---|---|
+| Copied | Each model that was transferred, the tested one first and then a draft model that came along. The tier is the one ModelHarbor really copied from, which may be another than the one named before the run |
+| Copy | From when ModelHarbor's agent began the transfer until it was done, with the check of the files, on ModelHarbor's clock. Of several models, what overlaps counts once, and a pause between two is waiting. The speed is the size of all of them over this time |
+| Waiting | The rest of the time from the request until the engine listed the model, such as for other transfers, your approval or oMLX's refresh. It says nothing about the model |
+
+The clocks of the two computers may differ. So ModelKnots measures on its own clock how long all of it took, takes off how long the copy took on ModelHarbor's, and the rest is the waiting. It never compares a time of day of one with one of the other.
+
+**When nobody can tell how long the copy took, it is "not known" with the reason, and the end-to-end time is "incomplete".** ModelHarbor's own statistics leave out the same copies: one that was interrupted and begun again, because only its first beginning is recorded, and one whose end was noticed late. It is also not known when ModelHarbor does not answer for 10 seconds after the copy, and in results from before this was recorded.
+
+When a run copied the model for an earlier test, such as one with another preset, only that one has the copy in its end-to-end time. The others say so.
+
+In the summary of a run and in a [series](#one-series-over-time), a mark behind the end-to-end time tells what is in it:
+
+| Mark | The end-to-end time |
+|---|---|
+| `+` | Holds the copy |
+| `?` | Is incomplete, because the time of the copy is not known |
+| `^` | Does not hold the copy, which was for an earlier test of the run |
+| `*` | Has a [load from memory](#the-load) |
 
 ### The artifact
 
@@ -456,6 +497,7 @@ These numbers come from the simulated services. Below each median is the range o
 | No clear difference | The samples overlap, or one of the tests has fewer than three that count ("too few") |
 | No verdict | Load and end-to-end times and the memory used, because each test has only one of them |
 | From memory | The time of a [load from memory](#the-load) is left out, and the end-to-end time that holds it is marked. When nobody can tell, "Unknown" names it |
+| Copy | When ModelHarbor [copied](#what-the-copy-took) one of the models for its test, this row has the time and the tier it came from. The note behind "End to end" says which of the two times holds a copy, is incomplete or lacks the copy made for an earlier test. **Do not hold such a time against one without a copy.** The speeds and the time to the first token do not depend on the copy |
 | Unverified | One of the tests is made of unverified samples. It is compared all the same |
 | Not compared | A test failed or was skipped, or all its samples are invalid |
 
@@ -499,7 +541,7 @@ Model     mlx-community/Qwen3-30B-4bit, 4bit
 
 Each change is marked above the first test that was carried out with it, and so is a note about the settings that begins ("Note") or ends ("No longer"). It does not start a new series. What you [wrote about a run](#a-note-about-a-run) is above its test ("Run note"). When something was unknown for a test, the next one for which it is known is compared with the last one before.
 
-The series is the one that the latest test of that name is part of. `RUN/NAME` shows that of an older test, for example with another prompt. "Left out" counts the tests of the same model and preset that belong to another series, and those of another model that had the same name. When a run tested one model under two names, only one of the two is in the series.
+The series is the one that the latest test of that name is part of. `RUN/NAME` shows that of an older test, for example with another prompt. "Left out" counts the tests of the same model and preset that belong to another series, and those of another model that had the same name. When a run tested one model under two names, only one of the two is in the series. The [marks](#what-the-copy-took) behind an end-to-end time are explained below the table.
 
 ### Which tests belong together
 
