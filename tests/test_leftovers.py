@@ -2,10 +2,8 @@
 SSD because ModelKnots or its computer stopped."""
 
 import os
-import sqlite3
 import subprocess
 import sys
-from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
 
@@ -13,6 +11,7 @@ import pytest
 from conftest import to_layout
 from fake_modelharbor import NAS, SSD, Job, Move
 from fake_omlx import Model
+from keeping import locked_runs, opened
 from serving import NOBODY
 
 from modelknots import cli, copying, measure, modelharbor
@@ -107,7 +106,7 @@ def copies(tmp_path):
     """What is remembered of each copy: whether it was put back, taken off and forgotten."""
 
     def copies() -> list[tuple[bool, bool, bool]]:
-        with closing(sqlite3.connect(tmp_path / RESULTS)) as db:
+        with opened(tmp_path) as db:
             rows = db.execute("SELECT put_back, taken_off, forgotten FROM copy ORDER BY id")
             return [tuple(value is not None for value in row) for row in rows]
 
@@ -470,7 +469,7 @@ def test_without_an_answer_it_says_what_is_left_and_goes_on(stop, again, start, 
 
 def test_a_modelharbor_without_an_answer_is_asked_only_once(stop, again, harbor, tmp_path):
     stop(COPIED)
-    with closing(sqlite3.connect(tmp_path / RESULTS)) as db:
+    with opened(tmp_path) as db:
         named = (
             "test_id, modelharbor, bytes, tier, tier_before, asked, goes_back_to, brings, "
             "request_note"
@@ -478,7 +477,6 @@ def test_a_modelharbor_without_an_answer_is_asked_only_once(stop, again, harbor,
         db.execute(
             f"INSERT INTO copy ({named}, artifact, alias) SELECT {named}, 9, 'phi-5' FROM copy"
         )
-        db.commit()
     harbor.answers = (503, b"", {})
     before = len(harbor.received)
 
@@ -657,9 +655,8 @@ def test_a_tier_given_back_right_before_the_stop_is_not_asked_about(
     given_back, again, start, harbor, copies, tmp_path
 ):
     """ModelHarbor had done it, and that was not stored yet. It has no report about the engine."""
-    with closing(sqlite3.connect(tmp_path / RESULTS)) as db:
+    with opened(tmp_path) as db:
         db.execute("UPDATE copy SET put_back = NULL")
-        db.commit()
     harbor.blocks["remove"] = "in use"
     harbor.engines[0].status = "stale"
 
@@ -1003,13 +1000,12 @@ def test_only_the_latest_of_two_copies_counts(
     glm.copies[ARCHIVE] = "verified"
     stop(COPIED)
     harbor.moves.append(Move(2, glm, SSD, "the second", "done"))
-    with closing(sqlite3.connect(tmp_path / RESULTS)) as db:
+    with opened(tmp_path) as db:
         db.execute(
             "INSERT INTO copy (test_id, modelharbor, artifact, alias, tier, tier_before, asked, "
             "goes_back_to, brings, request_note) SELECT test_id, modelharbor, artifact, alias, "
             "tier, 'archive', asked, 'archive', brings, 'the second' FROM copy"
         )
-        db.commit()
 
     assert again().code == 0
     assert start.questions == ["Assign glm-5 to archive again? [y/N]", START]
@@ -1056,10 +1052,6 @@ def window(tmp_path, with_harbor, again, glm):
         process.communicate()
 
 
-def beside(tmp_path) -> list[str]:
-    return sorted(path.name for path in (tmp_path / "data").iterdir())
-
-
 def test_a_run_that_is_still_going_on_is_not_taken_for_a_stopped_one(
     window, again, run, start, harbor, glm, moves, tmp_path, copies
 ):
@@ -1074,7 +1066,7 @@ def test_a_run_that_is_still_going_on_is_not_taken_for_a_stopped_one(
     assert result.code == 0 and "3 valid" in result.out
     assert glm.assigned == SSD and moves() == [(8, SSD)]
     assert run("show").code == 0
-    assert beside(tmp_path) == ["modelknots.db", "modelknots.db-run1"]
+    assert locked_runs(tmp_path) == [1]
 
     first.kill()
     first.wait()
@@ -1084,12 +1076,12 @@ def test_a_run_that_is_still_going_on_is_not_taken_for_a_stopped_one(
     assert start.questions == [GIVE_BACK, START]
     assert is_as_before(glm) and result.code == 0
     assert copies() == [(True, True, False)]
-    assert beside(tmp_path) == ["modelknots.db"]
+    assert locked_runs(tmp_path) == []
 
 
 def test_a_run_leaves_no_lock_behind(start_with, glm, tmp_path):
     assert start_with(models=("glm-5",)).code == 0
-    assert beside(tmp_path) == ["modelknots.db"]
+    assert locked_runs(tmp_path) == []
 
 
 def test_what_another_window_takes_care_of_is_not_asked_about_twice(

@@ -1,11 +1,10 @@
 """How fast a model was loaded, and whether its files came from memory."""
 
 import re
-import sqlite3
-from contextlib import closing
 
 import pytest
 from conftest import to_layout
+from keeping import opened
 
 QWEN, GEMMA = "Qwen3-30B-4bit", "Gemma-4"
 SLOW = 0.1
@@ -31,7 +30,7 @@ def numbers(line: str) -> list[float]:
 
 
 def query(tmp_path, sql: str) -> list[tuple]:
-    with closing(sqlite3.connect(tmp_path / "data" / "modelknots.db")) as db:
+    with opened(tmp_path) as db:
         return db.execute(sql).fetchall()
 
 

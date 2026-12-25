@@ -2,13 +2,12 @@
 
 import json
 import re
-import sqlite3
 import threading
-from contextlib import closing
 
 import pytest
 from conftest import KEY_ENV
 from fake_llama_server import FakeLlamaServer, Model
+from keeping import everything, opened
 from serving import NOBODY
 
 from modelknots import http, measure
@@ -272,9 +271,10 @@ def test_folders_and_unknown_texts_are_not_stored_in_clear(run_test, llama, tmp_
     result = run_test()
 
     assert "mmproj vision.gguf, lora a.gguf,b.gguf" in result.line("Settings")
-    stored = b"".join(path.read_bytes() for path in (tmp_path / "data").iterdir())
+    stored = everything(tmp_path)
+    assert "vision.gguf" in stored
     for secret in ("someone", "sk-one-key", "hf_another-key", "third-key", "example.lan"):
-        assert secret.encode() not in stored, secret
+        assert secret not in stored, secret
 
 
 def test_a_model_that_was_started_with_other_arguments_during_the_test(run_test, llama):
@@ -598,7 +598,7 @@ def test_a_first_answer_of_a_fixed_model_that_fails_has_no_load(run_test, fixed,
     fixed.answers["/v1/chat/completions"] = (500, b"{}")
 
     assert run_test(FILE).code == 1
-    with closing(sqlite3.connect(tmp_path / "data" / "modelknots.db")) as db:
+    with opened(tmp_path) as db:
         assert db.execute("SELECT load_s FROM test").fetchall() == [(None,)]
 
 
@@ -626,7 +626,7 @@ def test_the_load_of_a_fixed_model_is_not_measured_and_neither_is_end_to_end(
         next(line for line in shown.out.splitlines() if "Time to first token  " in line).split()
     ))
     assert shown.line("Samples") == "Samples 3 valid"
-    with closing(sqlite3.connect(tmp_path / "data" / "modelknots.db")) as db:
+    with opened(tmp_path) as db:
         assert db.execute("SELECT DISTINCT load_s FROM sample").fetchall() == [(None,)]
         assert db.execute("SELECT load_s FROM test").fetchall() == [(None,)]
 

@@ -2,7 +2,6 @@
 
 import argparse
 import io
-import sqlite3
 import sys
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, closing
@@ -29,6 +28,7 @@ from modelknots.leftovers import Leftovers
 from modelknots.modelharbor import Artifact, Catalog, Library, Loan, ModelHarbor
 from modelknots.problems import Problem
 from modelknots.providers.base import Active, Snapshot, engine_name
+from modelknots.storage import StorageFailed
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -44,8 +44,8 @@ def main(argv: list[str] | None = None) -> int:
         return commands[arguments.command](arguments)
     except Problem as problem:
         print(f"error: {problem}", file=sys.stderr)
-    except sqlite3.Error as error:
-        print(f"error: the results file failed ({error})", file=sys.stderr)
+    except StorageFailed as failure:
+        print(f"error: {failure}", file=sys.stderr)
     except KeyboardInterrupt:
         print("error: interrupted. Something may still be loaded", file=sys.stderr)
     return 1
@@ -67,13 +67,6 @@ def _parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help=description, description=description)
     for command in (models, run):
         command.add_argument("provider", help="its name in the config file")
-        command.add_argument(
-            "--config",
-            type=Path,
-            default=config.DEFAULT_PATH,
-            metavar="PATH",
-            help=f"the config file, {config.DEFAULT_PATH.as_posix()} unless given",
-        )
     run.add_argument(
         "model",
         nargs="*",
@@ -131,13 +124,20 @@ def _parser() -> argparse.ArgumentParser:
         help="what to remember about it, in quotes. It takes the place of an earlier note, and an "
         'empty one ("") removes that',
     )
+    for command in (models, run, show, compare, series, note):
+        command.add_argument(
+            "--config",
+            type=Path,
+            metavar="PATH",
+            help=f"the config file, {config.DEFAULT_PATH.as_posix()} unless given",
+        )
     for command in (run, show, compare, series, note):
         command.add_argument(
             "--results",
             type=Path,
-            default=results.DEFAULT_PATH,
             metavar="PATH",
-            help=f"the results file, {results.DEFAULT_PATH.as_posix()} unless given",
+            help="a results file. Unless given, it is the database that the config file names, or "
+            f"else {results.DEFAULT_PATH.as_posix()}",
         )
     return parser
 
@@ -180,7 +180,7 @@ def _count(text: str) -> int:
 
 
 def _models(arguments: argparse.Namespace) -> int:
-    settings = config.load(arguments.config)
+    settings = config.load(arguments.config or config.DEFAULT_PATH)
     setup = settings.provider(arguments.provider)
     snapshot = providers.mark_skipped(providers.connect(setup).look(), setup)
     _list(setup, snapshot)
@@ -202,14 +202,15 @@ def _run(arguments: argparse.Namespace) -> int:
 
 def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
     """What has to be closed however it ends goes into `at_the_end`."""
-    settings = config.load(arguments.config)
+    settings = config.load(arguments.config or config.DEFAULT_PATH)
+    place = arguments.results or settings.postgresql or results.DEFAULT_PATH
     setup = settings.provider(arguments.provider)
     text = prompt.read(arguments.prompt)
     provider = providers.connect(setup)
     snapshot = provider.look()
     harbor = ModelHarbor(settings.modelharbor, setup)
     leftovers = at_the_end.enter_context(closing(Leftovers(
-        arguments.results, harbor, provider, arguments.model, _say, _agrees,
+        results.Results.if_any(place), harbor, provider, arguments.model, _say, _agrees,
         is_fixed=snapshot.is_fixed,
     )))
     if leftovers.see_to():
@@ -270,7 +271,7 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
     if now and now.problem and host and not host.problem:
         _say_what_else_is_loaded(now, setup)
     loaded = provider.look().loaded()
-    with closing(results.Results(arguments.results, create=True)) as store:
+    with closing(results.Results(place, create=True)) as store:
         run_id = store.start_run(
             setup, snapshot, text, arguments.output_tokens, arguments.note or None
         )
@@ -380,8 +381,17 @@ def _say_what_else_is_loaded(host: HostCheck, setup: ProviderConfig) -> None:
     print(wording.headed("Others", lines))
 
 
+def _stored(arguments: argparse.Namespace) -> results.Results:
+    """The results so far, for a command that needs no more of the config file than where they are.
+    So it may do without one."""
+    place = arguments.results
+    if not place and (arguments.config or config.DEFAULT_PATH.is_file()):
+        place = config.load_postgresql(arguments.config or config.DEFAULT_PATH)
+    return results.Results(place or results.DEFAULT_PATH, create=False)
+
+
 def _show(arguments: argparse.Namespace) -> int:
-    with closing(results.Results(arguments.results, create=False)) as store:
+    with closing(_stored(arguments)) as store:
         run = store.read(arguments.run)
         print(report.show(
             run, configuration=arguments.configuration, answers=arguments.answers
@@ -390,7 +400,7 @@ def _show(arguments: argparse.Namespace) -> int:
 
 
 def _note(arguments: argparse.Namespace) -> int:
-    with closing(results.Results(arguments.results, create=False)) as store:
+    with closing(_stored(arguments)) as store:
         run = store.read(arguments.run)
         store.set_note(run.id, arguments.text or None)
     has = f"has the note: {arguments.text}" if arguments.text else "has no note"
@@ -401,7 +411,7 @@ def _note(arguments: argparse.Namespace) -> int:
 
 
 def _compare(arguments: argparse.Namespace) -> int:
-    with closing(results.Results(arguments.results, create=False)) as store:
+    with closing(_stored(arguments)) as store:
         match arguments.first, arguments.second:
             case int(first), int(second):
                 print(_compare_runs(store, first, second))
@@ -434,7 +444,7 @@ def _series(arguments: argparse.Namespace) -> int:
     wanted = arguments.test
     if isinstance(wanted, int):
         raise Problem(f"name a test, such as {wanted}/NAME or {wanted}/NAME:PRESET")
-    with closing(results.Results(arguments.results, create=False)) as store:
+    with closing(_stored(arguments)) as store:
         chosen = _find(store, wanted)
         entries = [Entry(run, test) for run in store.read_all() for test in run.tests]
         print(report_comparison.follow(chosen, entries))

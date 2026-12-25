@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import pytest
 from conftest import Result, to_layout
+from keeping import NAME
 from past import (
     CONFIGURATION,
     GEMMA,
@@ -671,7 +672,7 @@ def test_without_any_results(run):
     result = run("compare", "1", "2")
 
     assert result.code == 1
-    assert "no results in data/modelknots.db yet" in result.err
+    assert f"no results in {NAME} yet" in result.err
 
 
 # With real runs

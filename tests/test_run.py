@@ -7,9 +7,11 @@ import sqlite3
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from fake_omlx import Model
+from keeping import NAME, everything
 
 from modelknots import measure
 
@@ -441,7 +443,7 @@ def test_the_results_file_can_be_elsewhere(start, run):
     start("--results", "other/place.db")
 
     assert run("show", "--results", "other/place.db").code == 0
-    assert "no results in data/modelknots.db" in run("show").err
+    assert f"no results in {NAME}" in run("show").err
 
 
 # When it goes wrong
@@ -523,7 +525,6 @@ def test_the_key_is_in_no_file(start, omlx, tmp_path):
     omlx.chat_fails = {}
     start()
 
-    files = [path for path in tmp_path.rglob("*") if path.is_file()]
-    assert any(path.name == "modelknots.db" for path in files)
-    for path in files:
+    assert "Qwen3-30B-4bit" in everything(tmp_path) and omlx.key not in everything(tmp_path)
+    for path in filter(Path.is_file, tmp_path.rglob("*")):
         assert omlx.key.encode() not in path.read_bytes()

@@ -95,6 +95,33 @@ parallel = 1
 
 **When `llama-server` was started with a model, it serves only that one, and nothing can load or unload it.** ModelKnots tests it all the same. The model stays loaded, and its load and the end-to-end time are "not measured". `llama-server` then does not tell what it was started with. So such a result has no fingerprint, and a comparison names the decisions of the engine under "Unknown". What is known, such as the context window of each slot, is listed under "Saved for the model". When the model drafts, its samples are unverified, because nobody can tell what it drafts from.
 
+### Results in PostgreSQL
+
+Results go into a file unless the config file names a PostgreSQL database. Several computers can then share them, and see from each other which run is still going on. Add it on the same level as `providers`:
+
+```yaml
+postgresql:
+  address: db-01.example.lan:5432
+  database: modelknots
+  user: modelknots
+  password_env: MODELKNOTS_DB_PASSWORD
+```
+
+| Setting | Required | Description |
+|---|---|---|
+| `address` | Yes | The server, and its port if it is not 5432 |
+| `database` | Yes | One in UTF-8. It has to exist already |
+| `user` | Yes | Its owner, or a user who may make a schema in it |
+| `password_env` | Yes | The name of the environment variable that holds the password |
+
+All commands use the database from then on. `--results PATH` still chooses a file. ModelKnots makes its tables at the first run, in a schema of their own named `modelknots`, and a newer version brings them up to date.
+
+The driver is an optional extra. `uv sync` in this folder installs it with the tools for development, and this one without them:
+
+```powershell
+uv sync --no-dev --extra postgres
+```
+
 ## Listing a provider's models
 
 ```powershell
@@ -160,7 +187,7 @@ Each test loads the model, sends the prompt for a first answer, then sends it th
 
 To remember something about a run, such as what you changed before it, add `--note "TEXT"`. A [note](#a-note-about-a-run) can also be written later.
 
-The results go into `data/modelknots.db`, a SQLite file that Git ignores, or into the file given with `--results`. Each part is stored as soon as it is known, so an interrupted run keeps what it has.
+The results go into `data/modelknots.db`, a SQLite file that Git ignores, into the file given with `--results`, or into [the database](#results-in-postgresql) that the config file names. Each part is stored as soon as it is known, so an interrupted run keeps what it has.
 
 What can happen during a run:
 
@@ -347,7 +374,7 @@ Skips     ModelHarbor cannot copy some-huge-model-8bit for a test: it has 310.0 
 - When you press Ctrl+C, the model in progress gets its tier back, and those after it are never copied.
 - ModelHarbor may get to a removal only after ModelKnots gave up waiting for it. ModelKnots then waits for it before the next load, and repeats a sample that it disturbed.
 
-**If ModelKnots is killed or the computer goes off during the run, the model stays on the SSD.** The next run with the same results file names it before anything else, and asks. It does the same when a run ended without getting the model its old tier back:
+**If ModelKnots is killed or the computer goes off during the run, the model stays on the SSD.** The next run with the same results names it before anything else, and asks. It does the same when a run ended without getting the model its old tier back:
 
 ```text
 Leftover  glm-5-4bit, 132.0 GB, is assigned to ssd. Run 12 had it assigned there for a test (2026-12-25 14:03) and did not undo that
@@ -370,7 +397,7 @@ For a model without an assigned tier, the question is whether to move it back.
 | ModelHarbor does not answer | The run says what may be left and goes on. The next one looks again |
 | The config file does not name that ModelHarbor any more | The question is whether to dismiss it. Then no run names it again. ModelKnots changes nothing there, so check yourself what is on that SSD |
 
-What is still not as it was is named once more at the end of the run. Only `run` does all this. The other commands change nothing in ModelHarbor and do not ask it about this. A run in another window that is still going on is not taken for a stopped one: as long as it runs, it keeps a file such as `modelknots.db-run12` locked beside the results file. The file is empty, and one that a stopped run left does no harm.
+What is still not as it was is named once more at the end of the run. Only `run` does all this. The other commands change nothing in ModelHarbor and do not ask it about this. A run in another window that is still going on is not taken for a stopped one: as long as it runs, it keeps a file such as `modelknots.db-run12` locked beside the results file. The file is empty, and one that a stopped run left does no harm. With results in PostgreSQL, the database server keeps the lock. It ends with the run too, or within about a minute when the run's computer went off.
 
 A model that ModelHarbor counts as in use even when it is not loaded, such as one that a workload of Berth names, is refused, because its copy would stay on the SSD. One that someone has asked ModelHarbor to move, when that is not over, is refused too: the request of the run would take the place of that one.
 
@@ -601,6 +628,18 @@ uv run ruff check
 ```
 
 The tests run the command against a simulated oMLX, `llama-server`, ModelHarbor and Berth and need none of them.
+
+The tests keep results in a file. To run them with [PostgreSQL](#results-in-postgresql) too, start a server that is thrown away afterwards, and name it:
+
+```powershell
+docker run -d --rm --name modelknots-test-pg -p 127.0.0.1:55432:5432 -e POSTGRES_USER=modelknots -e POSTGRES_PASSWORD=throwaway postgres:18-alpine
+```
+
+```powershell
+$env:MODELKNOTS_TEST_POSTGRES = "postgresql://modelknots:throwaway@127.0.0.1:55432/postgres"
+```
+
+`uv run pytest` then makes a database there and drops it at the end. The tests of older results files are left out.
 
 Some tests need a real `llama-server` and are skipped without one. They start it themselves, on this computer only, and take about a minute. Name its program and a GGUF file with a chat model:
 

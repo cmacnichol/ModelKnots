@@ -4,11 +4,11 @@ import socket
 import threading
 import time
 from contextlib import closing
-from pathlib import Path
 
 import pytest
 from conftest import REVISION, to_layout
 from fake_modelharbor import NAS, SSD, Artifact, Engine
+from keeping import place
 from serving import NOBODY
 
 from modelknots import modelharbor
@@ -454,7 +454,7 @@ def test_it_is_stored_before_the_first_answer(start_with, omlx):
     stored = []
 
     def look(_):
-        with closing(Results(Path("data/modelknots.db"), create=False)) as store:
+        with closing(Results(place(), create=False)) as store:
             stored.append(store.read(None).tests[0].artifact)
 
     omlx.on_chat = look

@@ -1,0 +1,272 @@
+"""Results in a PostgreSQL database instead of a file. With a server for them, all other tests of
+results run there too."""
+
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+from keeping import (
+    DATABASE,
+    everything,
+    locked_runs,
+    on_the_server,
+    only_in_postgresql,
+    opened,
+    place,
+    section,
+)
+from past import GEMMA, NEW, QWEN, UNVERIFIED, VALID, Past, artifact, failed, past_run, skipped
+
+from modelknots import results, tables
+from modelknots.modelharbor import Copied, CopiedModel
+from modelknots.results import Results
+
+SECRET = "pasted-Secret-1234567890"
+AWAY = """
+providers: []
+postgresql:
+  address: 127.0.0.1:9
+  database: modelknots
+  user: someone
+  password_env: MODELKNOTS_TEST_AWAY
+"""
+
+
+@pytest.fixture
+def away(monkeypatch):
+    """A config file with a server that nobody can reach."""
+    monkeypatch.setenv("MODELKNOTS_TEST_AWAY", SECRET)
+    return AWAY
+
+
+# What the config file says
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "named"),
+    [
+        ("  user: someone\n", "", "needs a text for user"),
+        ("  password_env: MODELKNOTS_TEST_AWAY\n", "", "needs a text for password_env"),
+        ("MODELKNOTS_TEST_AWAY", SECRET, "password_env must be the name of an environment"),
+        ("password_env: MODELKNOTS_TEST_AWAY", f"password: {SECRET}", "unknown setting password"),
+        ("127.0.0.1:9", f"postgresql://u:{SECRET}@h/d", "address must look like db-01.example.lan"),
+        ("127.0.0.1:9", f"h,{SECRET}", "address must look like"),
+        ("127.0.0.1:9", "h:port", "address must look like"),
+        ("postgresql:", "postgres:", "unknown setting postgres."),
+    ],
+)
+def test_a_mistake_is_an_error_that_names_the_setting(run, before, after, named):
+    """And does not read a file that the user no longer means."""
+    past_run(where=Path("data/modelknots.db"))
+
+    result = run("show", config=AWAY.replace(before, after))
+
+    assert result.code == 1 and not result.out
+    assert named in result.err and SECRET not in result.err
+
+
+def test_a_missing_password_is_named_and_nothing_is_started(start, omlx, studio, monkeypatch):
+    monkeypatch.delenv("MODELKNOTS_TEST_AWAY", raising=False)
+
+    result = start(config=studio + AWAY.removeprefix("\nproviders: []\n"))
+
+    assert result.code == 1 and start.asked == 0
+    assert result.err == (
+        "error: MODELKNOTS_TEST_AWAY, the variable with the password of the database modelknots "
+        "at 127.0.0.1:9, is not set\n"
+    )
+    assert not any(line.startswith("chat") for line in omlx.log)
+
+
+def test_a_server_that_is_away_is_an_error_before_anything_is_started(start, studio, away):
+    result = start(config=studio + away.removeprefix("\nproviders: []\n"))
+
+    assert result.code == 1 and start.asked == 0
+    assert result.err.startswith(
+        "error: the database modelknots at 127.0.0.1:9 cannot be used for results ("
+    )
+    assert result.err.count("\n") == 1 and SECRET not in result.err
+
+
+def test_a_named_file_is_used_although_the_config_file_names_a_database(run, away):
+    past_run(where=Path("mine.db"))
+
+    assert run("show", "--results", "mine.db", config=away).line("Run").startswith("Run 1")
+
+
+def test_without_the_driver_the_error_says_how_to_install_it(run, away, monkeypatch):
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    monkeypatch.delitem(sys.modules, "modelknots.postgresql", raising=False)
+
+    result = run("show", config=away)
+
+    assert result.code == 1 and "`uv sync --extra postgres` installs it" in result.err
+
+
+def test_showing_results_asks_only_for_what_it_needs_of_the_config_file(run, tmp_path):
+    past_run()
+
+    assert run("show", config="providers: [{}]\n").code == 0
+    (tmp_path / "config" / "modelknots.yml").rename(tmp_path / "mine.yml")
+    assert run("show", "--config", "mine.yml").code == 0
+    result = run("show", "--config", "missing.yml")
+    assert result.code == 1 and "there is no config file missing.yml" in result.err
+
+
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        ("db-01.example.lan", "db-01.example.lan:5432"),
+        ("192.0.2.7:6000", "192.0.2.7:6000"),
+        ("'[2001:db8::7]:6000'", "[2001:db8::7]:6000"),
+    ],
+)
+def test_the_address_may_leave_out_the_port(run, address, shown):
+    result = run("show", config=AWAY.replace("127.0.0.1:9", address))
+
+    assert f"of the database modelknots at {shown}, is not set" in result.err
+
+
+# What is in it
+
+
+@only_in_postgresql
+def test_both_kinds_show_the_same(run, monkeypatch):
+    monkeypatch.setattr(results, "_now", lambda: "2026-12-25T12:00:00+00:00")
+    copied = Copied((CopiedModel("qwen3-30b", "nas", "ready", 17 * 10**9),), 60.5, 12.25, None)
+    for where in (place(), Path("mine.db")):
+        past_run(Past(), Past(GEMMA, artifact=None), where=where)
+        past_run(
+            Past(copy=copied, artifact=artifact(revision=NEW)), failed(GEMMA), skipped("Phi-5"),
+            version="0.9.0", where=where,
+        )
+        past_run(
+            Past(load_s=1 / 3, verdicts=(VALID, UNVERIFIED, VALID, VALID), figures={"a": 0.1}),
+            ended=False, where=where,
+        )
+
+    for command in (
+        ("show",), ("show", "1", "--configuration", "--answers"), ("show", "2"),
+        ("note", "2", "the host was busy"), ("show", "2"), ("note", "2", ""),
+        ("compare", "1", "2"), ("compare", f"1/{QWEN}", f"3/{QWEN}"), ("series", QWEN),
+        ("series", "2/Gemma-4"), ("show", "9"), ("compare", "1", "1"), ("series", "none"),
+    ):
+        there, here = run(*command), run(*command, "--results", "mine.db")
+        assert there == here, command
+        assert there.out or there.err
+
+
+@only_in_postgresql
+def test_there_are_no_results_before_the_first_run(run):
+    assert run("show").err == f"error: there are no results in {place()} yet\n"
+    with opened(Path()) as db:
+        assert not db.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'modelknots'").fetchall()
+
+
+@only_in_postgresql
+def test_the_password_is_in_no_table_and_no_output(start, studio, run, monkeypatch, omlx):
+    with on_the_server("postgres") as server:
+        server.execute(f"CREATE ROLE {DATABASE}_owner LOGIN PASSWORD '{SECRET}'")
+        server.execute(f"GRANT CREATE ON DATABASE {DATABASE} TO {DATABASE}_owner")
+    monkeypatch.setenv("MODELKNOTS_TEST_OWNER", SECRET)
+    mine = section(user=f"{DATABASE}_owner", password_env="MODELKNOTS_TEST_OWNER")
+    try:
+        result = start(config=studio + mine)
+        shown = run("show", "--configuration", "--answers")
+        stored = everything(Path())
+    finally:
+        with on_the_server(DATABASE) as db:
+            db.execute(f"DROP OWNED BY {DATABASE}_owner CASCADE")
+            db.execute(f"DROP ROLE {DATABASE}_owner")
+
+    assert result.code == 0 and QWEN in stored
+    for text in (result.out, result.err, shown.out, shown.err, stored):
+        assert SECRET not in text and omlx.key not in text
+
+
+@only_in_postgresql
+def test_a_character_that_postgresql_refuses_costs_no_result(run):
+    past_run(Past(error="bad \0 answer"))
+
+    assert "bad \N{REPLACEMENT CHARACTER} answer" in run("show").out
+
+
+# Its tables
+
+
+@only_in_postgresql
+def test_a_newer_modelknots_upgrades_the_tables_and_an_older_one_refuses_them(run, monkeypatch):
+    past_run()
+    before = run("show")
+    newer = tables.LAYOUT + 1
+    with monkeypatch.context() as later:
+        later.setattr(tables, "LAYOUT", newer)
+        later.setattr(tables, "CHANGES", {newer - 1: ("ALTER TABLE test ADD COLUMN height REAL",)})
+        assert run("show") == before
+        with opened(Path()) as db:
+            db.execute("UPDATE test SET height = 0.1")
+            assert db.execute("SELECT height FROM test").fetchall() == [(0.1,)]
+            assert db.execute("SELECT number FROM layout").fetchall() == [(newer,)]
+
+    result = run("show")
+    assert result.code == 1
+    assert result.err == f"error: {place()} was written by a newer ModelKnots\n"
+
+
+@only_in_postgresql
+def test_a_change_that_fails_leaves_the_tables_as_they_were(run, monkeypatch):
+    past_run()
+    before = run("show")
+    with monkeypatch.context() as later:
+        later.setattr(tables, "LAYOUT", tables.LAYOUT + 1)
+        later.setattr(tables, "CHANGES", {
+            tables.LAYOUT - 1: ("ALTER TABLE test DROP COLUMN error", "ALTER TABLE none DROP a")
+        })
+        result = run("show")
+        assert result.code == 1 and "cannot be used for results" in result.err
+
+    assert run("show") == before
+
+
+@only_in_postgresql
+def test_two_that_begin_at_once_make_the_tables_only_once():
+    def begin(_: int) -> int:
+        with closing(Results(place(), create=True)) as store:
+            return len(store.read_all())
+
+    with ThreadPoolExecutor(8) as pool:
+        assert list(pool.map(begin, range(8))) == [0] * 8
+
+
+@only_in_postgresql
+def test_a_schema_of_someone_else_is_left_alone(start):
+    with opened(Path()) as db:
+        db.execute("CREATE SCHEMA modelknots")
+        db.execute("CREATE TABLE modelknots.rope (length INTEGER)")
+
+    result = start()
+
+    assert result.code == 1 and start.asked == 0
+    assert result.err == (
+        f"error: {place()} is not a database of ModelKnots: its schema modelknots has other "
+        "tables\n"
+    )
+
+
+@only_in_postgresql
+def test_the_lock_of_a_run_ends_with_its_connection():
+    """As when its computer goes off, once the server has noticed that."""
+    from modelknots.postgresql import PostgresStorage
+
+    with closing(PostgresStorage(place())) as one, closing(PostgresStorage(place())) as other:
+        assert one.lock(12) and one.lock(12)
+        assert not other.lock(12) and other.lock(13)
+        with opened(Path()) as db:
+            assert locked_runs(Path()) == [12, 13]
+            db.execute("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE objid = 12 AND "
+                       "locktype = 'advisory' AND database = "
+                       "(SELECT oid FROM pg_database WHERE datname = current_database())")
+        assert any(other.lock(12) or time.sleep(0.05) for _ in range(100))

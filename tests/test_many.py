@@ -2,7 +2,6 @@
 
 import _thread
 import re
-import sqlite3
 import subprocess
 import sys
 import time
@@ -11,6 +10,7 @@ from threading import Timer
 import pytest
 from conftest import Result, to_layout
 from fake_omlx import Model
+from keeping import opened
 
 from modelknots import cli, http, judging, measure
 
@@ -211,9 +211,8 @@ def test_a_test_is_skipped_when_a_request_does_not_end(
     assert "End to end" not in skipped.out and "Failed" not in skipped.out
     assert summary(shown)[0] == "Summary 1 tested, 1 skipped"
     assert summary(shown)[1].startswith(f"{QWEN}, default preset skipped: {PHI} was still")
-    with sqlite3.connect(tmp_path / "data" / "modelknots.db") as db:
+    with opened(tmp_path) as db:
         assert db.execute("SELECT error FROM test").fetchall() == [(None,), (None,)]
-    db.close()
 
 
 def test_unloading_has_its_full_time_after_a_long_wait(start, omlx, monkeypatch):

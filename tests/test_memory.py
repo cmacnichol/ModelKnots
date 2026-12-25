@@ -1,10 +1,9 @@
 """How much memory a model takes once it is loaded."""
 
-import sqlite3
-from contextlib import closing
 
 import pytest
 from conftest import to_layout
+from keeping import opened
 from past import Past, failed, past_run, skipped
 
 QWEN = "Qwen3-30B-4bit"
@@ -12,7 +11,7 @@ GIB = 1024**3
 
 
 def stored(tmp_path) -> list[int | None]:
-    with closing(sqlite3.connect(tmp_path / "data" / "modelknots.db")) as db:
+    with opened(tmp_path) as db:
         return [size for (size,) in db.execute("SELECT memory_used_bytes FROM test ORDER BY id")]
 
 

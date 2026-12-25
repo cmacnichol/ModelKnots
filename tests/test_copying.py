@@ -1,14 +1,15 @@
 """`modelknots run <provider> <alias>`: ModelHarbor copies the model to the SSD for its test, and
 takes it off again afterwards."""
 
-import sqlite3
 
 import pytest
 from conftest import to_layout
 from fake_modelharbor import NAS, SSD, Job
 from fake_omlx import Model
+from keeping import everything
 
 from modelknots import cli, copying, measure, results
+from modelknots.storage import StorageFailed
 
 QWEN, GLM = "Qwen3-30B-4bit", "GLM-5-4bit"
 GB = 1_000_000_000
@@ -754,7 +755,7 @@ def test_a_results_file_that_fails_keeps_nothing_from_being_undone(
     copy, omlx, glm, monkeypatch, broken
 ):
     def fail(*_, **__):
-        raise sqlite3.OperationalError("database or disk is full")
+        raise StorageFailed("the results file", "database or disk is full")
 
     monkeypatch.setattr(results.Results, broken, fail)
 
@@ -772,7 +773,7 @@ def test_a_results_file_that_fails_keeps_nothing_from_being_undone(
 
 
 def test_the_admin_token_goes_only_with_what_changes_something(
-    copy, harbor, monkeypatch, tmp_path
+    copy, harbor, glm, monkeypatch, tmp_path
 ):
     harbor.token = TOKEN
     monkeypatch.setenv(TOKEN_ENV, TOKEN)
@@ -784,7 +785,7 @@ def test_the_admin_token_goes_only_with_what_changes_something(
     changes = [method != "GET" for method, _ in harbor.received]
     assert sent == [f"Bearer {TOKEN}" if change else None for change in changes]
     assert TOKEN not in result.out + result.err
-    assert TOKEN.encode() not in (tmp_path / "data" / "modelknots.db").read_bytes()
+    assert glm.alias in everything(tmp_path) and TOKEN not in everything(tmp_path)
 
 
 @pytest.mark.parametrize(

@@ -38,3 +38,11 @@ providers:
 # modelharbor:
 #   address: http://ai-01.example.lan:8765
 #   key_env: MODELKNOTS_MODELHARBOR_TOKEN
+
+# Optional. Results then go into this PostgreSQL database instead of data/modelknots.db, so several
+# computers can share them. password_env names the variable with the password.
+# postgresql:
+#   address: db-01.example.lan:5432
+#   database: modelknots
+#   user: modelknots
+#   password_env: MODELKNOTS_DB_PASSWORD

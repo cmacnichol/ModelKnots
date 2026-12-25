@@ -5,7 +5,6 @@ from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from pathlib import Path
 
 from modelknots import copying, modelharbor, wording
 from modelknots.copying import CopyForTest
@@ -35,7 +34,7 @@ class _Left:
 class Leftovers:
     def __init__(
         self,
-        results: Path,
+        results: Results | None,
         harbor: ModelHarbor,
         provider: Provider,
         names: Sequence[str],
@@ -44,9 +43,10 @@ class Leftovers:
         *,
         is_fixed: bool,
     ) -> None:
-        """`names` is what the user named for this run, `agrees` asks the user something, and
+        """`results` are those so far, which it closes. `names` is what the user named for this run,
+        `agrees` asks the user something, and
         `is_fixed` says that the provider has only one model, which nobody can unload."""
-        self._results = Results(results, create=False) if results.is_file() else None
+        self._results = results
         self._harbor = harbor
         self._provider = provider
         self._names = names

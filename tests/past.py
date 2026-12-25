@@ -6,6 +6,8 @@ from contextlib import closing
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from keeping import place
+
 from modelknots.berth import HostCheck, OtherModel
 from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
@@ -14,7 +16,7 @@ from modelknots.judging import VALID, Sample, State, Verdict
 from modelknots.modelharbor import Artifact, Copied, Copyable, Loan, Origin
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
-from modelknots.results import DEFAULT_PATH, Results
+from modelknots.results import Place, Results
 
 QWEN, GEMMA, PHI = "Qwen3-30B-4bit", "Gemma-4", "Phi-5"
 OLD, NEW = "0123456789abcdef0123456789abcdef01234567", "f" * 40
@@ -145,6 +147,7 @@ def past_run(
     output_tokens: int = 512,
     ended: bool = True,
     ssd_bytes_per_s: float | None = 7.4e9,
+    where: Place | None = None,
 ) -> int:
     """Stores a run and returns its number."""
     setup = ProviderConfig(
@@ -157,7 +160,7 @@ def past_run(
         ssd_bytes_per_s=ssd_bytes_per_s,
         berth=None,
     )
-    with closing(Results(DEFAULT_PATH, create=True)) as store:
+    with closing(Results(where or place(), create=True)) as store:
         snapshot = Snapshot(engine, version, (), ())
         run = store.start_run(setup, snapshot, Prompt("night.txt", prompt), output_tokens)
         for test in tests or (Past(),):

@@ -5,6 +5,7 @@ import re
 import sqlite3
 
 import pytest
+from keeping import SERVER
 
 from modelknots import providers
 from modelknots.providers import chat
@@ -187,6 +188,8 @@ PRAGMA user_version = 1;
 
 @pytest.fixture
 def old_results(tmp_path):
+    if SERVER:
+        pytest.skip("only files had this layout")
     (tmp_path / "data").mkdir()
     path = tmp_path / "data" / "modelknots.db"
     db = sqlite3.connect(path)

@@ -18,9 +18,12 @@ from modelknots.problems import Problem
 DEFAULT_PATH = Path("config/modelknots.yml")
 EXAMPLE = "config/modelknots.example.yml"
 REQUIRED = ("name", "type", "address")
+KNOWN = ("providers", "modelharbor", "postgresql")
 SETTINGS = (*REQUIRED, "key_env", "skip", "modelharbor_engine", "ssd_read_gb_per_s", "berth")
 OF_BERTH = ("address", "key_env")
 OF_MODELHARBOR = ("address", "key_env")
+OF_POSTGRESQL = ("address", "database", "user", "password_env")
+POSTGRESQL_PORT = 5432
 FASTEST_SSD = 100
 """In GB per second. A higher number was meant in MB, and would leave every load unmarked."""
 
@@ -43,6 +46,28 @@ class ModelHarborConfig:
 
     def key(self) -> str | None:
         return None if self.key_env is None else _key(self.key_env, "ModelHarbor")
+
+
+@dataclass(frozen=True)
+class PostgresConfig:
+    """The database that keeps the results instead of a file."""
+
+    host: str
+    port: int
+    database: str
+    user: str
+    password_env: str
+    """The name of the environment variable that holds the password."""
+
+    def __str__(self) -> str:
+        return f"the database {self.database} at {self.host}:{self.port}"
+
+    def password(self) -> str:
+        password = os.environ.get(self.password_env)
+        if not password:
+            raise Problem(f"{self.password_env}, the variable with the password of {self}, is not "
+                          "set")
+        return password
 
 
 @dataclass(frozen=True)
@@ -71,6 +96,7 @@ class Config:
     where: str
     providers: tuple[ProviderConfig, ...]
     modelharbor: ModelHarborConfig | None
+    postgresql: PostgresConfig | None
 
     def provider(self, name: str) -> ProviderConfig:
         for provider in self.providers:
@@ -90,7 +116,12 @@ def _key(variable: str, whose: str) -> str:
     return key
 
 
-def load(path: Path) -> Config:
+def load_postgresql(path: Path) -> PostgresConfig | None:
+    """Only that, for a command that asks no provider. None when results go into a file."""
+    return _postgresql(_read(path), path.as_posix())
+
+
+def _read(path: Path) -> dict[str, Any]:
     where = path.as_posix()
     try:
         # This loader leaves every value a text. Others fail on a name that looks like a date.
@@ -106,7 +137,13 @@ def load(path: Path) -> Config:
 
     if not isinstance(content, dict) or not isinstance(content.get("providers"), list):
         raise Problem(f"{where} needs a list named providers")
-    _refuse_unknown(content, ("providers", "modelharbor"), where)
+    _refuse_unknown(content, KNOWN, where)
+    return content
+
+
+def load(path: Path) -> Config:
+    where = path.as_posix()
+    content = _read(path)
     providers = tuple(
         _provider(entry, f"{where}, provider {number}")
         for number, entry in enumerate(content["providers"], 1)
@@ -118,7 +155,7 @@ def load(path: Path) -> Config:
     modelharbor = None
     if "modelharbor" in content:
         modelharbor = _modelharbor(content["modelharbor"], f"{where}, modelharbor")
-    return Config(where, providers, modelharbor)
+    return Config(where, providers, modelharbor, _postgresql(content, where))
 
 
 def _provider(entry: Any, where: str) -> ProviderConfig:
@@ -155,12 +192,14 @@ def _berth(entry: Any, where: str) -> BerthConfig:
     return BerthConfig(entry["address"].rstrip("/"), entry["key_env"])
 
 
-def _check_key_env(entry: dict[str, Any], where: str) -> None:
+def _check_key_env(entry: dict[str, Any], where: str, setting: str = "key_env") -> None:
     """So strict that a key pasted here is refused, and not shown as a variable's name."""
-    key_env = entry.get("key_env")
-    if key_env is not None and not re.fullmatch(r"[A-Z][A-Z0-9]*(_[A-Z0-9]+)+", str(key_env)):
-        raise Problem(f"{where}: key_env must be the name of an environment variable, in capitals "
-                      "with an underscore, such as MODELKNOTS_KEY. The key goes in that variable")
+    variable = entry.get(setting)
+    if variable is not None and not re.fullmatch(r"[A-Z][A-Z0-9]*(_[A-Z0-9]+)+", str(variable)):
+        what = setting.removesuffix("_env")
+        raise Problem(f"{where}: {setting} must be the name of an environment variable, in "
+                      f"capitals with an underscore, such as MODELKNOTS_{what.upper()}. The {what} "
+                      "goes in that variable")
 
 
 def _modelharbor(entry: Any, where: str) -> ModelHarborConfig:
@@ -169,17 +208,44 @@ def _modelharbor(entry: Any, where: str) -> ModelHarborConfig:
     return ModelHarborConfig(entry["address"].rstrip("/"), entry.get("key_env"))
 
 
+def _postgresql(content: dict[str, Any], where: str) -> PostgresConfig | None:
+    if "postgresql" not in content:
+        return None
+    entry = content["postgresql"]
+    where = f"{where}, postgresql"
+    _check_texts(entry, where, OF_POSTGRESQL, OF_POSTGRESQL)
+    _check_key_env(entry, where, "password_env")
+    address = re.fullmatch(r"([\w.-]+|\[[\da-f:]+\])(?::(\d{1,5}))?", entry["address"], re.A | re.I)
+    if not address:
+        raise Problem(f"{where}: address must look like db-01.example.lan or "
+                      f"db-01.example.lan:{POSTGRESQL_PORT}")
+    host, port = address.groups()
+    return PostgresConfig(
+        host=host,
+        port=int(port or POSTGRESQL_PORT),
+        database=entry["database"],
+        user=entry["user"],
+        password_env=entry["password_env"],
+    )
+
+
 def _check(entry: Any, where: str, required: tuple[str, ...], known: tuple[str, ...]) -> None:
-    """An entry with an address."""
+    """An entry with an address of a web server."""
+    _check_texts(entry, where, required, known)
+    if not _is_address(entry["address"]):
+        raise Problem(f"{where}: address must look like http://ai-01.example.lan:8000, "
+                      "without a user name or password")
+
+
+def _check_texts(
+    entry: Any, where: str, required: tuple[str, ...], known: tuple[str, ...]
+) -> None:
     if not isinstance(entry, dict):
         raise Problem(f"{where} needs settings: {', '.join(required)}")
     _refuse_unknown(entry, known, where)
     for setting in required:
         if not isinstance(entry.get(setting), str) or not entry[setting].strip():
             raise Problem(f"{where} needs a text for {setting}")
-    if not _is_address(entry["address"]):
-        raise Problem(f"{where}: address must look like http://ai-01.example.lan:8000, "
-                      "without a user name or password")
 
 
 def _refuse_unknown(settings: dict[Any, Any], known: tuple[str, ...], where: str) -> None:

@@ -3,10 +3,12 @@ from collections.abc import Callable, Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from fake_modelharbor import NAS, SSD, Artifact, Engine, FakeModelHarbor
 from fake_omlx import FakeOmlx, Model
+from keeping import DATABASE, PASSWORD_ENV, SERVER, on_the_server, opened, section
 
 from modelknots import cli, copying, measure
 from modelknots.cli import main
@@ -49,6 +51,8 @@ ADDED = {
 
 def to_layout(layout: int, path: Path) -> None:
     """Turns a results file into one of that older layout."""
+    if SERVER:
+        pytest.skip("only files had this layout")
     with closing(sqlite3.connect(path)) as db:
         for newer in range(max(ADDED), layout, -1):
             for table, columns in ADDED[newer].items():
@@ -99,6 +103,22 @@ class Result:
         return found
 
 
+@pytest.fixture(scope="session")
+def database():
+    """One on the server, for all tests of this process."""
+    with on_the_server("postgres") as server:
+        server.execute(f"CREATE DATABASE {DATABASE}")
+        yield
+        server.execute(f"DROP DATABASE {DATABASE} WITH (FORCE)")
+
+
+@pytest.fixture(autouse=bool(SERVER))
+def empty_database(database, monkeypatch):
+    monkeypatch.setenv(PASSWORD_ENV, urlsplit(SERVER).password)
+    with on_the_server(DATABASE) as db:
+        db.execute("DROP SCHEMA IF EXISTS modelknots CASCADE")
+
+
 @pytest.fixture
 def omlx(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeOmlx]:
     with FakeOmlx().running() as fake:
@@ -115,8 +135,17 @@ def run(
 
     def run(*arguments: str, config: str | None = None) -> Result:
         if config is not None:
+            if SERVER and "postgresql:" not in config:
+                config += section()
             (tmp_path / "config").mkdir(exist_ok=True)
             (tmp_path / "config" / "modelknots.yml").write_text(config, encoding="utf-8")
+        elif (
+            SERVER
+            and arguments[0] in ("show", "compare", "series", "note")
+            and not (tmp_path / "config").exists()
+        ):
+            # These do without a config file, but not without the name of the database.
+            return run(*arguments, config="providers: []\n")
         code = main(list(arguments))
         printed = capsys.readouterr()
         return Result(code, printed.out, printed.err)
@@ -233,7 +262,7 @@ def moves(harbor):
 @pytest.fixture
 def stored(tmp_path):
     def stored(what: str) -> list[tuple]:
-        with closing(sqlite3.connect(tmp_path / "data" / "modelknots.db")) as db:
+        with opened(tmp_path) as db:
             return db.execute(what).fetchall()
 
     return stored

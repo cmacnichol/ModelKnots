@@ -11,11 +11,16 @@ dependencies = [
     "pyyaml>=6",
 ]
 
+[project.optional-dependencies]
+# For results in PostgreSQL instead of a file.
+postgres = ["psycopg[binary]>=3.2"]
+
 [project.scripts]
 modelknots = "modelknots.cli:main"
 
 [dependency-groups]
 dev = [
+    "psycopg[binary]>=3.2",
     "pytest>=8",
     "ruff>=0.8",
 ]
