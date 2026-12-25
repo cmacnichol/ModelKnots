@@ -113,6 +113,13 @@ def database():
         server.execute(f"DROP DATABASE {DATABASE} WITH (FORCE)")
 
 
+@pytest.fixture(autouse=True)
+def folder_of_its_own(tmp_path, monkeypatch) -> None:
+    """For every test, also one that needs no command. The usual results file is named from the
+    folder one is in, so without this a test could write to the results of whoever runs it."""
+    monkeypatch.chdir(tmp_path)
+
+
 @pytest.fixture(autouse=bool(SERVER))
 def empty_database(database, monkeypatch):
     monkeypatch.setenv(PASSWORD_ENV, urlsplit(SERVER).password)
@@ -129,10 +136,9 @@ def omlx(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeOmlx]:
 
 @pytest.fixture
 def run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> Callable[..., Result]:
-    """Runs the command in a folder of its own, with this text as its config file."""
-    monkeypatch.chdir(tmp_path)
+    """Runs the command with this text as its config file."""
 
     def run(*arguments: str, config: str | None = None) -> Result:
         if config is not None:
