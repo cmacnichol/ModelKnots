@@ -305,8 +305,7 @@ def _copy(entry: Entry) -> str:
         return "for an earlier test"
     if entry.test.copy is None:
         return "none"
-    seconds = entry.test.copy.seconds
-    return wording.NOT_KNOWN if seconds is None else wording.seconds(seconds)
+    return wording.copy_seconds(entry.test.copy.seconds)
 
 
 def _sources_of_copy(entry: Entry) -> str:

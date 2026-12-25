@@ -140,15 +140,11 @@ def _took(copy: Copied | None) -> list[str]:
     """For a test without an end-to-end time, whose copy may have served later ones."""
     if not copy:
         return []
-    copy_s, waited_s = _known(copy.seconds), _known(copy.waited_s)
+    copy_s, waited_s = map(wording.copy_seconds, (copy.seconds, copy.waited_s))
     return [
         f"Copy      {copy_s}  {', '.join(_of_copy(copy))}",
         f"Waiting   {waited_s}  for the copy",
     ]
-
-
-def _known(seconds: float | None) -> str:
-    return wording.NOT_KNOWN if seconds is None else wording.seconds(seconds)
 
 
 def _settings(configuration: Configuration | None) -> list[str]:
@@ -302,11 +298,11 @@ def _end_to_end(run: StoredRun, test: StoredTest) -> list[str]:
     for name, seconds in parts:
         # Without a time, the copy may have been longer than any of the others.
         marks = ["longest"] if total and seconds == longest and not test.is_incomplete else []
-        value = _known(seconds) if name == "Copy" else shown(seconds)
+        value = wording.copy_seconds(seconds) if name == "Copy" else shown(seconds)
         lines.append(line(f"  {name}", value, [*marks, *notes.get(name, [])]))
     if copy:
         notes_on_waiting = ["for the copy", "not in the end-to-end time"]
-        lines.append(line("Waiting", _known(copy.waited_s), notes_on_waiting))
+        lines.append(line("Waiting", wording.copy_seconds(copy.waited_s), notes_on_waiting))
     return lines
 
 
@@ -324,7 +320,7 @@ def _of_load(run: StoredRun, test: StoredTest, load: Load) -> list[str]:
     """What to know about its time."""
     notes = []
     if load.bytes and load.bytes_per_s:
-        notes.append(f"{load.bytes / 1e9:,.1f} GB at {wording.bytes_speed(load.bytes_per_s)}")
+        notes.append(f"{gb(load.bytes)} at {wording.bytes_speed(load.bytes_per_s)}")
     if load.is_from_memory and load.ssd_bytes_per_s:
         notes.append(
             f"from memory, since the SSD reads {wording.bytes_speed(load.ssd_bytes_per_s)}"

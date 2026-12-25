@@ -22,6 +22,7 @@ from modelknots.modelharbor import (
     Request,
     Situation,
     Standing,
+    by_note,
     gb,
 )
 from modelknots.problems import Problem
@@ -76,6 +77,9 @@ class CopyForTest:
         """The one to give it its tier back, or to move it back."""
         self._wanted_by_others: Request | None = None
         """What someone else has asked for since. That counts."""
+        self._not_asked_any_more: dict[int, str] = {}
+        """What someone else had asked for, and ModelHarbor withdrew when the model got its tier
+        back, by the number of the request."""
         self._finished_before: set[int] = set()
         """The copies that ModelHarbor had finished before it was asked for this one."""
         self._asked_at = 0.0
@@ -99,7 +103,7 @@ class CopyForTest:
         self._left_along: dict[int, str] = {}
         """The same for each artifact that came along."""
         self._awaited: set[int] = set()
-        """Those of them that ModelHarbor may still take off by itself."""
+        """Those of them that ModelHarbor may still copy or take off by itself."""
         self._made_room: tuple[str, ...] = ()
         """The other models that ModelHarbor took off for this one."""
 
@@ -125,6 +129,8 @@ class CopyForTest:
         if stored.is_put_back:
             # ModelHarbor takes it off without being asked, so nobody waits for it to begin.
             copy._has_waited, copy.left = True, copy._still_there(None)
+        elif back and back.is_pending:
+            copy.left = copy._wants_approval()
         else:
             copy.left = copy._not_back("ModelKnots was stopped before that")
         copy._expect_what_comes_along()
@@ -150,7 +156,12 @@ class CopyForTest:
             f"{self.alias}"
             for name in self._made_room
         ]
-        return [*([self.left] if self.left else ()), *self._left_along.values(), *room]
+        return [
+            *([self.left] if self.left else ()),
+            *self._left_along.values(),
+            *room,
+            *self._not_asked_any_more.values(),
+        ]
 
     @property
     def may_change(self) -> bool:
@@ -181,7 +192,7 @@ class CopyForTest:
     def _ask(self, test_id: int) -> None:
         # The user may have taken long to answer. What is on the tier by now has to stay there.
         agreed = {(each.name, each.stays) for each in self._loan.model.brings}
-        self._loan = loan = self._harbor.library().for_test(self.alias)
+        loan = self._harbor.library().for_test(self.alias)
         for each in loan.model.brings:
             if (each.name, each.stays) not in agreed:
                 stays = f" and stay on {loan.tier}" if each.stays else ""
@@ -189,6 +200,7 @@ class CopyForTest:
                     f"{each.name} would come along with {self.alias}{stays} by now, and the "
                     "question did not say so"
                 )
+        self._loan = loan
         self._finished_before = self._harbor.finished_copies()
         self._note = self._dated(FOR_THE_TEST)
         self._copy = self._results.start_copy(test_id, self._harbor.address, loan, self._note)
@@ -339,14 +351,7 @@ class CopyForTest:
             back = self._back
             if back and back.is_pending:
                 problem = "it wants your approval"
-                still, does = (
-                    (f"assigned to {loan.tier}", "gives") if loan.is_assigned
-                    else (f"on {loan.tier}", "moves")
-                )
-                self.left = (
-                    f"{self.alias} is still {still}. ModelHarbor wants your approval before it "
-                    f"{does} it back to {loan.goes_back_to}"
-                )
+                self.left = self._wants_approval()
             elif back and back.is_declined:
                 self.left = self._not_back(
                     f"the request was declined ({back.detail})", is_there=True
@@ -386,14 +391,23 @@ class CopyForTest:
         if self._back and self._back.is_pending:
             self._back = self._harbor.request(self._back.id)
         else:
+            withdrawn = {
+                each.id: f"ModelHarbor withdrew a request to bring {self.alias} to {each.tier}, "
+                f"which waited for your approval, because {self.alias} got its tier back. Ask for "
+                "that again if you want it"
+                for each in self._harbor.requests()
+                if each.is_pending and each.artifact in (self.artifact, standing.artifact)
+                and not (each.is_assignment and each.tier == loan.goes_back_to)
+            }
             self._back = self._harbor.assign(standing.artifact, loan.goes_back_to, BACK)
+            self._not_asked_any_more |= withdrawn
         return False
 
     def _is_moved_back(self, waited_s: float) -> bool:
         """The same for a model without an assigned tier: whether ModelHarbor has accepted to move
         it back, or need not. It does the rest by itself, but nothing before that."""
         requests = self._harbor.requests()
-        self._request = _by_note(requests, self._note) or self._request
+        self._request = by_note(requests, self._note) or self._request
         if not self._request and not self._is_agreed:
             # Its answer got lost, so it may still be carried out.
             if waited_s < SETTLE_S:
@@ -410,7 +424,7 @@ class CopyForTest:
         model = self._harbor.situation(self._loan, Goal.REMOVE).model
         if model.assigned_tier is not None:
             return True
-        self._back = _by_note(requests, self._back_note) or self._back
+        self._back = by_note(requests, self._back_note) or self._back
         both = (self.artifact, model.artifact)
         mine = [each.id for each in (self._request, self._back) if each]
         # One that is no longer among the latest is older than all of these.
@@ -534,6 +548,9 @@ class CopyForTest:
         if not self._is_put_back and is_over and self._is_back(situation.model):
             self._put_back_is_done()
         self._take_stock(situation)
+        if self._is_put_back and self.left and not self._is_taken_off:
+            model = situation.model
+            self.left = self._why_it_stays(model) or self._still_there(model.held_up)
         return situation
 
     def _request_is_over(self) -> bool:
@@ -580,6 +597,9 @@ class CopyForTest:
                     f"{each.name}{size} stays on {loan.tier}. It came along with {self.alias}, and "
                     f"{why}"
                 )
+                if standing.is_coming:
+                    # ModelHarbor finishes a copy that it has begun, whatever became of the model.
+                    self._awaited.add(each.artifact)
             else:
                 self._awaited.add(each.artifact)
                 self._left_along[each.artifact] = (
@@ -605,6 +625,11 @@ class CopyForTest:
             return (
                 f"{self.alias} stays on {tier}, because someone asked ModelHarbor for that during "
                 "the run"
+            )
+        if others and others.is_pending:
+            return (
+                f"{self.alias} is still on {tier}. ModelHarbor wants your approval before it moves "
+                f"it to {others.tier}, which someone asked for during the run"
             )
         if standing.is_replaced and loan.is_assigned:
             return self._replaced()
@@ -634,9 +659,22 @@ class CopyForTest:
         except Refused:
             now = self._harbor.request(request.id)
             if now.is_open:
+                self._was_approved = not now.is_pending
                 raise
             # The user has just decided on it.
             return now
+
+    def _wants_approval(self) -> str:
+        """For the way back."""
+        loan = self._loan
+        still, does = (
+            (f"assigned to {loan.tier}", "gives") if loan.is_assigned
+            else (f"on {loan.tier}", "moves")
+        )
+        return (
+            f"{self.alias} is still {still}. ModelHarbor wants your approval before it {does} it "
+            f"back to {loan.goes_back_to}"
+        )
 
     def _not_back(self, why: str, *, is_there: bool = False) -> str:
         """`is_there` is whether that is certain of one without an assigned tier."""
@@ -692,10 +730,6 @@ class CopyForTest:
 
 class _CannotBeMoved(Problem):
     """Its text is what is left."""
-
-
-def _by_note(requests: list[Request], note: str) -> Request | None:
-    return next((each for each in requests if note and each.note == note), None)
 
 
 def _held_up(situation: Situation) -> str | None:

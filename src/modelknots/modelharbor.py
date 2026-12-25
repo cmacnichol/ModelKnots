@@ -319,8 +319,8 @@ class Standing:
 
     @property
     def is_there(self) -> bool:
-        """Or will be. While it is being removed, it still takes up its space."""
-        return self.has_copy or self.is_coming or self.is_moving
+        """Or will be. While it is being removed, it still is."""
+        return self.has_copy or self.is_coming
 
 
 @dataclass(frozen=True)
@@ -385,6 +385,11 @@ class Situation:
     @property
     def is_moving(self) -> bool:
         return any(each.is_moving for each in self.all)
+
+
+def by_note(requests: list[Request], note: str | None) -> Request | None:
+    """The one that was sent with that note."""
+    return next((each for each in requests if note and each.note == note), None)
 
 
 class ModelHarbor:
@@ -497,7 +502,7 @@ class ModelHarbor:
 
     def find_request(self, note: str) -> Request | None:
         """The one that was sent with that note, among the latest."""
-        return next((each for each in self.requests() if each.note == note), None)
+        return by_note(self.requests(), note)
 
     def standing(self, artifact: int, tier: str, goal: Goal) -> Standing:
         # In this order, so that the state of the copies is the latest.
@@ -805,7 +810,7 @@ def _library(
 def _has_been_carried_out(request: Request, entry: Any | None, tiers: _Tiers) -> bool:
     """Whether ModelHarbor only has to notice that. It is so with the model of an earlier test: it
     ends the move back a moment after it has taken the model off."""
-    if not entry or request.is_pending or request.is_assignment:
+    if not entry or request.is_pending:
         return False
     return _state(entry, tiers.serving) == "missing" and tiers.source(entry) == request.tier
 
@@ -1001,9 +1006,12 @@ def _standing(artifact: int, tier: str, goal: Goal, jobs: _Jobs, answer: Any) ->
                 ),
                 None,
             )
+        is_reached = all(state == "missing" for state in states)
+        if goal is Goal.COPY:
+            is_reached = states[0] == "verified"
         # Otherwise it gets its turn as long as the others get on. While ModelHarbor's own agent
         # transfers something, there is not even a job for this yet.
-        progress = None if held_up else jobs.running
+        progress = None if held_up or is_reached else jobs.running
     return Standing(
         artifact=current["id"],
         is_replaced=current is not entry,

@@ -306,7 +306,7 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
             # Also when it was interrupted to the last.
             for copy in undone:
                 left += copy.all_left
-            for what in filter(None, left):
+            for what in dict.fromkeys(filter(None, left)):
                 print(f"\nnote: {what}")
     return 0 if all(test.outcome == results.TESTED for test in run.tests) else 1
 
@@ -464,11 +464,8 @@ def _list_library(library: Library) -> None:
         (model.alias, wording.size(model.bytes), f"from {model.source}", wording.copying(model))
         for model in library.copyable
     ]
-    alias, size, source = (max((len(row[at]) for row in rows), default=0) for at in range(3))
-    for row in rows:
-        print(f"  {row[0]:{alias}}  {row[1]:>{size}}  {row[2]:{source}}  {row[3]}".rstrip())
-    if not rows:
-        print("  none")
+    for line in wording.table(rows) or ["none"]:
+        print(f"  {line}")
 
     others = list(library.others)
     if library.unsuited:

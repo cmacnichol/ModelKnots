@@ -764,7 +764,12 @@ class Results:
             (
                 test.choice
                 for test in reversed(earlier)
-                if test.copy and test.copy.models and test.choice.model == row["model"]
+                if test.copy and test.copy.models
+                # It still has the alias when it ended before the engine listed the model.
+                and (
+                    test.choice.model == row["model"]
+                    or artifact and test.copy.models[0].alias == artifact.alias
+                )
             ),
             None,
         )

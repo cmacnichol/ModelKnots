@@ -2,8 +2,6 @@
 about each other."""
 
 import re
-import sqlite3
-from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -22,31 +20,10 @@ AWAY = (503, b"", {})
 
 
 @pytest.fixture
-def glm(harbor, omlx):
-    """A model that is only on a colder tier."""
-    harbor.omlx, harbor.log = omlx, omlx.log
-    harbor.artifacts[0].assigned = SSD
-    model = Artifact(
-        8, "glm-5", f"someone/{GLM}", "89abcdef" * 5, copies={NAS: "verified"}, assigned=NAS
-    )
-    harbor.artifacts.append(model)
-    return model
-
-
-@pytest.fixture
 def copy(start_with, glm, monkeypatch):
     """Runs a test of it."""
     monkeypatch.setattr(copying, "FIGURES_S", 0.05)
     return lambda **how: start_with(**({"models": ("glm-5",)} | how))
-
-
-@pytest.fixture
-def stored(tmp_path):
-    def stored(what: str) -> list[tuple]:
-        with closing(sqlite3.connect(tmp_path / "data" / "modelknots.db")) as db:
-            return db.execute(what).fetchall()
-
-    return stored
 
 
 @pytest.fixture

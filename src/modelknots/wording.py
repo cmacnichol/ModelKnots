@@ -159,7 +159,7 @@ def copies_for_tests(loans: Sequence[Loan]) -> list[str]:
     ]
     return [
         f"{len(models)} models to {tier}, one at a time. {has_room}",
-        *(f"  {line}" for line in _table(rows)),
+        *(f"  {line}" for line in table(rows)),
         *along,
         *_what_is_asked(tier, {loan.is_assigned for loan in loans}),
         *twice,
@@ -192,7 +192,7 @@ def _times(count: int) -> str:
     return "twice" if count == 2 else f"{count} times"
 
 
-def _table(rows: Sequence[Sequence[str]]) -> list[str]:
+def table(rows: Sequence[Sequence[str]]) -> list[str]:
     """In columns. The second one holds numbers."""
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     return [
@@ -288,6 +288,11 @@ def count(value: int | None) -> str:
 
 def seconds(value: float | None) -> str:
     return NOTHING if value is None else f"{value:,.2f} s"
+
+
+def copy_seconds(value: float | None) -> str:
+    """Of a copy, or of waiting for one."""
+    return NOT_KNOWN if value is None else seconds(value)
 
 
 def bytes_speed(bytes_per_s: float) -> str:

@@ -64,7 +64,7 @@ How long ModelHarbor transferred the files of a copy for a test, with its check 
 The rest of the time from asking for a copy until the engine lists the model: other transfers, an approval, the refresh. It is stored beside the copy time and is no part of the end-to-end time.
 
 **Leftover**:
-A copy for a test whose run was stopped before the model had its assigned tier back and was off the serving tier. The next run names it and offers to undo it. A model that someone has assigned to a tier since is none any more, and the copy of a run that is still going on is none yet.
+A copy for a test whose run ended, or was stopped, before the model had its assigned tier back and was off the serving tier. The next run names it and offers to undo it. A model that someone has assigned to a tier since is none any more, and the copy of a run that is still going on is none yet.
 _Avoid_: orphan, stale copy
 
 **Refresh**:

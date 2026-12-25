@@ -7,17 +7,14 @@ import time
 import pytest
 import test_copying
 from conftest import to_layout
-from fake_modelharbor import NAS, SSD, Artifact, Job
+from fake_modelharbor import NAS, SSD, Artifact, Job, Move
 from fake_omlx import Model
 from test_copying import ARCHIVE, GB, GLM, QWEN, steps
 
 from modelknots import copying
 
 # What pytest is to find here as well.
-glm, copy, moves, stored = (
-    test_copying.glm, test_copying.copy, test_copying.moves, test_copying.stored
-)
-impatient, interrupt_at = test_copying.impatient, test_copying.interrupt_at
+copy, interrupt_at = test_copying.copy, test_copying.interrupt_at
 
 DRAFT = "glm-5-draft"
 FAST = "fast"
@@ -32,18 +29,6 @@ STILL = "note: glm-5 is still on ssd. ModelHarbor takes it off by itself as soon
 def automatic(glm):
     glm.assigned = None
     return glm
-
-
-@pytest.fixture
-def draft(harbor, glm):
-    """What `glm-5` needs."""
-    draft = Artifact(
-        9, DRAFT, "someone/GLM-5-draft-4bit", "1" * 40, role="draft", bytes=2 * GB,
-        copies={NAS: "verified"},
-    )
-    harbor.artifacts.append(draft)
-    glm.needs = [DRAFT]
-    return draft
 
 
 @pytest.fixture
@@ -292,6 +277,33 @@ def test_a_request_of_someone_else_is_not_replaced(copy, harbor, glm, assigned):
         "someone has asked ModelHarbor already to move it to ssd, and that is not over\n"
     )
     assert harbor.moves[0].state == "pending" and harbor.asked == []
+
+
+@pytest.mark.parametrize(("tier", "state"), [(NAS, "pending"), (FAST, "approved")])
+def test_nor_is_one_for_another_tier(copy, harbor, automatic, tier, state):
+    """The first asks for what is so already. But once it is approved, it may undo what was done
+    since."""
+    harbor.roles = {SSD: "serving", FAST: "ready", NAS: "ready"}
+    harbor.moves.append(Move(1, automatic, tier, "mine", state, assign=False))
+
+    assert copy().err.endswith(
+        f"someone has asked ModelHarbor already to move it to {tier}, and that is not over\n"
+    )
+    assert harbor.asked == []
+
+
+def test_a_move_back_that_modelharbor_has_yet_to_end_counts_for_nothing(
+    copy, harbor, automatic, monkeypatch
+):
+    """The model is off the SSD. ModelHarbor notices only with its next pass."""
+    back = Move(1, automatic, NAS, "of an earlier test", "approved", assign=False)
+    harbor.moves.append(back)
+    monkeypatch.setattr(harbor, "_settle", lambda: None)
+
+    result = copy()
+
+    assert result.code == 0, result.err
+    assert is_as_before(automatic) and notes(result) == []
 
 
 def test_a_model_that_modelharbor_copies_by_itself_is_left_alone(copy, harbor, automatic):
@@ -596,6 +608,56 @@ def test_a_lost_answer_leaves_nothing_there(copy, harbor, automatic, arrives):
     assert "Skipped: " in result.out and notes(result) == []
     assert is_as_before(automatic)
     assert not any(move.is_open for move in harbor.moves)
+
+
+@pytest.mark.parametrize("assigned", [None, NAS])
+def test_what_someone_else_has_asked_for_during_the_test_is_named(
+    copy, harbor, omlx, glm, moves, assigned
+):
+    """It waits for the user's approval. An assignment takes its place, and a move is not sent."""
+    glm.assigned = assigned
+    done = []
+
+    def ask(path):
+        if not done and path.endswith("/load"):
+            done.append(path)
+            harbor.roles[FAST] = "ready"
+            harbor.mode = "propose"
+            harbor._ask({"artifact": 8, "tier": FAST, "assign": bool(assigned), "note": "mine"})
+            harbor.mode = "auto"
+
+    omlx.on_request = ask
+
+    result = copy()
+
+    if assigned:
+        assert glm.copies == {NAS: "verified"} and moves() == [(8, SSD), (8, NAS)]
+        assert notes(result) == [
+            "note: ModelHarbor withdrew a request to bring glm-5 to fast, which waited for your "
+            "approval, because glm-5 got its tier back. Ask for that again if you want it"
+        ]
+    else:
+        assert harbor.moves[1].state == "pending" and moves() == [(8, SSD)]
+        assert notes(result) == [
+            "note: glm-5 is still on ssd. ModelHarbor wants your approval before it moves it to "
+            "fast, which someone asked for during the run"
+        ]
+
+
+def test_a_request_for_the_tier_it_gets_anyway_is_not_worth_a_note(copy, harbor, omlx, glm):
+    def ask(path):
+        if path.endswith("/load"):
+            omlx.on_request = None
+            harbor.mode = "propose"
+            harbor._ask({"artifact": 8, "tier": NAS, "assign": True, "note": "mine"})
+            harbor.mode = "auto"
+
+    omlx.on_request = ask
+
+    result = copy()
+
+    assert harbor.moves[1].state == "cancelled" and glm.copies == {NAS: "verified"}
+    assert notes(result) == []
 
 
 def test_a_lost_answer_to_the_way_back_is_looked_up(copy, harbor, automatic, moves):

@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from fake_modelharbor import Artifact, Engine, FakeModelHarbor
+from fake_modelharbor import NAS, SSD, Artifact, Engine, FakeModelHarbor
 from fake_omlx import FakeOmlx, Model
 
-from modelknots import copying, measure
+from modelknots import cli, copying, measure
 from modelknots.cli import main
 
 KEY_ENV = "MODELKNOTS_TEST_KEY"
@@ -198,3 +198,85 @@ def start_with(start, with_harbor):
         return start(*more, config=with_harbor(named, key_env), **how)
 
     return start_with
+
+
+@pytest.fixture
+def glm(harbor, omlx):
+    """A model that is only on a colder tier. What happens to it and to oMLX is in one log."""
+    harbor.omlx, harbor.log = omlx, omlx.log
+    harbor.artifacts[0].assigned = SSD
+    model = Artifact(
+        8, "glm-5", "someone/GLM-5-4bit", "89abcdef" * 5, copies={NAS: "verified"}, assigned=NAS
+    )
+    harbor.artifacts.append(model)
+    return model
+
+
+@pytest.fixture
+def draft(harbor, glm):
+    """What `glm-5` needs."""
+    draft = Artifact(
+        9, "glm-5-draft", "someone/GLM-5-draft-4bit", "1" * 40, role="draft", bytes=2_000_000_000,
+        copies={NAS: "verified"},
+    )
+    harbor.artifacts.append(draft)
+    glm.needs = ["glm-5-draft"]
+    return draft
+
+
+@pytest.fixture
+def moves(harbor):
+    """What was changed in ModelHarbor: the artifact and tier of each request."""
+    return lambda: [(sent["artifact"], sent["tier"]) for sent in harbor.asked]
+
+
+@pytest.fixture
+def stored(tmp_path):
+    def stored(what: str) -> list[tuple]:
+        with closing(sqlite3.connect(tmp_path / "data" / "modelknots.db")) as db:
+            return db.execute(what).fetchall()
+
+    return stored
+
+
+@pytest.fixture
+def impatient(monkeypatch):
+    """Does not wait long for what ModelHarbor does not begin."""
+    monkeypatch.setattr(copying, "WAIT_S", 0.15)
+
+
+@pytest.fixture
+def when_it_says(monkeypatch):
+    """Does something once, as soon as ModelKnots is about to say this."""
+
+    def when_it_says(text, do):
+        say, left = cli._say, [do]
+
+        def said(line):
+            if left and text in line:
+                left.pop()()
+            say(line)
+
+        monkeypatch.setattr(cli, "_say", said)
+
+    return when_it_says
+
+
+@pytest.fixture
+def wrongly_valid(harbor, omlx, stored):
+    """The samples that count although ModelHarbor was copying or removing something."""
+    during = []
+
+    def look(path):
+        if "chat/completions" in path:
+            during.append(any(job.state == "running" for job in harbor.jobs))
+
+    omlx.on_request = look
+
+    def wrongly_valid() -> list[str]:
+        states = [state for state, in stored("SELECT state FROM sample ORDER BY id")]
+        # One of a run that was killed may be missing.
+        latest = zip(reversed(states), reversed(during), strict=False)
+        return [state for state, was_moving in latest if was_moving and state == "valid"]
+
+    return wrongly_valid

@@ -1,14 +1,12 @@
 """A run over several models that ModelHarbor has to copy to the SSD. One at a time: copied, tested
 and taken off again before the next."""
 
-import sqlite3
-from contextlib import closing
 
 import pytest
 from conftest import Result
-from fake_modelharbor import NAS, SSD, Artifact, Job
+from fake_modelharbor import NAS, SSD, Artifact, Job, Move
 
-from modelknots import cli, copying, measure
+from modelknots import copying, measure
 
 QWEN, PHI = "Qwen3-30B-4bit", "Phi-5"
 GLM, KIMI = "GLM-5-4bit", "Kimi-K3-4bit"
@@ -19,15 +17,9 @@ KIMI_MOVES = [(9, SSD), (9, ARCHIVE)]
 
 
 @pytest.fixture
-def glm(harbor, omlx):
-    harbor.omlx, harbor.log = omlx, omlx.log
-    harbor.artifacts[0].assigned = SSD
-    model = Artifact(
-        8, "glm-5", f"someone/{GLM}", "89abcdef" * 5, copies={NAS: "verified"}, assigned=NAS,
-        presets=("fast", "slow"),
-    )
-    harbor.artifacts.append(model)
-    return model
+def glm(glm):
+    glm.presets = ("fast", "slow")
+    return glm
 
 
 @pytest.fixture
@@ -73,43 +65,6 @@ def run_of(start_with, glm, kimi, harbor, omlx):
 
     run_of.may_both_be_there = False
     return run_of
-
-
-@pytest.fixture
-def moves(harbor):
-    """What was changed in ModelHarbor: the artifact and tier of each request."""
-    return lambda: [(sent["artifact"], sent["tier"]) for sent in harbor.asked]
-
-
-@pytest.fixture
-def stored(tmp_path):
-    def stored(what: str) -> list[tuple]:
-        with closing(sqlite3.connect(tmp_path / "data" / "modelknots.db")) as db:
-            return db.execute(what).fetchall()
-
-    return stored
-
-
-@pytest.fixture
-def impatient(monkeypatch):
-    monkeypatch.setattr(copying, "WAIT_S", 0.15)
-
-
-@pytest.fixture
-def when_it_says(monkeypatch):
-    """Does something once, as soon as ModelKnots is about to say this."""
-
-    def when_it_says(text, do):
-        say, left = cli._say, [do]
-
-        def said(line):
-            if left and text in line:
-                left.pop()()
-            say(line)
-
-        monkeypatch.setattr(cli, "_say", said)
-
-    return when_it_says
 
 
 def press_ctrl_c():
@@ -317,6 +272,15 @@ def test_a_draft_model_that_stays_is_copied_and_named_only_once(
     assert "2.0 GB, from nas (ready tier)" in run("show").out
 
 
+def test_what_two_copies_have_left_is_named_once(run_of, automatic, draft, when_it_says, stored):
+    when_it_says("Test 2", lambda: draft.copies.pop(SSD))
+
+    result = run_of("glm-5", "kimi-k3", "glm-5:fast")
+
+    assert stored("SELECT copy_id FROM copied WHERE alias = 'glm-5-draft'") == [(1,), (3,)]
+    assert len(notes(result)) == 1
+
+
 def test_one_that_modelharbor_took_off_since_is_not_waited_for(
     run_of, automatic, harbor, glm, omlx, when_it_says
 ):
@@ -350,8 +314,15 @@ def test_a_move_that_was_refused_is_asked_for_again(run_of, automatic, harbor, m
 def test_a_move_back_that_the_user_approves_later_is_noticed(
     run_of, automatic, harbor, impatient, omlx, glm, moves, when_it_says, stored, monkeypatch
 ):
+    passes = list(range(8))
+
     def look(path):
         harbor.mode = "propose" if glm.copies.get(SSD) else "auto"
+        is_approved = harbor.moves and harbor.moves[-1].tier == NAS and harbor.moves[-1].is_open
+        if is_approved and harbor.moves[-1].state == "approved" and path.startswith("/api/jobs"):
+            # ModelHarbor makes no job for the removal at once.
+            harbor.blocks = {"remove": "in use: loaded in omlx"} if passes else {}
+            passes[:] = passes[1:]
 
     harbor.on_request = look
 
@@ -369,6 +340,65 @@ def test_a_move_back_that_the_user_approves_later_is_noticed(
     assert log.index("remove glm-5") < log.index(f"load {QWEN}")
     assert notes(result) == []
     assert stored("SELECT count(*) FROM copy WHERE put_back IS NULL OR taken_off IS NULL") == [(0,)]
+
+
+@pytest.mark.parametrize("does", ["take it off", "assign it"])
+def test_what_the_user_does_after_declining_the_move_back_is_noticed(
+    run_of, automatic, harbor, impatient, glm, when_it_says, stored, does
+):
+    def look(path):
+        harbor.mode = "propose" if glm.copies.get(SSD) else "auto"
+
+    harbor.on_request = look
+
+    def decide():
+        harbor.end(harbor.moves[-1], "declined", "declined")
+        if does == "assign it":
+            glm.assigned = SSD
+        else:
+            glm.copies.pop(SSD)
+
+    when_it_says("Test 2", decide)
+
+    result = run_of("glm-5", QWEN)
+
+    stays = ["note: glm-5 stays on ssd, because someone assigned it there"]
+    assert notes(result) == (stays if does == "assign it" else [])
+    assert stored("SELECT count(*) FROM copy WHERE put_back IS NULL") == [(0,)]
+
+
+def test_a_move_that_the_user_calls_off_later_is_noticed(
+    run_of, automatic, harbor, impatient, when_it_says, stored
+):
+    """ModelKnots could not, and ModelHarbor had not begun it."""
+    harbor.blocks["copy glm-5"] = "a transfer window is closed"
+    when_it_says("back to nas", lambda: setattr(harbor, "token", "another"))
+    when_it_says("Test 2", lambda: harbor.end(harbor.moves[0], "cancelled by the user", ""))
+
+    result = run_of("glm-5", QWEN)
+
+    assert len(skipped(result)) == 1 and notes(result) == []
+    assert stored("SELECT count(*) FROM copy WHERE taken_off IS NULL") == [(0,)]
+
+
+@pytest.mark.parametrize("assigned", [NAS, None])
+def test_a_request_that_is_declined_only_after_its_test_has_left_nothing(
+    run_of, harbor, impatient, glm, when_it_says, assigned
+):
+    """Then it is someone else who wants the model there."""
+    glm.assigned = assigned
+    harbor.mode = "propose"
+    when_it_says("back to nas", lambda: setattr(harbor, "token", "another"))
+
+    def decide():
+        harbor.end(harbor.moves[0], "declined", "declined")
+        glm.copies[SSD] = "verified"
+        glm.assigned = assigned and SSD
+        harbor.moves.append(Move(2, glm, SSD, "mine", "done", assign=bool(assigned)))
+
+    when_it_says("Test 2", decide)
+
+    assert notes(run_of("glm-5", QWEN)) == [] and glm.copies[SSD] == "verified"
 
 
 @pytest.mark.parametrize("assigned", [NAS, None])
@@ -405,7 +435,7 @@ def test_a_model_that_does_not_fit_is_skipped(
     # Were it asked for, ModelHarbor would take this one off the SSD for it.
     bystander = Artifact(10, "old", "someone/old", "1" * 40)
     harbor.artifacts.append(bystander)
-    harbor.makes_room = True
+    harbor.pressure = "auto"
     reason = (
         "ModelHarbor cannot copy kimi-k3 for a test: it has 434.0 GB, and ssd has room for 416.0 GB"
     )
@@ -591,6 +621,34 @@ def test_what_a_shared_copy_took_is_stored_once(run_of, run, stored, when_it_say
     assert f"Copied    for an earlier test of this run, {GLM}, fast preset, so" in default
     assert "\n  Copy  " not in default and "\nWaiting" not in default
     assert "Copied    kimi-k3, " in kimi and "\n  Copy  " in kimi
+
+
+def test_a_model_that_was_on_the_ssd_points_to_no_copy(run_of, run):
+    assert run_of("glm-5", QWEN).code == 0
+
+    _, _, qwen = run("show").out.split("\nModel ")
+    assert "Copied" not in qwen
+
+
+def test_what_it_took_is_known_when_the_first_test_ended_before_the_model_was_listed(
+    run_of, run, omlx, stored, when_it_says, monkeypatch
+):
+    monkeypatch.setattr(measure, "BUSY_S", 0.2)
+    [phi] = [model for model in omlx.models if model.id == PHI]
+
+    def busy():
+        phi.loaded, phi.running = True, 1
+
+    when_it_says("Copied glm-5", busy)
+    when_it_says("Test 2", lambda: setattr(phi, "running", 0))
+
+    result = run_of("glm-5:fast", "glm-5:slow")
+
+    assert len(skipped(result)) == 1 and stored("SELECT copy_id, alias FROM copied") == [
+        (1, "glm-5")
+    ]
+    _, _, slow = run("show").out.split("\nModel ")
+    assert "Copied    for an earlier test of this run, glm-5, fast preset, so" in slow
 
 
 def test_a_preset_points_to_the_copy_that_it_used(run_of, run):
@@ -827,6 +885,26 @@ def test_a_sample_during_a_removal_is_invalid_and_repeated(run_of, run, omlx, la
     assert notes(result) == []
 
 
+def test_nor_does_one_count_while_a_draft_model_is_removed(
+    run_of, run, omlx, harbor, impatient, glm, draft
+):
+    """The model itself is gone already."""
+    harbor.blocks["remove glm-5-draft"] = "the front door has it"
+
+    def begin(number):
+        if number == 6:
+            harbor.blocks.clear()
+            harbor.jobs.append(Job(len(harbor.jobs) + 1, "remove", draft, SSD, "running"))
+
+    omlx.on_chat = begin
+
+    result = run_of("glm-5", QWEN)
+
+    assert result.code == 0, result.out
+    assert "3 valid, 1 invalid" in run("show").out and notes(result) == []
+    assert glm.copies == draft.copies == {NAS: "verified"}
+
+
 def test_a_tier_that_the_user_gives_back_later_is_noticed(
     run_of, harbor, impatient, omlx, glm, moves, when_it_says, stored, monkeypatch
 ):
@@ -979,3 +1057,78 @@ def test_two_requests_can_be_told_apart(run_of, harbor):
     to_the_ssd = [sent["note"] for sent in harbor.asked if sent["tier"] == SSD]
     assert ["glm-5" in note for note in to_the_ssd] == [True, False]
     assert ["kimi-k3" in note for note in to_the_ssd] == [False, True]
+
+
+# What comes along
+
+
+@pytest.mark.parametrize("assigned", [NAS, None])
+def test_what_the_question_did_not_name_comes_along_for_no_preset(
+    run_of, harbor, glm, moves, when_it_says, assigned
+):
+    glm.assigned = assigned
+
+    def needs_another():
+        harbor.artifacts.append(Artifact(
+            10, "glm-5-draft", "someone/GLM-5-draft-4bit", "1" * 40, role="draft", bytes=2 * GB,
+            copies={NAS: "verified"},
+        ))
+        glm.needs = ["glm-5-draft"]
+
+    when_it_says("Test 1", needs_another)
+
+    result = run_of("glm-5", "glm-5:fast")
+
+    assert len(skipped(result)) == 2 and moves() == []
+    assert all("the question did not say so" in reason for reason in skipped(result))
+
+
+@pytest.mark.parametrize("why", ["called off", "replaced"])
+def test_a_draft_model_that_is_still_copied_for_a_model_given_up_disturbs_no_result(
+    start_with, automatic, harbor, glm, draft, wrongly_valid, why
+):
+    """ModelHarbor finishes a copy that it has begun."""
+    harbor.steps = 60
+    done = []
+
+    def look(path):
+        if not done and draft.copies.get(SSD) == "transferring":
+            done.append(why)
+            if why == "called off":
+                harbor.end(harbor.moves[0], "cancelled by the user", "")
+            else:
+                harbor.update(glm)
+
+    harbor.on_request = look
+
+    result = start_with(models=("glm-5", QWEN))
+
+    assert len(skipped(result)) == 1 and "3 valid" in result.out and wrongly_valid() == []
+    assert draft.copies[SSD] == "verified" and "glm-5-draft, 2.0 GB, stays on ssd" in result.out
+
+
+def test_a_copy_that_is_blocked_is_given_up_whatever_else_modelharbor_copies(
+    start_with, harbor, glm, draft, monkeypatch
+):
+    """The draft model is there by then, so no other transfer is one that it waits for."""
+    monkeypatch.setattr(copying, "WAIT_S", 0.3)
+    harbor.blocks["copy glm-5"] = "the older revision is in use"
+    harbor.agents = 2
+    other = Artifact(99, "another", "someone/another", None, bytes=1_000 * GB)
+    job, looks = Job(77, "copy", other, NAS, "running"), []
+
+    def look(path):
+        if draft.copies.get(SSD) == "verified" and path.startswith("/api/jobs"):
+            looks.append(path)
+            job.done = len(looks) - 10_000
+            harbor.jobs = [each for each in harbor.jobs if each is not job]
+            if len(looks) < 400:
+                harbor.jobs.append(job)
+
+    harbor.on_request = look
+
+    result = start_with(models=("glm-5",))
+
+    [reason] = skipped(result)
+    assert reason.startswith("ModelHarbor had not copied glm-5 after")
+    assert reason.endswith("the older revision is in use") and len(looks) < 300

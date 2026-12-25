@@ -20,13 +20,10 @@ from test_leftovers import (
     notes,
 )
 
-from modelknots import copying
+from modelknots import copying, modelharbor
 
 # What pytest is to find here as well.
-glm, stop, again, moves, copies, impatient = (
-    test_leftovers.glm, test_leftovers.stop, test_leftovers.again, test_leftovers.moves,
-    test_leftovers.copies, test_leftovers.impatient,
-)
+stop, again, copies = test_leftovers.stop, test_leftovers.again, test_leftovers.copies
 
 GB = 1_000_000_000
 DRAFT = "glm-5-draft"
@@ -51,18 +48,6 @@ DRAFT_STAYS = (
 def automatic(glm):
     glm.assigned = None
     return glm
-
-
-@pytest.fixture
-def draft(harbor, glm):
-    """What `glm-5` needs."""
-    draft = Artifact(
-        9, DRAFT, "someone/GLM-5-draft-4bit", "1" * 40, role="draft", bytes=2 * GB,
-        copies={NAS: "verified"},
-    )
-    harbor.artifacts.append(draft)
-    glm.needs = [DRAFT]
-    return draft
 
 
 def is_as_before(model) -> bool:
@@ -118,6 +103,22 @@ def test_a_copy_that_has_not_begun_is_called_off(
     )
     assert harbor.moves[0].state == "cancelled" and moves() == [(8, SSD)]
     assert is_as_before(automatic) and copies() == [(True, True, False)]
+
+
+def test_so_is_one_that_modelharbor_has_no_job_for_yet(
+    stop, again, start, harbor, automatic, moves
+):
+    stop(COPIED)
+    automatic.copies.pop(SSD)
+    harbor.moves[0].state = "approved"
+    harbor.jobs.clear()
+    harbor.blocks["copy"] = "a transfer window is closed"
+
+    result = again()
+
+    assert start.questions == [MOVE_BACK, START]
+    assert "is about to be copied to ssd" in first_line(result)
+    assert harbor.moves[0].state == "cancelled" and moves() == [(8, SSD)]
 
 
 def test_on_no_it_stays_there_and_the_next_run_asks_again(
@@ -242,6 +243,19 @@ def test_a_stop_between_withdrawing_and_moving_back_leaves_a_doubt(
 
     assert start.questions == [MOVE_BACK, START] and first_line(result) == UNCLEAR
     assert result.under("Leftover")[1:] == [IT_STAYS, "Say no if you want it on ssd"]
+    assert moves() == [(8, SSD), (8, NAS)] and is_as_before(automatic)
+
+
+def test_a_move_too_long_ago_to_be_found_is_undone_all_the_same(
+    stop, again, start, harbor, automatic, moves, monkeypatch
+):
+    stop(COPIED)
+    monkeypatch.setattr(modelharbor, "REQUESTS", 1)
+    harbor.moves.append(Move(2, harbor.artifacts[0], SSD, "of someone else", "done"))
+
+    result = again()
+
+    assert start.questions == [MOVE_BACK, START] and first_line(result) == UNCLEAR
     assert moves() == [(8, SSD), (8, NAS)] and is_as_before(automatic)
 
 
@@ -415,6 +429,37 @@ def test_a_draft_model_that_stays_is_part_of_the_question_and_named_at_the_end(
     assert "Leftover" not in again().out and copies() == [(True, True, False)]
 
 
+@pytest.mark.parametrize("since", ["taken off", "needed by one with a tier"])
+def test_a_draft_model_that_does_not_stay_is_no_part_of_the_question(
+    stop, again, harbor, automatic, draft, since
+):
+    stop(COPIED)
+    if since == "taken off":
+        draft.copies.pop(SSD)
+    else:
+        harbor.artifacts.append(
+            Artifact(10, "other", "someone/other", "2" * 40, copies={NAS: "verified"},
+                     assigned=NAS, needs=[DRAFT])
+        )
+        automatic.needs = []
+
+    assert again().under("Leftover")[1:] == [IT_STAYS]
+
+
+def test_what_made_room_is_named_only_when_that_was_for_this_copy(
+    stop, again, harbor, automatic
+):
+    """After a stop nobody can tell."""
+    stop(COPIED)
+    other = Artifact(10, "other", "someone/other", "2" * 40, copies={NAS: "verified"})
+    harbor.artifacts.append(other)
+    harbor.jobs.append(
+        Job(50, "remove", other, SSD, "done", reason="make room on ssd for glm-5")
+    )
+
+    assert notes(again()) == []
+
+
 def test_a_draft_model_that_is_all_that_is_left_is_named_once(
     stop, again, start, harbor, automatic, draft, copies
 ):
@@ -441,6 +486,25 @@ def test_a_draft_model_goes_with_a_model_that_gets_its_tier_back(
     assert copies() == [(True, True, False)]
 
 
+def test_a_draft_model_that_could_not_be_taken_off_is_named(
+    stop, again, start, harbor, glm, draft, copies
+):
+    stop(COPIED)
+    harbor.fails[f"remove {DRAFT}"] = "the disk is read-only"
+    glm.assigned = NAS
+    for _ in range(9):
+        harbor._work()
+    assert SSD not in glm.copies
+
+    result = again()
+
+    assert start.questions == [START] and copies() == [(True, False, False)]
+    assert result.under("Leftover") == [
+        "glm-5-draft is still on ssd, because ModelHarbor could not take it off: the disk is "
+        "read-only. Have it retry that job there"
+    ]
+
+
 def test_a_draft_model_on_its_way_off_disturbs_no_result(
     stop, again, start, harbor, omlx, glm, draft, copies
 ):
@@ -458,6 +522,57 @@ def test_a_draft_model_on_its_way_off_disturbs_no_result(
 
     result = again()
 
-    assert start.questions == [START] and "Leftover" not in result.out
+    assert start.questions == [START] and notes(result) == []
+    assert result.under("Leftover") == [
+        "glm-5-draft is still on ssd. ModelHarbor takes it off by itself as soon as it can"
+    ]
     assert result.code == 0 and set(loads) == {"done"}
     assert draft.copies == {NAS: "verified"} and copies() == [(True, True, False)]
+
+
+def test_a_draft_model_that_is_still_copied_after_a_yes_disturbs_no_result(
+    stop, again, start, harbor, automatic, draft, wrongly_valid, copies
+):
+    """ModelHarbor finishes a copy that it has begun."""
+    stop(SENDING)
+    harbor._ask(stop.sent)
+    harbor.steps = 60
+    while draft.copies.get(SSD) != "transferring":
+        harbor._work()
+
+    result = again()
+
+    assert start.questions == [MOVE_BACK, START] and wrongly_valid() == []
+    assert notes(result) == [f"note: {DRAFT_STAYS}"] * 2
+    assert is_as_before(automatic) and copies() == [(True, True, False)]
+
+
+@pytest.mark.parametrize("what", ["a request of someone else", "a newer revision"])
+def test_what_nobody_was_asked_about_disturbs_no_result_either(
+    stop, again, start, harbor, automatic, when_it_says, wrongly_valid, what
+):
+    """The user approves that request during the run, or has the newer revision copied."""
+    stop(COPIED)
+    harbor.steps = 60
+    if what == "a newer revision":
+        automatic = harbor.update(automatic)
+    else:
+        harbor.roles["fast"] = "ready"
+        harbor.mode = "propose"
+        ask(harbor, automatic, "fast")
+
+    def begin():
+        if what == "a newer revision":
+            ask(harbor, automatic, SSD)
+        else:
+            automatic.copies["fast"] = "verified"
+            harbor.approve(harbor.moves[-1])
+        for _ in range(3):
+            harbor._work()
+
+    when_it_says("Sample 1", begin)
+
+    result = again()
+
+    assert start.questions == [START] and "Leftover" in result.out
+    assert "3 valid, 1 invalid" in result.out and wrongly_valid() == []

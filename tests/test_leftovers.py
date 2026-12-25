@@ -11,7 +11,7 @@ from datetime import datetime
 
 import pytest
 from conftest import to_layout
-from fake_modelharbor import NAS, SSD, Artifact, Job, Move
+from fake_modelharbor import NAS, SSD, Job, Move
 from fake_omlx import Model
 from serving import NOBODY
 
@@ -41,18 +41,6 @@ PART_OF_IT = "% of glm-5"
 COPIED = "Copied glm-5"
 TESTING = "Sample 2"
 LOADS_QWEN = f"load {QWEN} with 0 loaded, 0 bytes"
-
-
-@pytest.fixture
-def glm(harbor, omlx):
-    """A model that is only on a colder tier. What happens to it and to oMLX is in one log."""
-    harbor.omlx, harbor.log = omlx, omlx.log
-    harbor.artifacts[0].assigned = SSD
-    model = Artifact(
-        8, "glm-5", f"someone/{GLM}", "89abcdef" * 5, copies={NAS: "verified"}, assigned=NAS
-    )
-    harbor.artifacts.append(model)
-    return model
 
 
 class Killed(BaseException):
@@ -114,12 +102,6 @@ def again(start_with, start):
 
 
 @pytest.fixture
-def moves(harbor):
-    """What was changed in ModelHarbor: the artifact and tier of each request."""
-    return lambda: [(sent["artifact"], sent["tier"]) for sent in harbor.asked]
-
-
-@pytest.fixture
 def copies(tmp_path):
     """What is remembered of each copy: whether it was put back, taken off and forgotten."""
 
@@ -129,11 +111,6 @@ def copies(tmp_path):
             return [tuple(value is not None for value in row) for row in rows]
 
     return copies
-
-
-@pytest.fixture
-def impatient(monkeypatch):
-    monkeypatch.setattr(copying, "WAIT_S", 0.15)
 
 
 def is_as_before(glm) -> bool:
@@ -401,9 +378,13 @@ def test_the_way_back_may_wait_for_the_user_too(stop, again, start, harbor, glm,
         "ModelHarbor waits for your approval to assign it to nas again"
     ]
     assert [move.state for move in harbor.moves] == ["done", "pending"]
+    assert notes(result) == [waits]
     harbor.approve(harbor.moves[1])
-    assert "Leftover" not in again().out
-    assert SSD not in glm.copies or glm.assigned == NAS
+    result = again()
+    assert result.under("Leftover")[1:] == [
+        "Its assigned tier is nas again, and ModelHarbor takes it off by itself as soon as it can"
+    ]
+    assert is_as_before(glm) and notes(result) == []
 
 
 def test_it_names_another_request_that_would_be_withdrawn(stop, again, harbor, glm):
@@ -581,12 +562,23 @@ def given_back(stop, glm):
     assert glm.assigned == NAS and glm.copies[SSD] == "verified"
 
 
-def test_a_copy_that_only_waits_for_modelharbor_is_not_named(
+def test_a_copy_that_only_waits_for_modelharbor_is_named_without_a_question(
     given_back, again, start, harbor, glm, copies
 ):
-    harbor.blocks["remove"] = "in use"
+    harbor.blocks["remove"] = "no agent reaches ssd"
 
-    assert "Leftover" not in again().out
+    result = again()
+
+    assert first_line(result) == "glm-5, 17.0 GB, is still on ssd, for a test of run 1 (then)"
+    assert result.under("Leftover")[1:] == [
+        "Its assigned tier is nas again, and ModelHarbor takes it off by itself as soon as it can "
+        "(now: no agent reaches ssd)"
+    ]
+    # Once more at the end, which can be hours later.
+    assert notes(result) == [
+        "note: glm-5 is still on ssd: no agent reaches ssd. ModelHarbor takes it off by itself as "
+        "soon as it can"
+    ]
     assert start.questions == [START] and copies() == [(True, False, False)]
     del glm.copies[SSD]
     assert "Leftover" not in again().out
@@ -609,7 +601,7 @@ def test_a_removal_that_failed_is_named(given_back, again, start, harbor, glm, c
     assert copies() == [(True, False, False)]
 
 
-def test_a_tier_given_back_right_before_the_stop_is_not_named(
+def test_a_tier_given_back_right_before_the_stop_is_not_asked_about(
     given_back, again, start, harbor, copies, tmp_path
 ):
     """ModelHarbor had done it, and that was not stored yet. It has no report about the engine."""
@@ -619,7 +611,7 @@ def test_a_tier_given_back_right_before_the_stop_is_not_named(
     harbor.blocks["remove"] = "in use"
     harbor.engines[0].status = "stale"
 
-    assert "Leftover" not in again(models=(), model=None).out
+    assert "Leftover" in again(models=(), model=None).out
     assert start.questions == [START] and copies() == [(True, False, False)]
 
 
@@ -703,23 +695,6 @@ def disturbed(harbor, omlx):
 
 
 @pytest.fixture
-def when_it_says(monkeypatch):
-    """Does something once, as soon as ModelKnots is about to say this."""
-
-    def when_it_says(text, do):
-        say, left = cli._say, [do]
-
-        def said(line):
-            if left and text in line:
-                left.pop()()
-            say(line)
-
-        monkeypatch.setattr(cli, "_say", said)
-
-    return when_it_says
-
-
-@pytest.fixture
 def remove_now(harbor, glm):
     """ModelHarbor gets to what it was held back from."""
 
@@ -785,7 +760,7 @@ def test_a_removal_for_an_earlier_run_is_not_waited_for_when_it_does_not_begin(
     result = again()
 
     assert result.code == 0 and "Waiting for ModelHarbor" not in result.out
-    assert "note:" not in result.out
+    assert len(notes(result)) == 1
 
 
 # When it is what the run tests
@@ -1089,3 +1064,102 @@ def test_reading_commands_change_nothing(stop, run, harbor, glm, copies):
     assert run("show").code == 0 and run("series", "glm-5").code == 0
 
     assert len(harbor.received) == asked and copies() == [(False, False, False)]
+
+
+@pytest.mark.parametrize("assigned", [NAS, None])
+def test_what_is_still_copied_after_a_no_disturbs_no_result(
+    stop, again, harbor, glm, wrongly_valid, assigned
+):
+    glm.assigned = assigned
+    harbor.steps = 60
+    stop(PART_OF_IT)
+
+    result = again(answers="ny")
+
+    assert "3 valid" in result.out and wrongly_valid() == []
+    assert "Waiting for ModelHarbor, which is copying or removing glm-5\n" in result.out
+    assert glm.copies[SSD] == "verified" and notes(result) == []
+
+
+@pytest.mark.parametrize("why", ["this run tests it too", "nobody knows its name"])
+def test_a_removal_that_is_going_on_already_disturbs_no_result(
+    given_back, again, harbor, omlx, glm, wrongly_valid, why
+):
+    for model in omlx.models:
+        model.loaded = False
+    harbor.steps = 60
+    harbor.jobs.append(Job(50, "remove", glm, SSD, "running", rule="policy"))
+    if why == "nobody knows its name":
+        harbor.engines[0].status = "stale"
+
+    again(models=(QWEN,) if harbor.engines[0].status == "stale" else (QWEN, GLM))
+
+    assert wrongly_valid() == [] and SSD not in glm.copies
+
+
+@pytest.mark.parametrize("assigned", [NAS, None])
+def test_a_way_back_that_is_approved_during_the_run_disturbs_no_result(
+    stop, again, harbor, glm, impatient, monkeypatch, when_it_says, copies, wrongly_valid, assigned
+):
+    glm.assigned = assigned
+    stop(COPIED)
+    harbor.mode = "propose"
+    again()
+    monkeypatch.setattr(copying, "WAIT_S", 5)
+    harbor.steps = 60
+
+    def approve():
+        harbor.approve(harbor.moves[-1])
+        for _ in range(3):
+            harbor._work()
+
+    when_it_says("Sample 1", approve)
+
+    result = again()
+
+    assert "3 valid, 1 invalid" in result.out and wrongly_valid() == []
+    assert SSD not in glm.copies and notes(result) == [] and copies() == [(True, True, False)]
+
+
+def test_a_removal_that_the_user_has_tried_again_disturbs_no_result(
+    given_back, again, harbor, glm, when_it_says, copies, wrongly_valid
+):
+    harbor.fails["remove"] = "a file is locked"
+    for _ in range(9):
+        harbor._work()
+
+    def retry():
+        harbor.fails.clear()
+        harbor.steps = 60
+        [job] = harbor.jobs[1:]
+        job.state, job.detail, job.done = "running", None, 0
+
+    when_it_says("Sample 1", retry)
+
+    result = again()
+
+    assert "3 valid, 1 invalid" in result.out and wrongly_valid() == []
+    assert notes(result) == [] and copies() == [(True, True, False)]
+
+
+def test_a_request_that_ends_because_of_this_is_named_when_the_question_could_not(
+    stop, again, harbor, glm, when_it_says
+):
+    """It came only during the run."""
+    stop(TESTING)
+    harbor.roles["fast"] = "ready"
+
+    def ask():
+        harbor.mode = "propose"
+        harbor._ask({"artifact": 8, "tier": "fast", "assign": True, "note": "mine"})
+        harbor.mode = "auto"
+
+    when_it_says("Sample 1", ask)
+
+    result = again(models=(GLM,))
+
+    assert is_as_before(glm) and harbor.moves[1].state == "cancelled"
+    assert notes(result) == [
+        "note: ModelHarbor withdrew a request to bring glm-5 to fast, which waited for your "
+        "approval, because glm-5 got its tier back. Ask for that again if you want it"
+    ]

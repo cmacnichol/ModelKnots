@@ -2,11 +2,10 @@
 takes it off again afterwards."""
 
 import sqlite3
-from contextlib import closing
 
 import pytest
 from conftest import to_layout
-from fake_modelharbor import NAS, SSD, Artifact, Job
+from fake_modelharbor import NAS, SSD, Job
 from fake_omlx import Model
 
 from modelknots import cli, copying, measure, results
@@ -20,41 +19,9 @@ OFF_AGAIN = ["assign glm-5 to nas", "begin to remove glm-5", "remove glm-5"]
 
 
 @pytest.fixture
-def glm(harbor, omlx):
-    """A model that is only on a colder tier. What happens to it and to oMLX is in one log."""
-    harbor.omlx, harbor.log = omlx, omlx.log
-    harbor.artifacts[0].assigned = SSD
-    model = Artifact(
-        8, "glm-5", f"someone/{GLM}", "89abcdef" * 5, copies={NAS: "verified"}, assigned=NAS
-    )
-    harbor.artifacts.append(model)
-    return model
-
-
-@pytest.fixture
 def copy(start_with, glm):
     """Runs a test of it."""
     return lambda *more, **how: start_with(*more, **({"models": ("glm-5",)} | how))
-
-
-@pytest.fixture
-def moves(harbor):
-    """What was changed in ModelHarbor: the artifact and tier of each request."""
-    return lambda: [(sent["artifact"], sent["tier"]) for sent in harbor.asked]
-
-
-@pytest.fixture
-def stored(tmp_path):
-    def stored(what: str) -> list[tuple]:
-        with closing(sqlite3.connect(tmp_path / "data" / "modelknots.db")) as db:
-            return db.execute(what).fetchall()
-
-    return stored
-
-
-@pytest.fixture
-def impatient(monkeypatch):
-    monkeypatch.setattr(copying, "WAIT_S", 0.15)
 
 
 def steps(omlx) -> list[str]:
@@ -286,7 +253,8 @@ def test_ctrl_c_while_it_is_taken_off_says_what_is_left(copy, harbor, glm, inter
 
     assert glm.assigned == NAS and glm.copies[SSD] == "verified"
     assert result.line("note:") == (
-        "note: glm-5 is still on ssd. ModelHarbor takes it off by itself as soon as it can"
+        "note: glm-5 is still on ssd: the front door has it. ModelHarbor takes it off by itself as "
+        "soon as it can"
     )
 
 
@@ -470,6 +438,21 @@ def test_a_copy_waits_while_others_are_copied(copy, harbor, glm, monkeypatch, is
 
     assert result.code == 0, result.out
     assert harbor.others_first == 0
+
+
+def test_so_does_a_removal(copy, harbor, omlx, glm, monkeypatch):
+    monkeypatch.setattr(copying, "WAIT_S", 0.3)
+
+    def look(path):
+        harbor.others_first = harbor.steps = 60
+        omlx.on_request = None
+
+    omlx.on_request = lambda path: look(path) if path.endswith("/load") else None
+
+    result = copy()
+
+    assert is_as_before(glm) and harbor.others_first == 0
+    assert "note:" not in result.out
 
 
 def test_a_copy_that_failed_is_not_waited_for(copy, harbor, glm):
