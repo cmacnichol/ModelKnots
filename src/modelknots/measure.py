@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 
+from modelknots.berth import HostCheck, Moment
 from modelknots.choosing import Choice
 from modelknots.configuration import Configuration
 from modelknots.judging import (
@@ -37,6 +38,8 @@ ASK_AGAIN_S = 5
 BUSY_S = 300
 """How long to wait for a model that is answering a request: before a test, before a repetition and
 at the end."""
+HOST_CHECK_IS_OLD_S = 5
+"""When to look at the host again, because the load had to wait."""
 AWAY_S = 60
 """How long to wait for a provider that does not answer, for example while it starts again."""
 
@@ -54,6 +57,8 @@ class Plan:
     together with what it said then, at the end of the test."""
     loaded: Collection[str]
     """The models that were loaded when the run began."""
+    check_host: Callable[[], HostCheck | None]
+    """Tells what else is on the host. None without a Berth."""
 
 
 class _Skipped(Exception):
@@ -128,6 +133,7 @@ class _TestInProgress:
                 self._take_samples()
             finally:
                 self._read_configuration_again(before)
+                self._check_host("after")
         finally:
             self._identify(artifact)
 
@@ -136,12 +142,15 @@ class _TestInProgress:
         self.results.set_artifact(self.test_id, artifact)
         return artifact
 
+    def _check_host(self, moment: Moment) -> None:
+        if check := self.plan.check_host():
+            self.results.set_host_check(self.test_id, moment, check)
+
     def _take_samples(self) -> None:
         for number in range(SAMPLES + 1):
             for attempt in range(1, ATTEMPTS + 1):
                 if number == FIRST_ANSWER:
-                    # Someone may have begun a load while the configuration was read.
-                    before = self._begin() if attempt == 1 else self._wait_for_others(keep=None)
+                    before = self._begin_first_answer(attempt)
                     sample, own_loads = self._first_answer(attempt), 1
                 else:
                     before = self._wait_until_ready()
@@ -152,6 +161,20 @@ class _TestInProgress:
                     self._read_loaded_bytes()
                 if undisturbed:
                     break
+
+    def _begin_first_answer(self, attempt: int) -> Snapshot:
+        """When nothing is in use and nothing in memory, with a host check right before."""
+        def begin() -> Snapshot:
+            return self._begin() if attempt == 1 else self._wait_for_others(keep=None)
+
+        self._check_host("before")
+        checked = time.monotonic()
+        # Someone may have begun a load while the configuration was read.
+        snapshot = begin()
+        if time.monotonic() - checked > HOST_CHECK_IS_OLD_S:
+            self._check_host("before")
+            snapshot = begin()
+        return snapshot
 
     def _begin(self) -> Snapshot:
         """When nothing is in use and nothing in memory."""

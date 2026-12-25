@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from statistics import median
 
+from modelknots.berth import LOADED, HostCheck, OtherModel
 from modelknots.comparing import MEASURES, Measure, values
 from modelknots.judging import Sample, State
 from modelknots.results import Load, StoredRun, StoredTest
@@ -83,6 +84,32 @@ def explained(loads: Iterable[Load | None]) -> list[str]:
 
 def is_from_memory(load: Load | None) -> bool:
     return bool(load and load.is_from_memory)
+
+
+def host_check(check: HostCheck) -> list[str]:
+    """What else is on the host, one thing in each."""
+    if check.problem:
+        return [f"not checked, because {check.problem}"]
+    unseen = [f"what {engine} has loaded is unknown to Berth" for engine in check.unseen]
+    return [_other_model(model) for model in check.models] + unseen or ["nothing else loaded"]
+
+
+def _other_model(model: OtherModel) -> str:
+    parts = [str(model)]
+    if model.reserved_bytes is not None:
+        kept = "reserved" if model.is_in_memory else "needed"
+        parts.append(f"{model.reserved_bytes / 1e9:,.1f} GB {kept}")
+    if model.measured_bytes is not None:
+        parts.append(f"{model.measured_bytes / 1e9:,.1f} GB measured")
+    if not model.is_from_berth:
+        parts.append("not loaded by Berth")
+    if model.phase and model.phase != LOADED:
+        parts.append(model.phase)
+    if model.requests is None:
+        parts.append("requests unknown")
+    elif model.requests:
+        parts.append(f"{model.requests} request{'s' * (model.requests > 1)}")
+    return ", ".join(parts)
 
 
 def count(value: int | None) -> str:

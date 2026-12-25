@@ -65,6 +65,7 @@ def _test(run: StoredRun, test: StoredTest) -> list[str]:
         lines.append(f"Failed    {test.error}")
     lines += _artifact(run, test.artifact)
     lines += _settings(test.configuration)
+    lines += _others(test)
     if test.first_answer:
         answer = test.first_answer.answer
         lines.append(f"Tokens    {wording.count(answer.prompt_tokens)} in, "
@@ -75,6 +76,19 @@ def _test(run: StoredRun, test: StoredTest) -> list[str]:
     if test.first_answer:
         lines += ["", *_speeds(run, test, test.first_answer)]
     return lines
+
+
+def _others(test: StoredTest) -> list[str]:
+    checks = {"before": test.host_before, "after": test.host_after}
+    if test.host_before == test.host_after:
+        checks = {"before and after": test.host_before}
+    found = [
+        f"{moment}: {line}"
+        for moment, check in checks.items()
+        if check
+        for line in wording.host_check(check)
+    ]
+    return [wording.headed("Others", found)] if found else []
 
 
 def _artifact(run: StoredRun, artifact: Artifact | None) -> list[str]:

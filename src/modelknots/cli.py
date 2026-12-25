@@ -18,7 +18,9 @@ from modelknots import (
     report,
     report_comparison,
     results,
+    wording,
 )
+from modelknots.berth import Berth, HostCheck
 from modelknots.choosing import Choice, choose
 from modelknots.comparing import Entry, is_same_request
 from modelknots.config import ProviderConfig
@@ -170,6 +172,8 @@ def _run(arguments: argparse.Namespace) -> int:
     choices = choose(snapshot, arguments.model, setup.name)
     if busy := snapshot.busy():
         raise Problem(f"{', '.join(busy)} is answering a request or loading. Nothing was started")
+    berth = Berth(setup.berth)
+    host = _idle_host(berth)
 
     harbor = ModelHarbor(settings.modelharbor, setup)
     began = harbor.look()
@@ -184,6 +188,8 @@ def _run(arguments: argparse.Namespace) -> int:
     if settings.modelharbor:
         _say_which_are_known(began, choices)
     print(f"Unloads   {', '.join(snapshot.loaded()) or 'nothing, no model is loaded'}")
+    if host:
+        _say_what_else_is_loaded(host, setup)
     print("\nEverything is unloaded before each test and at the end. Nothing is loaded again.")
     print("A model that someone else loads during the run is unloaded too, once it is idle.")
     if not _confirmed():
@@ -191,6 +197,9 @@ def _run(arguments: argparse.Namespace) -> int:
         return 1
 
     # Again, since the user may have taken long to answer.
+    now = _idle_host(berth)
+    if now and now.problem and host and not host.problem:
+        _say_what_else_is_loaded(now, setup)
     loaded = provider.look().loaded()
     with closing(results.Results(arguments.results, create=True)) as store:
         run_id = store.start_run(setup, snapshot, text, arguments.output_tokens)
@@ -200,6 +209,7 @@ def _run(arguments: argparse.Namespace) -> int:
             arguments.output_tokens,
             identify=lambda model, earlier: harbor.look().artifact(model, began, earlier),
             loaded=loaded,
+            check_host=berth.look,
         )
         left_loaded = measure.carry_out(provider, store, run_id, plan, _say)
         run = store.read(run_id)
@@ -207,6 +217,25 @@ def _run(arguments: argparse.Namespace) -> int:
     if left_loaded:
         print(f"\nnote: {left_loaded}")
     return 0 if all(test.outcome == results.TESTED for test in run.tests) else 1
+
+
+def _idle_host(berth: Berth) -> HostCheck | None:
+    """What else is on the host, when none of it is in use."""
+    host = berth.look()
+    if host and (busy := host.busy()):
+        raise Problem(
+            f"Berth has requests in progress or waiting for {', '.join(busy)}. Nothing was started"
+        )
+    return host
+
+
+def _say_what_else_is_loaded(host: HostCheck, setup: ProviderConfig) -> None:
+    lines = wording.host_check(host)
+    if host.problem:
+        lines.append("The run goes on, and its results will say so")
+    elif host.models:
+        lines.append(f"ModelKnots unloads only what {setup.name} has loaded")
+    print(wording.headed("Others", lines))
 
 
 def _show(arguments: argparse.Namespace) -> int:

@@ -6,6 +6,7 @@ from contextlib import closing
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from modelknots.berth import HostCheck, OtherModel
 from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration, Part
@@ -26,6 +27,16 @@ CONFIGURATION = Configuration(
     request=Part({"temperature": 0}),
     host=Part({"chip": "M3 Ultra"}),
 )
+
+
+def seen(
+    *names: str, requests: int | None = 0, phase: str = "loaded", **other: Any
+) -> HostCheck:
+    """What Berth saw on the host: these models."""
+    models = [
+        OtherModel(name, "llama-server", None, phase, 10**10, None, requests) for name in names
+    ]
+    return HostCheck(tuple(models), **other)
 
 
 def artifact(repository: str | None = "mlx-community/Qwen3-30B-4bit", **other: Any) -> Artifact:
@@ -53,6 +64,8 @@ class Past:
     configuration: Configuration | None = CONFIGURATION
     memory_limit: int | None = 96 * 1024**3
     loaded_bytes: int | None = 3_000_000_000
+    host_before: HostCheck | None = None
+    host_after: HostCheck | None = None
     error: str | None = None
     skip_reason: str | None = None
 
@@ -79,6 +92,10 @@ class Past:
             )
             load_s = None if number else self.load_s
             store.add_sample(test, Sample(number, 1, answer, load_s, verdict))
+        if self.host_before:
+            store.set_host_check(test, "before", self.host_before)
+        if self.host_after:
+            store.set_host_check(test, "after", self.host_after)
         if self.loaded_bytes is not None:
             store.set_loaded_bytes(test, self.loaded_bytes)
         store.end_test(test, error=self.error, skip_reason=self.skip_reason)
@@ -124,6 +141,7 @@ def past_run(
         skip=(),
         modelharbor_engine=None,
         ssd_bytes_per_s=ssd_bytes_per_s,
+        berth=None,
     )
     with closing(Results(DEFAULT_PATH, create=True)) as store:
         snapshot = Snapshot(engine, version, (), ())

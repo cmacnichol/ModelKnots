@@ -1,6 +1,6 @@
 # ModelKnots handoff
 
-Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> [model[:preset] ...]` with `modelknots show`, which test models and show the stored results ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). One run covers every chat model, or the models and presets that are named ([issue 7](https://github.com/cmacnichol/ModelKnots/issues/7)). Each sample is judged valid, invalid or unverified ([issue 5](https://github.com/cmacnichol/ModelKnots/issues/5)), and each test keeps its configuration ([issue 6](https://github.com/cmacnichol/ModelKnots/issues/6)) and, with ModelHarbor, the exact revision of its model ([issue 9](https://github.com/cmacnichol/ModelKnots/issues/9)). `modelknots compare` compares two runs or two tests, and `modelknots series` shows one model over time with every change marked ([issue 11](https://github.com/cmacnichol/ModelKnots/issues/11)). Loads from memory are marked and left out of comparisons ([issue 8](https://github.com/cmacnichol/ModelKnots/issues/8)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). `models`, `run` and `show` worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else, the judging, the configuration, presets, runs over several models, comparing and loads from memory included, is tested with a simulated oMLX only. The lookup in ModelHarbor was tried that day on a real one, outside of a run. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
+Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> [model[:preset] ...]` with `modelknots show`, which test models and show the stored results ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). One run covers every chat model, or the models and presets that are named ([issue 7](https://github.com/cmacnichol/ModelKnots/issues/7)). Each sample is judged valid, invalid or unverified ([issue 5](https://github.com/cmacnichol/ModelKnots/issues/5)), and each test keeps its configuration ([issue 6](https://github.com/cmacnichol/ModelKnots/issues/6)) and, with ModelHarbor, the exact revision of its model ([issue 9](https://github.com/cmacnichol/ModelKnots/issues/9)). `modelknots compare` compares two runs or two tests, and `modelknots series` shows one model over time with every change marked ([issue 11](https://github.com/cmacnichol/ModelKnots/issues/11)). Loads from memory are marked and left out of comparisons ([issue 8](https://github.com/cmacnichol/ModelKnots/issues/8)). With Berth, no run starts while the host has other requests, and each test names what else was loaded ([issue 10](https://github.com/cmacnichol/ModelKnots/issues/10)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). `models`, `run` and `show` worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else, the judging, the configuration, presets, runs over several models, comparing, loads from memory and the host check included, is tested with a simulated oMLX only. The host check was also tried with a real Berth in front of simulated engines. The lookup in ModelHarbor was tried that day on a real one, outside of a run. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
 
 ## Goal
 
@@ -97,7 +97,7 @@ A command-line runner with a SQLite file. Python 3.12+ with `uv`, like the siste
 
 | File | Holds | In Git |
 |---|---|---|
-| `config/modelknots.yml` | The providers: name, type, address, the names of the environment variables with the keys, the read speed of the host's SSD. Also the optional ModelHarbor and Berth addresses | No, with a tracked example beside it |
+| `config/modelknots.yml` | The providers: name, type, address, the names of the environment variables with the keys, the read speed of the host's SSD, and the optional Berth on that host. Also the optional ModelHarbor address | No, with a tracked example beside it |
 | `data/modelknots.db` | The results. The path can be changed | No |
 
 **Before a run**, record the versions, list the models and presets to test, and stop if any request is active. Show what will be unloaded and ask for confirmation.
@@ -138,6 +138,7 @@ How this works since issue 7:
 | Load | Origin, seconds and who measured them, bytes per second, whether it came from memory, memory used, error. For a copied model also source tier, its role, copy seconds and bytes |
 | Sample | First answer or measured, which attempt, the load before a first answer, prompt, cached and output tokens, time to first token, prompt and generation tokens per second, total time, the engine's own figures, how the prompt cache was kept out, the answer's text, valid, invalid or unverified with the reason |
 | End to end | Total seconds and its parts |
+| Host checks | Before the load of the first answer and after the last sample: each model that Berth names, with its engine, draft model, phase, bytes reserved and measured, and requests. The engines that Berth could not use. Or why nothing was checked |
 
 **Origin** is one of:
 
@@ -190,9 +191,23 @@ How this works since issue 8:
 - In `compare` and `series`, a load from memory has no time, and the end-to-end time that holds it is marked. When nobody can tell whether a load came from memory, its time is shown and "Unknown" names it. That also holds for a load that was not measured, because the end-to-end time holds it: oMLX reports none of 1 second or less, and those are often from memory. The load itself has no mark.
 - `compare` and `series` name different values of `ssd_read_gb_per_s`. Otherwise two equal loads could be judged differently without a reason.
 
+How this works since issue 10:
+
+- **Berth belongs to a provider in the config file**, because it knows one host only. A Berth for all providers would stop a run on another host.
+- A run does not start while Berth has requests in progress or waiting. ModelKnots looks before the question and again after it, and a request that came meanwhile ends the run before anything is stored. When only the second look fails, the run says so and goes on. During a run nobody waits for Berth's requests: nothing that ModelKnots does cuts them off.
+- A model that Berth is loading without a request, such as a resident one, does not stop a run. The question shows it.
+- Each test has two host checks, right before the load of the first answer and after the last sample. Nothing is asked in between, so no time changes. When the first answer is repeated, or its load had to wait for more than 5 s, the first check is done again.
+- **A host check changes no verdict.** Samples are judged by the provider alone, as without Berth. Otherwise one small model that is always loaded would make every test invalid. So the rules below are about the provider's models and requests.
+- **Nothing that Berth names is left out**, not even a model with the name of the one being tested. It may be a second copy in another engine, and only Berth can tell. When Berth uses the provider's own engine, the tested model is listed too, but such a provider cannot be tested anyway (see "While a run is going").
+- For a model that Berth did not load, it knows neither the phase nor the requests. Both are stored as unknown.
+- A load that is `waiting` or `preparing` has nothing reserved yet, so its size is shown as "needed", and `compare` leaves it out.
+- Two loads of the same model count as two. Berth has them when their load settings differ.
+- `compare` and `series` treat the other models on the host as a condition: a difference or a change, or unknown when one of the two moments was not checked or Berth could not use one of its engines then. Whether they were in use is part of it. When no test in a comparison has a host check, because there was no Berth, nothing is said.
+- Berth's `size_bytes` is what it reserves. `measured` may be too low, so both are stored.
+
 **Rules for a valid result:**
 
-- Cached tokens are 0, output tokens equal the number asked for, and no other model was in memory and no other request active, before or after the sample. What cannot be confirmed makes the sample unverified. The median uses the valid samples, or the unverified ones when there are no valid ones.
+- Cached tokens are 0, output tokens equal the number asked for, and no other model was in memory and no other request active, before or after the sample. What cannot be confirmed makes the sample unverified. This goes by the provider alone: what Berth sees of the rest of the host is stored but changes no verdict (issue 10). The median uses the valid samples, or the unverified ones when there are no valid ones.
 - A load within a sample makes it invalid too, and counts as a disturbance.
 - When the tested model was unloaded meanwhile, it is loaded again and answers once without being measured, because a model is slower directly after a load. If it is gone again after that, the test ends with an error.
 - A request to the tested model that begins and ends within one sample is not noticed.
@@ -326,6 +341,17 @@ Read in the source on 2026-12-24: llama.cpp commit 9c6a37d and [mlx-serve](https
 ### Clearing the host's file cache
 
 On macOS, `purge` does it and needs root. None of the three engines has a call for it: oMLX's `ssd-cache/clear` and `hot-cache/clear` empty its own prompt cache. The later option therefore needs a privileged helper on the inference host.
+
+### Berth
+
+Read in the source of `095eec1`, and seen in a real Berth of that version with simulated engines on 2026-12-24. Not tried on the inference host. One answer took 0.1 to 0.3 s.
+
+| Need | How |
+|---|---|
+| Everything on the host | `GET /api/v1/state` with an admin key. An inference key gets `401`. `api_version` is 1 |
+| What Berth loaded | `loads[]`: `alias`, `engine` (the name the owner gave it), `phase`, `size_bytes` (reserved), `measured` (null, or `bytes` and `when`), `in_flight` and `queued`. `draft` is the alias of its draft model, or null. In the phases `preparing` and `waiting` it takes no memory yet. `unknown` means that Berth cannot use the engine now |
+| What others loaded in its oMLX | `engines[].others[]`: `model`, the engine's name for it, and `measured_bytes`. It may still be loading, and nothing says whether it has requests. Berth unloads it as soon as nobody uses it. It looks at oMLX every 2 s, so the list can be that old. With `answers` false, Berth does not know what is loaded there |
+| Requests | The sum of `in_flight` and `queued` over all loads. A request that waits always has a load, in the phase `waiting` when there is no room |
 
 ### ModelHarbor
 

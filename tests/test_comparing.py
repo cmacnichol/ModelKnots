@@ -18,11 +18,13 @@ from past import (
     artifact,
     failed,
     past_run,
+    seen,
     skipped,
     with_notes,
     with_settings,
 )
 
+from modelknots.berth import HostCheck
 from modelknots.configuration import Part
 from modelknots.judging import VALID
 
@@ -328,6 +330,72 @@ def test_every_difference_is_named_with_both_values(run, compare):
         "min_tokens from not set to 512",
         "chip from M3 Ultra to M4 Max",
     ]
+
+
+def beside(before: HostCheck, after: HostCheck | None = None, **other) -> Past:
+    return Past(host_before=before, host_after=after or before, **other)
+
+
+def test_other_models_on_the_host_are_a_difference(run, compare):
+    past_run(beside(seen()))
+    past_run(beside(seen("phi-4"), seen("bge", "phi-4")))
+    past_run(beside(seen("phi-4"), seen("phi-4", requests=2)))
+    past_run(beside(seen("phi-4", phase="waiting", requests=1)))
+    what = "other models on the host from"
+
+    assert compare(1, 2).under("Differs") == [
+        f"{what} none to bge in llama-server, phi-4 in llama-server"
+    ]
+    assert compare(3, 1).under("Differs") == [f"{what} phi-4 in llama-server (in use) to none"]
+    # Without memory it has no part in the test.
+    assert compare(1, 4).under("Differs") == ["nothing that is known"]
+
+
+def test_the_same_model_loaded_twice_is_a_difference(run, compare):
+    past_run(beside(seen("phi-4"), seen("phi-4")))
+    past_run(beside(seen("phi-4"), seen("phi-4", "phi-4")))
+
+    assert compare().under("Differs") == [
+        "other models on the host from phi-4 in llama-server to 2 x phi-4 in llama-server"
+    ]
+
+
+def test_a_model_whose_use_nobody_knows_is_not_called_idle(run, compare):
+    past_run(beside(seen("phi-4")))
+    past_run(beside(seen("phi-4", requests=None)))
+
+    assert compare().under("Differs") == [
+        "other models on the host from phi-4 in llama-server to phi-4 in llama-server "
+        "(use unknown)"
+    ]
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        Past(),
+        beside(seen(problem="Berth did not answer")),
+        beside(seen(), seen(problem="Berth did not answer")),
+        beside(seen(unseen=("omlx",))),
+        Past(host_before=seen()),
+    ],
+    ids=["without Berth", "not checked", "not checked after", "not everything seen", "killed"],
+)
+def test_a_host_that_only_one_test_has_seen_is_unknown_in_the_other(run, compare, second):
+    past_run(beside(seen("phi-4")))
+    past_run(second)
+
+    shown = compare()
+
+    assert shown.under("Differs") == ["nothing that is known"]
+    assert shown.under("Unknown") == ["in the second: other models on the host"]
+
+
+def test_a_host_that_no_test_has_seen_is_not_mentioned(run, compare):
+    past_run()
+    past_run()
+
+    assert "host" not in compare().out
 
 
 def test_a_setting_without_effect_is_no_difference(run, compare):

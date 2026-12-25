@@ -1,5 +1,6 @@
 """What sets two tests apart, and which tests belong together."""
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
@@ -221,6 +222,7 @@ WITH_NOTES = ("settings of the model", "decisions of the engine")
 """Without these, nobody can tell whether a note still holds."""
 SSD = "ssd_read_gb_per_s"
 """What the user had set. It changes no speed, but decides which loads came from memory."""
+ON_HOST = "other models on the host"
 type Conditions = dict[str, Part | None]
 """Whatever a test was carried out with that may affect its speed, and `SSD`. What is unknown is
 None."""
@@ -256,7 +258,38 @@ def conditions(entry: Entry) -> Conditions:
     )
     for name, part in zip(CONFIGURATION, parts, strict=True):
         found[name] = None if part is None or part.problem else part
+    others = _others_on_host(test)
+    found[ON_HOST] = None if others is None else Part({ON_HOST: others})
     return found
+
+
+def _others_on_host(test: StoredTest) -> str | None:
+    """Those in memory before or after the test. None when nobody can tell for both moments."""
+    checks = (test.host_before, test.host_after)
+    known = [check for check in checks if check and not check.problem and not check.unseen]
+    if len(known) < len(checks):
+        return None
+    most: Counter[str] = Counter()
+    """How many of each were in memory at the same time."""
+    in_use: set[str] = set()
+    unknown_use: set[str] = set()
+    for check in known:
+        models = [model for model in check.models if model.is_in_memory]
+        most |= Counter(map(str, models))
+        unknown_use |= {str(model) for model in models if model.requests is None}
+        in_use |= {str(model) for model in models if model.requests}
+    found = []
+    for name in sorted(most):
+        many = f"{most[name]} x " if most[name] > 1 else ""
+        use = " (in use)" if name in in_use else " (use unknown)" if name in unknown_use else ""
+        found.append(f"{many}{name}{use}")
+    return ", ".join(found) or "none"
+
+
+def has_host_check(entries: Iterable[Entry]) -> bool:
+    """Whether any of them has one, even one that found out nothing. Otherwise the user has no
+    Berth, and does not have to be told each time what it could have seen."""
+    return any(entry.test.host_before for entry in entries)
 
 
 def differences(first: Conditions, second: Conditions) -> list[Difference]:
@@ -269,8 +302,14 @@ def differences(first: Conditions, second: Conditions) -> list[Difference]:
     ]
 
 
-def unknown(entry: Entry) -> list[str]:
-    names = [name for name, part in conditions(entry).items() if part is None and name != SSD]
+def unknown(entry: Entry, *, with_host: bool) -> list[str]:
+    """`with_host` is whether to name the other models on the host too."""
+    left_out = (SSD,) if with_host else (SSD, ON_HOST)
+    names = [
+        name
+        for name, part in conditions(entry).items()
+        if part is None and name not in left_out
+    ]
     for whole, parts in (("artifact", ARTIFACT), ("configuration", CONFIGURATION)):
         if set(parts) <= set(names):
             at = names.index(parts[0])
@@ -296,7 +335,8 @@ class Step:
     unknown: list[str]
 
 
-def follow(entries: Iterable[Entry]) -> list[Step]:
+def follow(entries: Sequence[Entry]) -> list[Step]:
+    with_host = has_host_check(entries)
     steps = []
     last_known: Conditions = {}
     notes: list[str] = []
@@ -316,7 +356,7 @@ def follow(entries: Iterable[Entry]) -> list[Step]:
                 changes=differences(last_known, now),
                 notes=new,
                 ended_notes=gone,
-                unknown=unknown(entry),
+                unknown=unknown(entry, with_host=with_host),
             )
         )
         last_known |= {name: part for name, part in now.items() if part or name not in last_known}

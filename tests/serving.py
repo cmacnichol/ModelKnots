@@ -7,6 +7,9 @@ from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingTCPServer
 from typing import Any
 
+NOBODY = "http://127.0.0.1:0"
+"""An address where nothing listens. Windows takes 2 s to say so for any other port."""
+
 
 @contextmanager
 def serving(answer: Callable[[BaseHTTPRequestHandler], None]) -> Iterator[int]:

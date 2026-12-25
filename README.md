@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model. It compares two runs and follows one model over time. It has been tried with one model on a real oMLX (0.8.9). Looking models up has been tried on a real ModelHarbor, outside of a run. Everything else, runs over several models and presets included, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. It has been tried with one model on a real oMLX (0.8.9). Looking models up has been tried on a real ModelHarbor, outside of a run. Everything else, runs over several models and presets included, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -33,6 +33,7 @@ Each entry under `providers` is one provider, a connection through which ModelKn
 | `skip` | No | Models never to test unless you name them |
 | `ssd_read_gb_per_s` | No | How many GB per second the SSD of the provider's host reads, such as `7.4`. ModelKnots needs it to [recognise loads from memory](#the-load) |
 | `modelharbor_engine` | No | What ModelHarbor calls this engine, such as `studio/omlx`. Only needed when ModelKnots [cannot tell](#the-artifact) |
+| `berth` | No | The Berth on the provider's host, see below |
 
 The key itself stays out of the file. ModelKnots reads it from the variable and never prints it. It connects directly and ignores a proxy set for the computer.
 
@@ -44,6 +45,20 @@ modelharbor:
 ```
 
 [The artifact](#the-artifact) says what it adds.
+
+[Berth](https://github.com/cmacnichol/Berth) is optional too. An engine reports only itself, while Berth knows what is loaded in every engine it uses on the same host. Add it to the provider that is on its host:
+
+```yaml
+  - name: studio
+    type: omlx
+    address: http://ai-01.example.lan:8000
+    key_env: MODELKNOTS_STUDIO_KEY
+    berth:
+      address: http://ai-01.example.lan:8080
+      key_env: MODELKNOTS_BERTH_KEY
+```
+
+That variable holds Berth's admin key, because its other keys do not show what is loaded. ModelKnots only reads from Berth. [Other models on the host](#other-models-on-the-host) says what it adds.
 
 ## Listing a provider's models
 
@@ -74,7 +89,7 @@ Behind each chat model are its presets. With oMLX these are the default and the 
 
 ## Testing models
 
-**A run unloads every model of the provider, before each test and at the end, and loads nothing again.** ModelKnots lists the tests in order and what it will unload, and asks first. It does not start while a request is active.
+**A run unloads every model of the provider, before each test and at the end, and loads nothing again.** ModelKnots lists the tests in order and what it will unload, and asks first. It does not start while a request is active, in the provider or in the [Berth](#other-models-on-the-host) on its host.
 
 This tests every chat model with its default preset, but none of those listed under "Skipped":
 
@@ -175,6 +190,27 @@ The operating system keeps files that were read shortly before in memory. A load
 A result keeps the SSD speed that was set when it was measured. A later change counts for new runs only, and a comparison names it under "Differs".
 
 The size comes from the engine. When oMLX leaves out a part of a model, such as the one that sees images, only the rest counts. A load whose time was not measured has none of these marks, but a comparison says under "Unknown" that it may have come from memory. In the summary of a run, `*` marks an end-to-end time with a load from memory.
+
+### Other models on the host
+
+Models in other engines on the same host share its GPU and memory, so they can slow a test down. When the provider has a `berth` in the config file, ModelKnots asks it:
+
+| When | What ModelKnots does |
+|---|---|
+| Before the question whether to start, and right after it | It stops while Berth has requests in progress or waiting, and names their models |
+| In that question | It lists what else is loaded. Unload that in Berth if it should not be there: ModelKnots unloads only what the provider has loaded |
+| For each test, right before the load of the first answer and after the last sample | It stores what else is loaded, and how many requests there are |
+
+```text
+Others    before: phi-4-14b-q4 in llama-server, 10.7 GB reserved, 10.1 GB measured
+          after: phi-4-14b-q4 in llama-server, 10.7 GB reserved, 10.1 GB measured, 1 request
+```
+
+"Reserved" is what Berth keeps free for a model, and "measured" what it takes, which may be too low. For a model that Berth found in an engine but did not load, it does not know whether there are requests.
+
+Do not test an engine that Berth itself uses: Berth unloads every model there that it did not load. The tested model would also be listed as something else.
+
+When Berth does not answer, the run goes on. The output and the result then say "not checked" and why. **None of this changes whether a sample is valid**, because that goes by the provider alone. When there were requests after a test, look at its samples with care, and test again if they are far apart.
 
 ### The artifact
 
@@ -288,7 +324,7 @@ These numbers come from the simulated services. Below each median is the range o
 
 **Look at the size of a difference, and compare again when it is small.** With three samples each, about 1 in 10 comparisons of equally fast tests shows a difference by chance.
 
-"Differs" names whatever is not the same and may affect the speed, with both values: the provider and its address, the engine and its version, the model's name in it, the preset, the artifact, every setting and the host. It also names different values of `ssd_read_gb_per_s`. "Unknown" names what could differ without ModelKnots being able to tell. "Notes" repeats a note that only one of the two results has.
+"Differs" names whatever is not the same and may affect the speed, with both values: the provider and its address, the engine and its version, the model's name in it, the preset, the artifact, every setting and the host. It also names different values of `ssd_read_gb_per_s`. With [Berth](#other-models-on-the-host), it names the other models on the host too, and which of them were in use. "Unknown" names what could differ without ModelKnots being able to tell. "Notes" repeats a note that only one of the two results has.
 
 ### Two tests
 
@@ -344,4 +380,4 @@ uv run pytest
 uv run ruff check
 ```
 
-The tests run the command against a simulated oMLX and ModelHarbor and need neither. Guidelines for contributors and coding agents are in [AGENTS.md](AGENTS.md).
+The tests run the command against a simulated oMLX, ModelHarbor and Berth and need none of them. Guidelines for contributors and coding agents are in [AGENTS.md](AGENTS.md).

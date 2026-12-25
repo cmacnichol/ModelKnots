@@ -162,6 +162,18 @@ def test_a_line_break_after_the_key_does_not_matter(run, omlx, studio, monkeypat
             # The last one is in MB per second.
             for speed in ("", "fast", "'7,4'", "-7.4", "0", "0.0", ".nan", ".inf", "[7.4]", "7400")
         ),
+        *(
+            (f"providers: [{{name: a, type: omlx, address: 'http://h', berth: {berth}}}]", named)
+            for berth, named in (
+                ("", "address"),
+                ("'http://h:8080'", "address"),
+                ("{address: 'h:8080', key_env: MY_KEY}", "address"),
+                ("{address: 'http://h:8080'}", "key_env"),
+                ("{address: 'http://h:8080', key_env: my-key}", "key_env"),
+                ("{address: 'http://h:8080', key_env: MY_KEY, kye: x}", "kye"),
+            )
+        ),
+        (f"{ONE}berth: {{address: 'http://h:8080', key_env: MY_KEY}}", "berth"),
         (f"{ONE}modelharbor:", "address"),
         (f"{ONE}modelharbor: http://h:8765", "address"),
         (f"{ONE}modelharbor: {{address: 'h:8765'}}", "address"),

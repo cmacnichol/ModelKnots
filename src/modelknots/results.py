@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from modelknots import __version__
+from modelknots.berth import HostCheck, Moment
 from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration
@@ -20,7 +21,7 @@ from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
 
 DEFAULT_PATH = Path("data/modelknots.db")
-LAYOUT = 6
+LAYOUT = 7
 """Kept in the file as `user_version`. Raise it with every change of the tables, and add the way
 from the one before to `CHANGES`."""
 TABLES = f"""
@@ -62,7 +63,9 @@ CREATE TABLE test (
     unknown_reason TEXT,
     was_loaded INTEGER,
     loaded_bytes INTEGER,
-    load_bytes_per_s REAL
+    load_bytes_per_s REAL,
+    host_before TEXT,
+    host_after TEXT
 );
 CREATE TABLE sample (
     id INTEGER PRIMARY KEY,
@@ -96,7 +99,8 @@ one, and the times of the answer hold it too. The speeds never do. `loaded_bytes
 load of the test read, and `was_loaded` whether the model was loaded when the run began. A load came
 from memory when its `load_bytes_per_s` is above the run's `ssd_bytes_per_s`, which the config file
 had for the SSD. The speed of a load and the fingerprint are there for queries: ModelKnots itself
-calculates them again."""
+calculates them again. `host_before` and `host_after` are what Berth saw on the host, as JSON. They
+are empty without a Berth, and `problem` in them says why nothing could be checked."""
 CHANGES = {
     1: (
         "ALTER TABLE sample RENAME TO old_sample",
@@ -176,6 +180,10 @@ CHANGES = {
         "ALTER TABLE test ADD COLUMN load_bytes_per_s REAL",
         "ALTER TABLE sample ADD COLUMN load_bytes_per_s REAL",
     ),
+    6: (
+        "ALTER TABLE test ADD COLUMN host_before TEXT",
+        "ALTER TABLE test ADD COLUMN host_after TEXT",
+    ),
 }
 """What turns a file with this layout into one with the next. These stay as they are when `TABLES`
 changes."""
@@ -227,6 +235,11 @@ class StoredTest:
     recorded."""
     loaded_bytes: int | None
     ssd_bytes_per_s: float | None
+    host_before: HostCheck | None
+    """Right before the model was first loaded. None without a Berth, or when the test did not come
+    that far."""
+    host_after: HostCheck | None
+    """The same after the last sample."""
     samples: tuple[Sample, ...]
     """In the order they were taken."""
 
@@ -400,6 +413,9 @@ class Results:
                 {"bytes": loaded_bytes, "test": test},
             )
 
+    def set_host_check(self, test: int, moment: Moment, check: HostCheck) -> None:
+        self._db.execute(f"UPDATE test SET host_{moment} = ? WHERE id = ?", (check.to_json(), test))
+
     def end_test(
         self, test: int, *, error: str | None = None, skip_reason: str | None = None
     ) -> None:
@@ -496,6 +512,8 @@ class Results:
             was_loaded=None if row["was_loaded"] is None else bool(row["was_loaded"]),
             loaded_bytes=row["loaded_bytes"],
             ssd_bytes_per_s=ssd_bytes_per_s,
+            host_before=_host_check(row["host_before"]),
+            host_after=_host_check(row["host_after"]),
             samples=tuple(_sample(row) for row in samples),
         )
 
@@ -522,6 +540,10 @@ def _artifact(row: sqlite3.Row) -> Artifact | None:
         origin=Origin(row["origin"]),
         unknown_because=row["unknown_reason"],
     )
+
+
+def _host_check(stored: str | None) -> HostCheck | None:
+    return HostCheck.from_json(stored) if stored else None
 
 
 def _sample(row: sqlite3.Row) -> Sample:

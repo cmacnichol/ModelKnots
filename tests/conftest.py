@@ -31,6 +31,7 @@ ADDED = {
         "test": ("was_loaded", "loaded_bytes", "load_bytes_per_s"),
         "sample": ("load_bytes_per_s",),
     },
+    7: {"test": ("host_before", "host_after")},
 }
 """The columns that came with each layout of the results file."""
 

@@ -16,6 +16,7 @@ from past import (
     artifact,
     failed,
     past_run,
+    seen,
     skipped,
     with_notes,
     with_settings,
@@ -146,6 +147,21 @@ def test_a_change_is_found_after_a_test_for_which_it_was_unknown(run, series):
         "artifact in run 2",
         "configuration in run 2",
     ]
+
+
+def test_other_models_on_the_host_are_a_change(run, series):
+    past_run()
+    past_run(Past(host_before=seen(), host_after=seen()))
+    past_run(Past(host_before=seen(), host_after=seen("phi-4")))
+    past_run(Past(host_before=seen(), host_after=seen(problem="Berth did not answer")))
+    past_run(Past(host_before=seen("phi-4"), host_after=seen("phi-4")))
+
+    shown = series()
+
+    changes = [row for row in rows(shown) if row.startswith("Change")]
+    assert changes == ["Change: other models on the host from none to phi-4 in llama-server"]
+    assert runs(shown) == [1, 2, 3, 4, 5]
+    assert shown.under("Unknown") == ["other models on the host in runs 1, 4"]
 
 
 def test_what_is_never_known_is_said_once(run, series):

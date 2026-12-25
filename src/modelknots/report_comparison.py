@@ -78,7 +78,10 @@ class _Contrast:
     @classmethod
     def between(cls, first: Entry, second: Entry) -> Self:
         one, other = comparing.conditions(first), comparing.conditions(second)
-        in_first, in_second = comparing.unknown(first), comparing.unknown(second)
+        with_host = comparing.has_host_check((first, second))
+        in_first, in_second = (
+            comparing.unknown(entry, with_host=with_host) for entry in (first, second)
+        )
         unknown = [
             *((IN_BOTH, name) for name in in_first if name in in_second),
             *((IN_FIRST, name) for name in in_first if name not in in_second),

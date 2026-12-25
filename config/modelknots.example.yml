@@ -16,6 +16,12 @@ providers:
     # A faster load came from memory and is left out when load times are compared. Without this,
     # nobody can tell.
     # ssd_read_gb_per_s: 7.4
+    # The Berth on this host, if there is one. Then no run starts while Berth has requests, and each
+    # result says what else was loaded on the host. key_env names the variable with its admin key.
+    # ModelKnots only reads there.
+    # berth:
+    #   address: http://ai-01.example.lan:8080
+    #   key_env: MODELKNOTS_BERTH_KEY
 
   - name: laptop
     type: omlx

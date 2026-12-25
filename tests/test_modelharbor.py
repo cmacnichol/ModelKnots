@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 from conftest import to_layout
 from fake_modelharbor import NAS, SSD, Artifact, Engine, FakeModelHarbor
+from serving import NOBODY
 
-from modelknots import http, modelharbor
+from modelknots import modelharbor
 from modelknots.results import Results
 
 QWEN, GEMMA = "Qwen3-30B-4bit", "Gemma-4"
@@ -67,15 +68,11 @@ def test_without_modelharbor_a_run_works_as_before(start, run, harbor):
     assert harbor.received == []
 
 
-def test_a_modelharbor_that_is_gone(start, run, studio, monkeypatch):
-    monkeypatch.setattr(http, "CONNECT_S", 0.1)
-    with FakeModelHarbor().running() as gone:
-        address = gone.address
-
-    result = start(config=f"{studio}\nmodelharbor:\n  address: {address}\n")
+def test_a_modelharbor_that_is_gone(start, run, studio):
+    result = start(config=f"{studio}\nmodelharbor:\n  address: {NOBODY}\n")
 
     reason = unknown(result, run("show"))
-    assert reason.startswith(f"ModelHarbor at {address} did not answer (Connect")
+    assert reason.startswith(f"ModelHarbor at {NOBODY} did not answer (ConnectError)")
 
 
 def test_a_modelharbor_that_hangs(start_with, run, harbor, monkeypatch):
@@ -85,7 +82,7 @@ def test_a_modelharbor_that_hangs(start_with, run, harbor, monkeypatch):
 
     result = start_with()
 
-    assert time.monotonic() - began < 5
+    assert time.monotonic() - began < 15  # It is asked twice or more, 10 seconds each time.
     assert "did not answer" in unknown(result, run("show"))
 
 
