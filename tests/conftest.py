@@ -8,7 +8,7 @@ import pytest
 from fake_modelharbor import Artifact, Engine, FakeModelHarbor
 from fake_omlx import FakeOmlx, Model
 
-from modelknots import measure
+from modelknots import copying, measure
 from modelknots.cli import main
 
 KEY_ENV = "MODELKNOTS_TEST_KEY"
@@ -35,8 +35,9 @@ ADDED = {
     },
     7: {"test": ("host_before", "host_after")},
     8: {"run": ("note",), "test": ("memory_used_bytes",)},
+    9: {"copy": ()},
 }
-"""The columns that came with each layout of the results file."""
+"""The columns that came with each layout of the results file. A table without any is new itself."""
 
 
 def to_layout(layout: int, path: Path) -> None:
@@ -44,6 +45,8 @@ def to_layout(layout: int, path: Path) -> None:
     with closing(sqlite3.connect(path)) as db:
         for newer in range(layout + 1, max(ADDED) + 1):
             for table, columns in ADDED[newer].items():
+                if not columns:
+                    db.execute(f"DROP TABLE {table}")
                 for column in columns:
                     db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
         db.execute(f"PRAGMA user_version = {layout}")
@@ -135,6 +138,9 @@ def start(run, omlx, studio, monkeypatch, tmp_path):
     monkeypatch.setattr(measure, "AWAY_S", 0.2, raising=False)
     monkeypatch.setattr(measure, "REFRESH_S", 3)
     monkeypatch.setattr(measure, "ASK_MODELHARBOR_S", 0.01)
+    monkeypatch.setattr(copying, "ASK_S", 0.01)
+    monkeypatch.setattr(copying, "WAIT_S", 3)
+    monkeypatch.setattr(copying, "SETTLE_S", 0.05)
     omlx.models = [Model("Qwen3-30B-4bit"), Model("Gemma-4"), Model("Phi-5")]
     (tmp_path / "prompt.txt").write_text("It was a dark night.\n", encoding="utf-8")
 
@@ -167,9 +173,10 @@ def harbor(omlx):
 def with_harbor(harbor, studio):
     """The config file with this ModelHarbor, and with its first engine as the provider's."""
 
-    def with_harbor(named: str | None = "host-1/omlx") -> str:
+    def with_harbor(named: str | None = "host-1/omlx", key_env: str | None = None) -> str:
         name = f"    modelharbor_engine: {named}\n" if named else ""
-        return f"{studio}{name}\nmodelharbor:\n  address: {harbor.address}\n"
+        key = f"  key_env: {key_env}\n" if key_env else ""
+        return f"{studio}{name}\nmodelharbor:\n  address: {harbor.address}\n{key}"
 
     return with_harbor
 
@@ -178,7 +185,7 @@ def with_harbor(harbor, studio):
 def start_with(start, with_harbor):
     """Runs a test with this ModelHarbor, and its first engine, in the config file."""
 
-    def start_with(*more, named="host-1/omlx", **how):
-        return start(*more, config=with_harbor(named), **how)
+    def start_with(*more, named="host-1/omlx", key_env=None, **how):
+        return start(*more, config=with_harbor(named, key_env), **how)
 
     return start_with

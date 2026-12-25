@@ -12,6 +12,7 @@ from pathlib import Path
 from modelknots import (
     __version__,
     config,
+    copying,
     measure,
     prompt,
     providers,
@@ -21,12 +22,12 @@ from modelknots import (
     wording,
 )
 from modelknots.berth import Berth, HostCheck
-from modelknots.choosing import Choice, choose
+from modelknots.choosing import Choice, choose, is_listed
 from modelknots.comparing import Entry, is_same_request
 from modelknots.config import ProviderConfig
-from modelknots.modelharbor import Catalog, Library, ModelHarbor
+from modelknots.modelharbor import Artifact, Catalog, Library, Loan, ModelHarbor
 from modelknots.problems import Problem
-from modelknots.providers.base import Active, Snapshot, engine_name
+from modelknots.providers.base import DEFAULT, Active, Snapshot, engine_name
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -76,7 +77,8 @@ def _parser() -> argparse.ArgumentParser:
         "model",
         nargs="*",
         help="its name as `modelknots models` lists it, or NAME:PRESET. Without any, every chat "
-        "model with its default preset",
+        "model with its default preset. For one that ModelHarbor has to copy to the SSD first, it "
+        "is ModelHarbor's name",
     )
     run.add_argument(
         "--prompt", type=Path, required=True, metavar="PATH", help="a text file every answer reads"
@@ -198,7 +200,14 @@ def _run(arguments: argparse.Namespace) -> int:
     text = prompt.read(arguments.prompt)
     provider = providers.connect(setup)
     snapshot = providers.mark_skipped(provider.look(), setup)
-    choices = choose(snapshot, arguments.model, setup.name)
+    harbor = ModelHarbor(settings.modelharbor, setup)
+    names, loan = arguments.model, None
+    if settings.modelharbor and not snapshot.is_fixed:
+        names, loan = _look_up(harbor, snapshot, names, setup)
+    if loan:
+        choices: tuple[Choice, ...] = (Choice(loan.model.alias, DEFAULT),)
+    else:
+        choices = choose(snapshot, names, setup.name)
     if busy := snapshot.busy():
         is_unclear = any(use.running is None for use in snapshot.active)
         doubt = ", or nobody can tell" if is_unclear else ""
@@ -208,7 +217,6 @@ def _run(arguments: argparse.Namespace) -> int:
     berth = Berth(setup.berth)
     host = _idle_host(berth)
 
-    harbor = ModelHarbor(settings.modelharbor, setup)
     began = harbor.look()
 
     width = len(str(len(choices)))
@@ -220,8 +228,10 @@ def _run(arguments: argparse.Namespace) -> int:
     print(f"Tests     {len(choices)}, in this order")
     for number, choice in enumerate(choices, 1):
         print(f"  {number:{width}}  {choice}")
+    if loan:
+        print(wording.headed("Copies", wording.copy_for_test(loan)))
     if settings.modelharbor:
-        _say_which_are_known(began, choices)
+        _say_which_are_known(began, choices, loan)
     if snapshot.is_fixed:
         unloads = f"nothing, because {setup.name} serves only this model"
         meaning = "The model stays loaded, so its load and the end-to-end time are not measured."
@@ -248,22 +258,68 @@ def _run(arguments: argparse.Namespace) -> int:
         run_id = store.start_run(
             setup, snapshot, text, arguments.output_tokens, arguments.note or None
         )
+        copies = {}
+        if loan:
+            copies[choices[0]] = copying.CopyForTest(harbor, store, loan, _say)
         plan = measure.Plan(
             choices,
             text,
             arguments.output_tokens,
-            identify=lambda model, earlier: harbor.look().artifact(model, began, earlier),
+            identify=lambda model, earlier: harbor.look().artifact(
+                model, began, earlier, [copy.artifact for copy in copies.values()]
+            ),
             loaded=loaded,
             check_host=berth.look,
             refresh_is_pending=harbor.refresh_is_pending if settings.modelharbor else None,
             is_fixed=snapshot.is_fixed,
+            copies=copies,
         )
-        left_loaded = measure.carry_out(provider, store, run_id, plan, _say)
-        run = store.read(run_id)
-        print(f"\n{report.show(run)}")
-    if left_loaded:
-        print(f"\nnote: {left_loaded}")
+        left = []
+        try:
+            left.append(measure.carry_out(provider, store, run_id, plan, _say))
+            run = store.read(run_id)
+            print(f"\n{report.show(run)}")
+        finally:
+            # Also when it was interrupted to the last.
+            for what in filter(None, [*left, *(copy.left for copy in copies.values())]):
+                print(f"\nnote: {what}")
     return 0 if all(test.outcome == results.TESTED for test in run.tests) else 1
+
+
+def _look_up(
+    harbor: ModelHarbor, snapshot: Snapshot, names: Sequence[str], setup: ProviderConfig
+) -> tuple[Sequence[str], Loan | None]:
+    """The provider's names for what the user named, and the model that ModelHarbor has to copy to
+    the SSD first, if there is one."""
+    missing = [name for name in names if not is_listed(snapshot, name)]
+    if not missing:
+        return names, None
+    try:
+        library = harbor.library()
+    except Problem as problem:
+        raise Problem(
+            f"{setup.name} has no model {missing[0]}, and ModelHarbor cannot tell whether it could "
+            f"copy it: {problem}"
+        ) from None
+    known = {alias: library.listed[alias] for alias in missing if alias in library.listed}
+    names = [known.get(name, name) for name in names]
+    missing = [alias for alias in missing if alias not in known]
+    if not missing:
+        return names, None
+    alias = missing[0]
+    if not library.has(alias):
+        raise Problem(
+            f"{setup.name} has no model {alias}, and ModelHarbor has none of that name. "
+            f"`modelknots models {setup.name}` lists both"
+        )
+    if len(set(names)) > 1:
+        raise Problem(
+            f"name {alias} alone, because it has to be copied to the SSD first, and a run cannot "
+            "do that beside other models yet"
+        )
+    loan = library.for_test(alias)
+    harbor.get_ready_to_change()
+    return names, loan
 
 
 def _idle_host(berth: Berth) -> HostCheck | None:
@@ -377,7 +433,8 @@ def _list_library(library: Library) -> None:
 
     others = list(library.others)
     if library.unsuited:
-        others.append((f"{library.unsuited} more", f"not known to work with {library.engine_type}"))
+        count = len(library.unsuited)
+        others.append((f"{count} more", f"not known to work with {library.engine_type}"))
     if others:
         print("\nModelHarbor also has")
         width = max(len(name) for name, _ in others)
@@ -385,9 +442,15 @@ def _list_library(library: Library) -> None:
             print(f"  {name:{width}}  {reason}")
 
 
-def _say_which_are_known(began: Catalog, choices: Sequence[Choice]) -> None:
+def _say_which_are_known(began: Catalog, choices: Sequence[Choice], loan: Loan | None) -> None:
     """While the user can still do something about it."""
-    why = {choice.model: began.artifact(choice.model, began).unknown_because for choice in choices}
+
+    def known(choice: Choice) -> Artifact:
+        if loan and loan.model.artifact in began.artifacts:
+            return began.artifacts[loan.model.artifact]
+        return began.artifact(choice.model, began)
+
+    why = {choice.model: known(choice).unknown_because for choice in choices}
     gaps = {model: reason for model, reason in why.items() if reason}
     if began.problem:
         print(f"Artifacts unknown: {began.problem}")

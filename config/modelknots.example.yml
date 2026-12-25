@@ -30,8 +30,11 @@ providers:
     address: http://127.0.0.1:8080
 
 # Optional. With ModelHarbor's address, each result also names the model's alias, source repository,
-# exact revision, quantization and format. ModelKnots only reads there. If it cannot tell which of
-# ModelHarbor's engines a provider is, it says so, and you add for example this to the provider:
+# exact revision, quantization and format, and a run can have ModelHarbor copy a model to the SSD for
+# its test. Only that changes anything there. key_env names the variable with its admin token, if it
+# has one. If ModelKnots cannot tell which of ModelHarbor's engines a provider is, it says so, and you
+# add for example this to the provider:
 #     modelharbor_engine: studio/omlx
 # modelharbor:
 #   address: http://ai-01.example.lan:8765
+#   key_env: MODELKNOTS_MODELHARBOR_TOKEN

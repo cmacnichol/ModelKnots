@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. It works through oMLX and through the `llama-server` of llama.cpp. It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor, and with one model file under several names on a real `llama-server` (b10099). Everything else, such as the presets of oMLX and the memory a model uses, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, a model that is not on the SSD can be copied there for its test, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. It works through oMLX and through the `llama-server` of llama.cpp. It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor, and with one model file under several names on a real `llama-server` (b10099). Everything else, such as the presets of oMLX, the memory a model uses and copying a model for its test, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -42,9 +42,10 @@ ModelHarbor is optional. If you use it, add its address on the same level as `pr
 ```yaml
 modelharbor:
   address: http://ai-01.example.lan:8765
+  key_env: MODELKNOTS_MODELHARBOR_TOKEN
 ```
 
-[The artifact](#the-artifact) says what it adds.
+`key_env` names the variable with ModelHarbor's admin token. It is only needed for [copying a model for its test](#a-model-that-is-not-on-the-ssd), and only when ModelHarbor has such a token. [The artifact](#the-artifact) says what the address alone adds.
 
 [Berth](https://github.com/cmacnichol/Berth) is optional too. An engine reports only itself, while Berth knows what is loaded in every engine it uses on the same host. Add it to the provider that is on its host:
 
@@ -135,7 +136,7 @@ ModelHarbor also has
   12 more               not known to work with omlx
 ```
 
-These are ModelHarbor's names (aliases), with the size and the tier a copy would come from. The room is what ModelHarbor would still use: up to the high-water mark of the tier's budget, and no more than the disk has free. A draft model that is copied along needs room too. **A run cannot copy them yet**: that is the next part of [step 2](HANDOFF.md#step-2-choosing-models-through-modelharbor).
+These are ModelHarbor's names (aliases), with the size and the tier a copy would come from. The room is what ModelHarbor would still use: up to the high-water mark of the tier's budget, and no more than the disk has free. A draft model that is copied along needs room too. [A run can have one of them copied](#a-model-that-is-not-on-the-ssd).
 
 "ModelHarbor also has" names the models that could not be copied or tested, with the reason. When an older revision of a model is on the SSD, a copy would replace it for good, so such a model is one of them. Whether a model works with the engine is what ModelHarbor says about it.
 
@@ -171,6 +172,7 @@ What can happen during a run:
 | A model cannot be loaded or fails | The error is stored and the run goes on |
 | The provider does not answer | ModelKnots waits up to 1 minute for it before each test, then stores that test as failed |
 | A load or an answer takes longer than 10 minutes | It is stopped and stored as failed, and the run goes on |
+| A model has to be copied to the SSD first, and that does not work | The test is skipped and the reason stored. See [below](#a-model-that-is-not-on-the-ssd) |
 | You press Ctrl+C | The finished tests stay and everything is unloaded. The test in progress is stored as failed, those after it as skipped |
 | A client still uses a model at the end | ModelKnots waits up to 5 minutes, then leaves that model loaded and says so |
 
@@ -282,11 +284,48 @@ Do not test an engine that Berth itself uses: Berth unloads every model there th
 
 When Berth does not answer, the run goes on. The output and the result then say "not checked" and why. **None of this changes whether a sample is valid**, because that goes by the provider alone. When there were requests after a test, look at its samples with care, and test again if they are far apart.
 
+### A model that is not on the SSD
+
+Name it as ModelHarbor does, which is the alias that `modelknots models` lists under "ModelHarbor can copy to". ModelHarbor then copies it to the SSD for its test and takes it off again:
+
+```powershell
+uv run modelknots run studio glm-5-4bit --prompt prompts/three-men-in-a-boat.txt
+```
+
+A name that the engine lists always means that model. A run without names tests what is on the SSD and copies nothing. Before you agree to the run, it says what will happen:
+
+```text
+Copies    glm-5-4bit, 132.0 GB, from nas to ssd, which has room for 250.0 GB
+          Its assigned tier in ModelHarbor is nas. For the time of the test it is ssd
+          Afterwards it is nas again, and ModelHarbor takes the model off ssd
+```
+
+**ModelKnots touches no files.** It changes the model's assigned tier, and ModelHarbor copies and removes files by its own rules. The run goes like this:
+
+1. Everything is unloaded, so that the copy slows down no test and oMLX can look for the new model.
+2. ModelKnots stores the tier the model had, then asks ModelHarbor to assign it to the serving tier.
+3. The test begins once the copy is verified and the engine lists the model. Its origin is `copied`.
+4. The model gets its old tier back, also when the test failed or was skipped, or when you press Ctrl+C. The run ends when the copy is off the SSD.
+
+| | |
+|---|---|
+| The copy takes long | ModelKnots waits as long as it makes progress |
+| ModelHarbor holds it back, wants your approval or has no agent for it | ModelKnots waits up to 5 minutes, then withdraws the request and skips the test with ModelHarbor's reason |
+| A copy fails | The test is skipped with ModelHarbor's reason. ModelHarbor does not try such a copy again until you have it retry the job, so do that before you test the model again |
+| You assign the model to another tier during the run | Your choice stays |
+| The model was on the SSD already, or got there before you agreed to the run | It stays there |
+| ModelHarbor wants its admin token | Put it in an environment variable and name that as `key_env`, see [Setting up](#setting-up). The token goes only with the requests that change something |
+| Something is not as before at the end | The run ends with a `note:` that says what, and what to do |
+
+**If ModelKnots is killed or the computer goes off during the run, the model stays assigned to the SSD.** Assign it to its old tier in ModelHarbor then. The table `copy` in the results file has the tier in `tier_before`. Cleaning up after that is [issue 18](https://github.com/cmacnichol/ModelKnots/issues/18).
+
+For now, such a model is tested alone and with its default preset. It needs an assigned tier in ModelHarbor, and nothing that is copied along, such as a draft model. A model that ModelHarbor counts as in use even when it is not loaded, such as one that a workload of Berth names, is refused, because its copy would stay on the SSD. The other cases are [planned](HANDOFF.md#step-2-choosing-models-through-modelharbor).
+
 ### The artifact
 
-An engine knows a model only by a name, and that stays the same when the files behind it are updated. With ModelHarbor's address in the config file, ModelKnots looks up which artifact each model is and stores it with the test: alias, source repository, exact revision, quantization, format and origin. It stays there when ModelHarbor changes or is gone. ModelKnots only reads from ModelHarbor and sends it no key.
+An engine knows a model only by a name, and that stays the same when the files behind it are updated. With ModelHarbor's address in the config file, ModelKnots looks up which artifact each model is and stores it with the test: alias, source repository, exact revision, quantization, format and origin. It stays there when ModelHarbor changes or is gone. This only reads from ModelHarbor, and no key is sent.
 
-The origin is `local` when a verified copy of the model was on ModelHarbor's serving tier when the run began. Otherwise it is unknown.
+The origin is `local` when a verified copy of the model was on ModelHarbor's serving tier when the run began, and `copied` when the run [had it copied there](#a-model-that-is-not-on-the-ssd). Otherwise it is unknown.
 
 What ModelHarbor cannot tell is stored as unknown with the reason, and the run goes on:
 

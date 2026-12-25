@@ -7,7 +7,7 @@ from statistics import median
 from modelknots.berth import LOADED, HostCheck, OtherModel
 from modelknots.comparing import MEASURES, Measure, values
 from modelknots.judging import Sample, State
-from modelknots.modelharbor import Copyable
+from modelknots.modelharbor import Copyable, Loan, gb
 from modelknots.results import Load, StoredRun, StoredTest
 
 NOTHING = "-"
@@ -83,7 +83,22 @@ def memory_used(used: int | None) -> str:
 
 def size(count: int | None) -> str:
     """Of files, in bytes."""
-    return "size unknown" if count is None else f"{count / 1e9:,.1f} GB"
+    return "size unknown" if count is None else gb(count)
+
+
+def copy_for_test(loan: Loan) -> list[str]:
+    """What the user is asked to agree to when a model is copied for its test."""
+    model, tier = loan.model, loan.tier
+    if model.fits is None or loan.room is None:
+        room = ". Nobody can tell whether it fits"
+    else:
+        room = f", which has room for {gb(loan.room)}"
+    return [
+        f"{model.alias}, {size(model.bytes)}, from {model.source} to {tier}{room}",
+        f"Its assigned tier in ModelHarbor is {loan.tier_before}. For the time of the test it is "
+        f"{tier}",
+        f"Afterwards it is {loan.tier_before} again, and ModelHarbor takes the model off {tier}",
+    ]
 
 
 def copying(model: Copyable) -> str:

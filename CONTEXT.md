@@ -30,7 +30,7 @@ What the user wrote about a run, such as that the host was busy. It changes no v
 _Avoid_: "note" alone where one about the settings could be meant; comment, label
 
 **Test**:
-One model with one preset in a run, with the configuration it had at that moment. A test is **failed** when it ended with an error or never came to an end, and **skipped** when it did not load the model, because the provider stayed in use, ModelHarbor did not get to a pending refresh or the run was interrupted before it. Otherwise it is **tested**, whatever its samples are worth.
+One model with one preset in a run, with the configuration it had at that moment. A test is **failed** when it ended with an error or never came to an end, and **skipped** when it did not load the model, because the provider stayed in use, ModelHarbor did not get to a pending refresh or to a copy for the test, or the run was interrupted before it. Otherwise it is **tested**, whatever its samples are worth.
 _Avoid_: "run" for this
 
 **Configuration**:
@@ -52,6 +52,10 @@ _Avoid_: warm-up
 **Host check**:
 What Berth knew to be loaded on the provider's host, and the requests for it, right before a test loads its model for the first answer or after its last sample. It is **not checked** when Berth gave no usable answer. Without Berth there is none. It does not decide whether a sample is valid.
 _Avoid_: "host" alone for this; in a configuration that is the chip and memory
+
+**Copy for a test**:
+A model that ModelHarbor brings to the serving tier because a run asked for it, and takes off again after its test. For that time the serving tier is the model's assigned tier, and then the one it had before is again. A model that was on the serving tier already never is one.
+_Avoid_: download, temporary copy
 
 **Refresh**:
 ModelHarbor having an engine look for new models after files on the serving tier changed. It unloads everything, so no load begins while one is pending.

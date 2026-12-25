@@ -1,14 +1,16 @@
-"""A ModelHarbor without files: the endpoints ModelKnots reads, answering as the source of c0ced68
-does. Tests change what it knows and how it behaves."""
+"""A ModelHarbor without files: the endpoints ModelKnots uses, answering as the source of c0ced68
+and, for moves and jobs, of 75c9978 does. Tests change what it knows and how it behaves."""
 
 import json
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
+from fake_omlx import FakeOmlx
+from fake_omlx import Model as OmlxModel
 from serving import serving
 
 SSD, NAS = "ssd", "nas"
@@ -33,6 +35,16 @@ class Artifact:
     needs: list[str] = field(default_factory=list)
     """The labels of what is copied along, such as its draft model."""
     removed: str | None = None
+    assigned: str | None = None
+    """The tier it is assigned to. None when ModelHarbor places it by itself."""
+    superseded_by: str | None = None
+    used_by: tuple[str, str] | None = None
+    """What keeps it in use, as its kind and name, such as a workload of a front door."""
+
+    @property
+    def name(self) -> str:
+        """What the engine calls it."""
+        return self.repo.rpartition("/")[2]
 
     @property
     def label(self) -> str:
@@ -55,6 +67,11 @@ class Artifact:
             "model_type": self.model_type,
             "dependencies": self.needs,
             "removed": self.removed,
+            "assigned_tier": self.assigned,
+            "superseded_by": self.superseded_by,
+            "in_use": (
+                [{"kind": self.used_by[0], "name": self.used_by[1]}] if self.used_by else []
+            ),
             "engine_support": [
                 {"type": name, "state": state, "last_seen": None, "works": False}
                 for name, state in (types | self.support).items()
@@ -102,6 +119,67 @@ class Engine:
 
 
 @dataclass
+class Move:
+    """What someone asked for."""
+
+    id: int
+    artifact: Artifact
+    tier: str
+    note: str | None
+    state: str = "pending"
+    detail: str | None = None
+
+    def listed(self) -> dict[str, Any]:
+        waits = "waits for the user's approval"
+        return {
+            "id": self.id,
+            "artifact": self.artifact.label,
+            "artifact_id": self.artifact.id,
+            "tier": self.tier,
+            "source": "api",
+            "assign": True,
+            "remove_hotter": False,
+            "state": self.state,
+            "note": self.note,
+            "detail": self.detail,
+            "phase": self.state,
+            "reason": waits if self.state == "pending" else self.detail,
+            "progress": None,
+        }
+
+
+@dataclass
+class Job:
+    id: int
+    op: str
+    artifact: Artifact
+    tier: str
+    state: str = "queued"
+    done: int = 0
+    """How much of the work, in steps."""
+    detail: str | None = None
+    waits_for: str | None = None
+
+    def listed(self, steps: int) -> dict[str, Any]:
+        total = self.artifact.bytes or 0
+        return {
+            "id": self.id,
+            "op": self.op,
+            "artifact": self.artifact.label,
+            "artifact_id": self.artifact.id,
+            "tier": self.tier,
+            "source_tier": NAS if self.op == "copy" else None,
+            "state": self.state,
+            "rule": "pinned" if self.op == "copy" else "policy",
+            "reason": f"assigned to {self.artifact.assigned}",
+            "detail": self.detail,
+            "bytes_total": total,
+            "bytes_done": total * self.done // steps,
+            "waits_for": self.waits_for,
+        }
+
+
+@dataclass
 class FakeModelHarbor:
     engines: list[Engine] = field(default_factory=list)
     artifacts: list[Artifact] = field(default_factory=list)
@@ -113,6 +191,35 @@ class FakeModelHarbor:
     free: int | None = None
     """On the disk of the serving tier, as an agent reports it."""
     free_is_old: bool = False
+    omlx: FakeOmlx | None = None
+    """What its agent watches. A pending refresh takes place while nothing is loaded there."""
+    lists_new: bool = True
+    """Off when that oMLX does not notice new files even then."""
+    token: str | None = None
+    """Its admin token. Everything but reading needs it."""
+    mode: str = "auto"
+    """What it does with a request: `auto`, `propose` for one the user has to approve, or `off`."""
+    moves: list[Move] = field(default_factory=list)
+    jobs: list[Job] = field(default_factory=list)
+    steps: int = 3
+    """How many passes a transfer takes. It makes one whenever someone asks for its jobs."""
+    blocks: dict[str, str] = field(default_factory=dict)
+    """Why it does not begin to `copy` or `remove`."""
+    fails: dict[str, str] = field(default_factory=dict)
+    """Why the job to `copy` or `remove` fails."""
+    no_agent: str | None = None
+    holds: str | None = None
+    """Why it does not hand out a job that it has queued."""
+    others_first: int = 0
+    """How many passes the transfers of other models take before it begins a new one."""
+    is_busy_itself: bool = False
+    """Whether it does those transfers with its own agent. Until they end it makes no new jobs."""
+    stuck: bool = False
+    """Its running jobs do not get any further."""
+    asked: list[dict[str, Any]] = field(default_factory=list)
+    """The body of every request for a move."""
+    log: list[str] = field(default_factory=list)
+    """What it did with files and assignments, in order."""
     answers: tuple[int, bytes, dict[str, str]] | None = None
     """The status, body and headers it gives to every request instead of its own answers."""
     hangs: threading.Event | None = None
@@ -142,9 +249,11 @@ class FakeModelHarbor:
         self.headers.append({name.lower(): value for name, value in request.headers.items()})
         if self.on_request:
             self.on_request(request.path)
+        length = int(request.headers.get("Content-Length") or 0)
+        sent = json.loads(request.rfile.read(length)) if length else {}
         if self.hangs:
             self.hangs.wait()
-        status, body, headers = self.answers or self._own_answer(request)
+        status, body, headers = self.answers or self._own_answer(request, sent)
         request.send_response(status)
         for name, value in headers.items():
             request.send_header(name, value)
@@ -152,7 +261,15 @@ class FakeModelHarbor:
         request.end_headers()
         request.wfile.write(body)
 
-    def _own_answer(self, request: BaseHTTPRequestHandler) -> tuple[int, bytes, dict[str, str]]:
+    def _own_answer(
+        self, request: BaseHTTPRequestHandler, sent: dict[str, Any]
+    ) -> tuple[int, bytes, dict[str, str]]:
+        path = request.path.partition("?")[0]
+        if request.command != "GET":
+            status, answer = self._change(request, path, sent)
+            return status, json.dumps(answer).encode(), {"Content-Type": "application/json"}
+        if path == "/api/engines":
+            self._refresh()
         known: dict[tuple[str, str], Any] = {
             ("GET", "/api/engines"): {
                 "hosts": [
@@ -163,14 +280,27 @@ class FakeModelHarbor:
                 "engine_interval_s": 15.0,
                 "stale_after_s": 45.0,
             },
+            ("GET", "/api/jobs"): {
+                "jobs": [job.listed(self.steps) for job in reversed(self._all_jobs())],
+                "waiting": self._waiting(),
+                "warnings": [],
+                "local_agent": None,
+            },
+            **{
+                ("GET", f"/api/moves/{move.id}"): move.listed() for move in self.moves
+            },
+            ("GET", "/api/moves"): [move.listed() for move in reversed(self.moves)],
             ("GET", "/api/catalog/artifacts"): [each.listed() for each in self.artifacts],
             ("GET", "/api/tiers"): [
                 {"id": number, "name": name, "level": number, "role": role} | self._space(name)
                 for number, (name, role) in enumerate(self.roles.items(), 1)
             ],
         }
-        found = known.get((request.command, request.path))
+        found = known.get((request.command, path))
         body = json.dumps({"detail": "Not Found"} if found is None else found).encode()
+        if path == "/api/jobs":
+            # Afterwards, so whoever asks right after a request does not find a job for it yet.
+            self._work()
         return 404 if found is None else 200, body, {"Content-Type": "application/json"}
 
     def _space(self, tier: str) -> dict[str, Any]:
@@ -183,3 +313,148 @@ class FakeModelHarbor:
             "reported_free": self.free if is_serving else None,
             "space_stale": self.free_is_old,
         }
+
+    @property
+    def serving(self) -> str:
+        return next((tier for tier, role in self.roles.items() if role == "serving"), "")
+
+    def _change(
+        self, request: BaseHTTPRequestHandler, path: str, sent: dict[str, Any]
+    ) -> tuple[int, Any]:
+        if self.token and request.headers.get("Authorization") != f"Bearer {self.token}":
+            return 401, {"detail": "this needs the admin token"}
+        if path == "/api/moves":
+            self.asked.append(sent)
+            return self._ask(sent)
+        for move in self.moves:
+            if path == f"/api/moves/{move.id}/cancel":
+                if move.state != "pending":
+                    return 409, {"detail": f"a {move.state} request cannot be cancelled"}
+                move.state, move.detail = "cancelled", "cancelled by the user"
+                return 200, move.listed()
+        return 404, {"detail": "Not Found"}
+
+    def _ask(self, sent: dict[str, Any]) -> tuple[int, Any]:
+        """It does not check whether it knows the fields, so tests look at them."""
+        if self.mode == "off":
+            return 403, {"detail": "move requests from api are turned off in Settings"}
+        [artifact] = [each for each in self.artifacts if each.id == sent["artifact"]]
+        if artifact.superseded:
+            return 409, {"detail": f"{artifact.label} is superseded by a newer revision"}
+        if artifact.assigned == sent["tier"]:
+            return 409, {"detail": f"{artifact.alias} is already assigned to {sent['tier']}"}
+        assert sent["assign"] is True and sent["tier"] in self.roles
+        move = Move(len(self.moves) + 1, artifact, sent["tier"], sent.get("note"))
+        self.moves.append(move)
+        if self.mode == "auto":
+            self.approve(move)
+        return 201, move.listed()
+
+    def approve(self, move: Move) -> None:
+        move.artifact.assigned = move.tier
+        move.state, move.detail = "done", f"assigned to {move.tier}"
+        self.log.append(f"assign {move.artifact.alias} to {move.tier}")
+
+    def update(self, artifact: Artifact) -> Artifact:
+        """A newer revision takes its place, with the same assignment."""
+        newer = replace(artifact, id=max(each.id for each in self.artifacts) + 1,
+                        revision="fedcba9876543210" * 2 + "fedcba98", copies={NAS: "verified"})
+        self.artifacts.append(newer)
+        artifact.superseded, artifact.superseded_by = True, newer.label
+        return newer
+
+    def _wanted(self) -> Iterator[tuple[str, Artifact]]:
+        for artifact in self.artifacts:
+            on_serving = artifact.copies.get(self.serving)
+            if artifact.superseded or artifact.assigned is None:
+                continue
+            if artifact.assigned == self.serving:
+                if on_serving != "verified":
+                    yield "copy", artifact
+            elif on_serving and artifact.copies.get(artifact.assigned) == "verified":
+                yield "remove", artifact
+
+    def _blocked(self, op: str, artifact: Artifact) -> str | None:
+        if reason := self.blocks.get(op):
+            return reason
+        models = self.omlx.models if self.omlx and op == "remove" else []
+        is_loaded = any(model.id == artifact.name and model.loaded for model in models)
+        return "in use: loaded in omlx" if is_loaded else None
+
+    def _waiting(self) -> list[dict[str, Any]]:
+        return [
+            {"op": op, "artifact": artifact.label, "tier": self.serving, "reason": reason}
+            for op, artifact in self._wanted()
+            if (reason := self._blocked(op, artifact))
+        ]
+
+    def _all_jobs(self) -> list[Job]:
+        if not self.others_first:
+            return self.jobs
+        other = Artifact(99, "another", "someone/another", None, bytes=1_000)
+        done = self.steps - self.others_first
+        return [Job(99, "copy", other, NAS, "running", done), *self.jobs]
+
+    def _work(self) -> None:
+        """One pass. A running job goes on whether or not it is still wanted, as in the real one."""
+        wanted = list(self._wanted())
+        self.others_first = max(self.others_first - 1, 0)
+        if self.others_first and self.is_busy_itself:
+            return
+        for job in self.jobs:
+            if job.state == "queued" and (job.op, job.artifact) not in wanted:
+                job.state, job.detail = "cancelled", "no longer needed, or blocked by a guard"
+            elif job.state == "queued":
+                job.waits_for, job.detail = self.no_agent, self.holds
+                if not (self.no_agent or self.holds or self.others_first):
+                    self._begin(job)
+            elif job.state == "running" and not self.stuck:
+                self._go_on(job)
+        for op, artifact in wanted:
+            before = [job for job in self.jobs if job.artifact is artifact]
+            is_running = any(job.state == "running" for job in before)
+            last = [job.state for job in before if job.op == op][-1:]
+            # The user has a failed one tried again, nobody else.
+            if not (is_running or last in (["queued"], ["failed"]) or self._blocked(op, artifact)):
+                self.jobs.append(Job(len(self.jobs) + 1, op, artifact, self.serving))
+
+    def _begin(self, job: Job) -> None:
+        job.state, job.detail = "running", None
+        self.log.append(f"begin to {job.op} {job.artifact.alias}")
+        if job.op == "copy":
+            job.artifact.copies[job.tier] = "transferring"
+
+    def _go_on(self, job: Job) -> None:
+        job.done += 1
+        if job.op in self.fails:
+            job.state, job.detail = "failed", self.fails[job.op]
+            if job.op == "copy":
+                del job.artifact.copies[job.tier]
+        elif job.done >= self.steps:
+            job.state = "done"
+            if job.op == "copy":
+                job.artifact.copies[job.tier] = "verified"
+            else:
+                del job.artifact.copies[job.tier]
+            self.log.append(f"{job.op} {job.artifact.alias}")
+            for engine in self.engines:
+                engine.awaits_refresh = True
+
+    def _refresh(self) -> None:
+        """Only while nothing is loaded. Then oMLX lists what is on the serving tier."""
+        omlx, engine = self.omlx, self.engines[0] if self.engines else None
+        if not omlx or not engine or not engine.awaits_refresh:
+            return
+        if any(model.loaded or model.loading or model.running for model in omlx.models):
+            return
+        engine.awaits_refresh = False
+        self.log.append("refresh")
+        listed = {name for name, _ in engine.models}
+        for artifact in self.artifacts:
+            is_there = artifact.copies.get(self.serving) == "verified"
+            if is_there and artifact.name not in listed and self.lists_new:
+                omlx.models.append(OmlxModel(artifact.name))
+                engine.models.append((artifact.name, artifact.id))
+            if not is_there and (artifact.name, artifact.id) in engine.models:
+                omlx.models = [model for model in omlx.models if model.id != artifact.name]
+                engine.models.remove((artifact.name, artifact.id))

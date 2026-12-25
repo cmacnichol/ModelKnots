@@ -85,6 +85,7 @@ ONE = "providers: [{name: a, type: omlx, address: 'http://h'}]\n"
         f"modelharbor_engine: {SECRET}}}]",
         f"{ONE}modelharbor: {{address: 'http://u:{SECRET}@h'}}\n",
         f"{ONE}modelharbor: {{address: 'http://h', token: {SECRET}}}\n",
+        f"{ONE}modelharbor: {{address: 'http://h', key_env: {SECRET}}}\n",
     ],
 )
 def test_a_key_written_into_the_config_file_is_refused_and_not_printed(run, config):
@@ -177,7 +178,7 @@ def test_a_line_break_after_the_key_does_not_matter(run, omlx, studio, monkeypat
         (f"{ONE}modelharbor:", "address"),
         (f"{ONE}modelharbor: http://h:8765", "address"),
         (f"{ONE}modelharbor: {{address: 'h:8765'}}", "address"),
-        (f"{ONE}modelharbor: {{address: 'http://h', key_env: MY_KEY}}", "key_env"),
+        (f"{ONE}modelharbor: {{address: 'http://h', key_env: my-key}}", "key_env"),
         (f"{ONE}modelharbour: {{address: 'http://h'}}", "modelharbour"),
     ],
 )

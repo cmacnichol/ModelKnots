@@ -15,13 +15,13 @@ from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration
 from modelknots.judging import Sample, State, Verdict, for_median, together
-from modelknots.modelharbor import Artifact, Origin
+from modelknots.modelharbor import Artifact, Loan, Origin
 from modelknots.problems import Problem
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
 
 DEFAULT_PATH = Path("data/modelknots.db")
-LAYOUT = 8
+LAYOUT = 9
 """Kept in the file as `user_version`. Raise it with every change of the tables, and add the way
 from the one before to `CHANGES`."""
 TABLES = f"""
@@ -91,6 +91,19 @@ CREATE TABLE sample (
     load_within INTEGER NOT NULL DEFAULT 0,
     load_bytes_per_s REAL
 );
+CREATE TABLE copy (
+    id INTEGER PRIMARY KEY,
+    test_id INTEGER NOT NULL REFERENCES test (id),
+    modelharbor TEXT NOT NULL,
+    artifact INTEGER NOT NULL,
+    alias TEXT NOT NULL,
+    bytes INTEGER,
+    tier TEXT NOT NULL,
+    tier_before TEXT NOT NULL,
+    asked TEXT NOT NULL,
+    put_back TEXT,
+    taken_off TEXT
+);
 PRAGMA user_version = {LAYOUT};
 COMMIT;
 """
@@ -104,7 +117,10 @@ had for the SSD. The speed of a load and the fingerprint are there for queries: 
 calculates them again. `host_before` and `host_after` are what Berth saw on the host, as JSON. They
 are empty without a Berth, and `problem` in them says why nothing could be checked.
 `memory_used_bytes` is what the engine measured for the model after its load, so without the memory
-that a long prompt takes besides. `note` is what the user wrote about the run."""
+that a long prompt takes besides. `note` is what the user wrote about the run. A `copy` is stored
+before ModelHarbor, at the address in `modelharbor`, is asked to make it. Until `put_back`, when its
+assigned tier needed no restoring any more, the model may still be assigned to `tier` instead of
+`tier_before`. Until `taken_off`, it may still be on `tier`."""
 CHANGES = {
     1: (
         "ALTER TABLE sample RENAME TO old_sample",
@@ -191,6 +207,23 @@ CHANGES = {
     7: (
         "ALTER TABLE run ADD COLUMN note TEXT",
         "ALTER TABLE test ADD COLUMN memory_used_bytes INTEGER",
+    ),
+    8: (
+        """
+        CREATE TABLE copy (
+            id INTEGER PRIMARY KEY,
+            test_id INTEGER NOT NULL REFERENCES test (id),
+            modelharbor TEXT NOT NULL,
+            artifact INTEGER NOT NULL,
+            alias TEXT NOT NULL,
+            bytes INTEGER,
+            tier TEXT NOT NULL,
+            tier_before TEXT NOT NULL,
+            asked TEXT NOT NULL,
+            put_back TEXT,
+            taken_off TEXT
+        )
+        """,
     ),
 }
 """What turns a file with this layout into one with the next. These stay as they are when `TABLES`
@@ -393,6 +426,30 @@ class Results:
             started=_now(),
             was_loaded=was_loaded,
         )
+
+    def set_model(self, test: int, model: str) -> None:
+        """What the engine calls it, once it knows it."""
+        self._db.execute("UPDATE test SET model = ? WHERE id = ?", (model, test))
+
+    def start_copy(self, test: int, modelharbor: str, loan: Loan) -> int:
+        """Before ModelHarbor is asked, so that it can be undone whatever happens."""
+        return self._insert(
+            "copy",
+            test_id=test,
+            modelharbor=modelharbor,
+            artifact=loan.model.artifact,
+            alias=loan.model.alias,
+            bytes=loan.model.bytes,
+            tier=loan.tier,
+            tier_before=loan.tier_before,
+            asked=_now(),
+        )
+
+    def set_put_back(self, copy: int) -> None:
+        self._db.execute("UPDATE copy SET put_back = ? WHERE id = ?", (_now(), copy))
+
+    def set_taken_off(self, copy: int) -> None:
+        self._db.execute("UPDATE copy SET taken_off = ? WHERE id = ?", (_now(), copy))
 
     def set_artifact(self, test: int, artifact: Artifact) -> None:
         self._db.execute(

@@ -36,12 +36,23 @@ def choose(snapshot: Snapshot, names: Sequence[str], provider: str) -> tuple[Cho
     return choices
 
 
+def is_listed(snapshot: Snapshot, name: str) -> bool:
+    """Whether it names a model that the provider has."""
+    return _model(snapshot, name) is not None
+
+
 def _named(snapshot: Snapshot, name: str, provider: str) -> Choice:
+    if model := _model(snapshot, name):
+        return _checked(model, name.removeprefix(model.id).removeprefix(":") or DEFAULT)
+    raise Problem(f"{provider} has no model {name}. `modelknots models {provider}` lists them")
+
+
+def _model(snapshot: Snapshot, name: str) -> Model | None:
     """A model's name, or that with a colon and a preset. Both parts may hold colons themselves."""
     for model in sorted(snapshot.models, key=lambda model: len(model.id), reverse=True):
         if name == model.id or name.startswith(f"{model.id}:"):
-            return _checked(model, name.removeprefix(model.id).removeprefix(":") or DEFAULT)
-    raise Problem(f"{provider} has no model {name}. `modelknots models {provider}` lists them")
+            return model
+    return None
 
 
 def _checked(model: Model, preset: str) -> Choice:

@@ -1,7 +1,7 @@
 """Talking to a service over HTTP, with errors the user can act on."""
 
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from ssl import SSLContext
 from typing import Any
@@ -19,15 +19,27 @@ STEP_S = 0.2
 """How long ModelKnots may take to notice Ctrl+C."""
 
 
+class Refused(Problem):
+    """The service answered, and did not do what it was asked."""
+
+
 class Api:
     def __init__(
-        self, name: str, address: str, *, key: str | None = None, refused: str, unclear: str
+        self,
+        name: str,
+        address: str,
+        *,
+        key: str | None = None,
+        refused: str,
+        unclear: str,
+        locked: Collection[int] = (401, 403),
     ) -> None:
-        """`refused` is what to say when it does not let ModelKnots in, and `unclear` what to check
-        when its answers are not as expected."""
+        """`refused` is what to say when it does not let ModelKnots in, which it does with a status
+        in `locked`, and `unclear` what to check when its answers are not as expected."""
         self._who = f"{name} at {address}"
         self._refused = refused
         self._unclear = unclear
+        self._locked = locked
         self._key = key
         self._limit = _Limit()
         network = _Network(self._limit)
@@ -69,6 +81,24 @@ class Api:
             answer = self._anew.post(path, json=body)
         self._check(answer, path, ok)
         return _message(answer)
+
+    def ask[T](
+        self,
+        path: str,
+        body: dict[str, Any],
+        read: Callable[[Any], T],
+        *,
+        ok: tuple[int, ...] = (200,),
+        within_s: float = ANSWER_S,
+    ) -> T:
+        """For a command that is answered at once. What `read` makes of the JSON answer. Only after
+        a `Refused` it is certain that nothing was done."""
+        self._limit.begin(within_s)
+        with self._reaching():
+            answer = self._anew.post(path, json=body)
+        self._check(answer, path, ok)
+        with self.understanding(path):
+            return read(answer.json())
 
     @contextmanager
     def stream(
@@ -126,19 +156,21 @@ class Api:
         status = answer.status_code
         if status in ok:
             return
-        if status in (401, 403):
-            raise Problem(f"{self._who} {self._refused}")
+        if status in self._locked:
+            raise Refused(f"{self._who} {self._refused}")
         if status == 429:
             cause = ". Several wrong keys cause this" if self._key else ""
-            raise Problem(f"{self._who} asks to wait before trying again{cause}")
+            raise Refused(f"{self._who} asks to wait before trying again{cause}")
         if 300 <= status < 400:
             raise Problem(
                 f"{self._who} answered {path} by leading elsewhere (status {status}), "
                 "probably to a login"
             )
         if message := _message(answer):
-            raise self.failed(path, f"{message} (status {status})")
-        raise Problem(f"{self._who} answered {path} with status {status}")
+            problem = self.failed(path, f"{message} (status {status})")
+        else:
+            problem = Problem(f"{self._who} answered {path} with status {status}")
+        raise Refused(str(problem)) if 400 <= status < 500 else problem
 
 
 def message(body: Any) -> str:

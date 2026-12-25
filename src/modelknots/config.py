@@ -20,6 +20,7 @@ EXAMPLE = "config/modelknots.example.yml"
 REQUIRED = ("name", "type", "address")
 SETTINGS = (*REQUIRED, "key_env", "skip", "modelharbor_engine", "ssd_read_gb_per_s", "berth")
 OF_BERTH = ("address", "key_env")
+OF_MODELHARBOR = ("address", "key_env")
 FASTEST_SSD = 100
 """In GB per second. A higher number was meant in MB, and would leave every load unmarked."""
 
@@ -32,6 +33,16 @@ class BerthConfig:
 
     def key(self) -> str:
         return _key(self.key_env, "Berth")
+
+
+@dataclass(frozen=True)
+class ModelHarborConfig:
+    address: str
+    key_env: str | None
+    """The name of the environment variable that holds its admin token, if it has one."""
+
+    def key(self) -> str | None:
+        return None if self.key_env is None else _key(self.key_env, "ModelHarbor")
 
 
 @dataclass(frozen=True)
@@ -59,8 +70,7 @@ class ProviderConfig:
 class Config:
     where: str
     providers: tuple[ProviderConfig, ...]
-    modelharbor: str | None
-    """ModelHarbor's address, if the user has it."""
+    modelharbor: ModelHarborConfig | None
 
     def provider(self, name: str) -> ProviderConfig:
         for provider in self.providers:
@@ -153,10 +163,10 @@ def _check_key_env(entry: dict[str, Any], where: str) -> None:
                       "with an underscore, such as MODELKNOTS_KEY. The key goes in that variable")
 
 
-def _modelharbor(entry: Any, where: str) -> str:
-    _check(entry, where, ("address",), ("address",))
-    address: str = entry["address"]
-    return address.rstrip("/")
+def _modelharbor(entry: Any, where: str) -> ModelHarborConfig:
+    _check(entry, where, ("address",), OF_MODELHARBOR)
+    _check_key_env(entry, where)
+    return ModelHarborConfig(entry["address"].rstrip("/"), entry.get("key_env"))
 
 
 def _check(entry: Any, where: str, required: tuple[str, ...], known: tuple[str, ...]) -> None:
