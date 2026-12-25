@@ -243,9 +243,12 @@ class _TestInProgress:
         self.results.set_artifact(self.test_id, artifact)
         return artifact
 
-    def _check_host(self, moment: Moment) -> None:
-        if check := self.plan.check_host():
+    def _check_host(self, moment: Moment) -> float:
+        """Returns when it looked, because storing that can take minutes."""
+        check, looked = self.plan.check_host(), time.monotonic()
+        if check:
             self.results.set_host_check(self.test_id, moment, check)
+        return looked
 
     def _take_samples(self) -> None:
         for number in range(SAMPLES + 1):
@@ -268,8 +271,7 @@ class _TestInProgress:
         def begin() -> Snapshot:
             return self._begin() if attempt == 1 else self._empty()
 
-        self._check_host("before")
-        checked = time.monotonic()
+        checked = self._check_host("before")
         # Someone may have begun a load while the configuration was read.
         snapshot = begin()
         if time.monotonic() - checked > HOST_CHECK_IS_OLD_S:

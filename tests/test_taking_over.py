@@ -491,6 +491,30 @@ def test_a_run_that_writes_to_the_database_meanwhile_is_not_disturbed(
     assert past_run() == 5
 
 
+@only_in_postgresql
+def test_a_run_that_begins_meanwhile_gets_another_number(start, run, take_over, monkeypatch):
+    """Its number comes from the server before its row does."""
+    from modelknots.postgresql import PostgresStorage
+
+    past_run(provider="laptop")
+    some_of_everything()
+    number, found = PostgresStorage.number, []
+
+    def slowly(self, table):
+        got = number(self, table)
+        if table == "run" and not found:
+            found.append(take_over())
+        return got
+
+    monkeypatch.setattr(PostgresStorage, "number", slowly)
+
+    result = start()
+
+    assert found[0].under("Taken") == ["runs 1 to 3, as runs 2 to 4"]
+    assert result.code == 0 and result.err == "" and "Nothing can be stored" not in result.out
+    assert run("show", "5").out in result.out
+
+
 # When it breaks off
 
 

@@ -116,7 +116,7 @@ postgresql:
 
 All commands use the database from then on. `--results PATH` still chooses a file. ModelKnots makes its tables at the first run, in a schema of their own named `modelknots`, and a newer version brings them up to date. A chart program can read [the figures of each test](#figures-for-charts) there.
 
-An administrator of the server, such as `postgres`, can make both with `psql`:
+An administrator of the server, such as `postgres`, can make the user and the database with `psql`:
 
 ```sql
 CREATE ROLE modelknots LOGIN PASSWORD 'choose one';
@@ -295,7 +295,7 @@ When the wait is over, or you end it with Ctrl+C:
 
 `modelknots show` has what was stored until then, once the database is back. The next run finds out from ModelHarbor what became of a copied model.
 
-The run also stops when another ModelKnots used the interruption to see to its copied model as to [that of a stopped run](#a-model-that-is-not-on-the-ssd).
+The run also stops when another ModelKnots used the interruption to see to its copied model as to [that of a stopped run](#a-model-that-is-not-on-the-ssd), or to one of a stopped run that this run had found.
 
 ### A note about a run
 

@@ -344,6 +344,9 @@ class Results:
             brings=json.dumps([asdict(each) for each in loan.model.brings]),
         ))
         self._marks[copy] = set()
+        # The connection may have been lost with the answer to that. Who came in between found no
+        # request in ModelHarbor, and has forgotten the copy.
+        self._storage.check()
         return copy
 
     def set_copied(self, copy: int, copied: Copied) -> None:

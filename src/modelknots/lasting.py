@@ -4,10 +4,18 @@ so that it can still clean up and show it."""
 
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 
 from modelknots.problems import Problem
-from modelknots.storage import FileStorage, Row, Storage, StorageAway, StorageFailed
+from modelknots.storage import (
+    FileStorage,
+    NumberTaken,
+    Row,
+    Storage,
+    StorageAway,
+    StorageFailed,
+)
 from modelknots.tables import prepare
 
 AWAY_S = 300
@@ -68,7 +76,16 @@ class LastingStorage:
                     raise Problem(f"another window has the lock of run {run}")
             return run
 
-        run = self._try(store)
+        def store_with_another_number() -> int:
+            nonlocal number
+            while True:
+                try:
+                    return store()
+                except NumberTaken:
+                    # By a run of a file, which was just taken over.
+                    number = self._storage.number("run")
+
+        run = self._try(store_with_another_number)
         if self._memory:
             self._memory.insert("run", run, values)
         return run
@@ -103,6 +120,12 @@ class LastingStorage:
         except StorageFailed:
             if stops or not self._memory:
                 raise
+        except KeyboardInterrupt:
+            if self._memory and not self.failure:
+                # Nothing but the key has stopped it, and nobody would do it again.
+                with suppress(StorageFailed):
+                    self._try(store)
+            raise
 
     def execute(
         self, statement: str, values: Sequence[object] = (), *, stops: bool = True
@@ -121,6 +144,9 @@ class LastingStorage:
     def stay(self) -> None:
         """Notices when the storage has gone away, which ends the locks."""
         self._try(lambda: self._storage.execute("SELECT 1"))
+
+    def check(self) -> None:
+        self._try(lambda: self._check(self._storage))
 
     def close(self) -> None:
         self._storage.close()

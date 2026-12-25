@@ -9,7 +9,14 @@ from typing import Any
 
 from modelknots.config import PostgresConfig
 from modelknots.problems import Problem
-from modelknots.storage import Row, StorageAway, StorageFailed, TakenOver, insertion
+from modelknots.storage import (
+    NumberTaken,
+    Row,
+    StorageAway,
+    StorageFailed,
+    TakenOver,
+    insertion,
+)
 
 try:
     import psycopg
@@ -135,7 +142,7 @@ class PostgresStorage:
             # An earlier try has stored it, and only the answer got lost.
             [row] = self.execute(f"SELECT * FROM {table} WHERE id = ?", (number,))
             if any(row[name] != _value(value) for name, value in values.items()):
-                raise StorageFailed(self.where, f"it has another {table} with the number {number}")
+                raise NumberTaken(self.where, table, number)
         return number
 
     @contextmanager

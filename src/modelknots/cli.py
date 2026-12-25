@@ -284,7 +284,9 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
         print("Nothing was started.")
         return 1
 
-    # Again, since the user may have taken long to answer.
+    # Again, since the user may have taken long to answer, and the storage to come back.
+    if store:
+        store.stay()
     now = _idle_host(berth)
     if now and now.problem and host and not host.problem:
         _say_what_else_is_loaded(now, setup)

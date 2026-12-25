@@ -8,10 +8,12 @@ from dataclasses import replace
 import pytest
 from conftest import Result, to_layout
 from fake_berth import STATE, FakeBerth, Load
+from past import past_run
 from serving import NOBODY
 
 from modelknots import berth as berth_client
 from modelknots import measure
+from modelknots.results import Results
 
 QWEN, GEMMA = "Qwen3-30B-4bit", "Gemma-4"
 BERTH_KEY = "MODELKNOTS_TEST_BERTH_KEY"
@@ -57,6 +59,47 @@ def test_a_run_does_not_start_while_berth_has_requests(
     assert start.asked == 0
     assert omlx.chats == []
     assert "no results" in run("show").err
+
+
+def test_the_host_is_looked_at_again_when_storing_the_look_took_long(
+    start, run, berth, with_berth, monkeypatch
+):
+    """As when the database was away meanwhile."""
+    monkeypatch.setattr(measure, "HOST_CHECK_IS_OLD_S", 0.2)
+    berth.loads = [Load(PHI)]
+    store, stored = Results.set_host_check, []
+
+    def slowly(self, test, moment, check):
+        stored.append(moment)
+        store(self, test, moment, check)
+        if len(stored) == 1:
+            berth.loads = []
+            time.sleep(0.3)
+
+    monkeypatch.setattr(Results, "set_host_check", slowly)
+
+    assert start(config=with_berth).code == 0
+
+    assert stored == ["before", "before", "after"]
+    assert not any(PHI_LOADED in line for line in run("show").under("Others"))
+
+
+def test_a_run_does_not_start_when_they_came_while_the_results_were_away(
+    start, omlx, run, berth, with_berth, monkeypatch
+):
+    past_run()
+    stay = Results.stay
+
+    def slowly(self):
+        stay(self)
+        berth.loads = [Load(PHI, in_flight=1)]
+
+    monkeypatch.setattr(Results, "stay", slowly)
+
+    result = start(config=with_berth)
+
+    assert result.code == 1 and omlx.chats == []
+    assert f"waiting for {PHI}. Nothing was started" in result.err
 
 
 def test_a_run_does_not_start_when_they_came_during_the_question(

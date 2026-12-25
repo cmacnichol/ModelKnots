@@ -468,6 +468,55 @@ def test_the_run_stops_when_another_one_took_care_of_its_copy_meanwhile(
 
 
 @only_in_postgresql
+def test_the_run_stops_when_its_copy_was_forgotten_before_it_knew_of_it(
+    copy, harbor, glm, cable, moves
+):
+    """The other one finds no request in ModelHarbor, because there is none yet."""
+    lost = []
+
+    def lose(statement):
+        if statement.startswith("INSERT INTO copy (") and not lost:
+            lost.append(statement)
+            return ANSWER_LOST
+        if lost and len(lost) == 1 and statement.startswith("SELECT * FROM copy "):
+            lost.append(statement)
+            with on_the_server(DATABASE) as db:
+                db.execute("UPDATE copy SET forgotten = '2026-12-25T12:00:00+00:00'")
+        return None
+
+    cable.on_statement = lose
+
+    result = copy()
+
+    assert len(lost) == 2 and moves() == []
+    assert result.code == 1 and "another ModelKnots took run 1 for a stopped one" in result.err
+
+
+def test_the_end_of_a_test_is_stored_although_ctrl_c_came_right_then(start, stored, monkeypatch):
+    if SERVER:
+        from modelknots.postgresql import PostgresStorage as Kept
+    else:
+        Kept = storage.FileStorage
+    execute, pressed = Kept.execute, []
+
+    def press(self, statement, values=()):
+        if statement.startswith("UPDATE test SET ended") and self.where != ":memory:":
+            pressed.append(statement)
+            if len(pressed) == 1:
+                raise KeyboardInterrupt
+        return execute(self, statement, values)
+
+    monkeypatch.setattr(Kept, "execute", press)
+
+    result = start(models=(QWEN, GEMMA))
+
+    assert result.code == 1 and "Nothing can be stored" not in result.out
+    assert stored("SELECT ended IS NOT NULL, skip_reason IS NOT NULL FROM test ORDER BY id") == [
+        (1, 0), (1, 1)
+    ]
+
+
+@only_in_postgresql
 def test_the_lock_is_taken_again_while_a_model_is_copied(
     copy, glm, harbor, cable, when_it_says, tmp_path
 ):

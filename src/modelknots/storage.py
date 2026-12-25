@@ -37,6 +37,13 @@ class StorageAway(StorageFailed):
     """It may be back in a moment. Nobody can tell whether it still did what it was asked for."""
 
 
+class NumberTaken(StorageFailed):
+    """Something else got the number of a new row meanwhile."""
+
+    def __init__(self, what: str, table: str, number: int) -> None:
+        super().__init__(what, f"it has another {table} with the number {number}")
+
+
 class TakenOver(StorageFailed):
     """The storage is there, but the lock of a run ended meanwhile, and someone else had it."""
 
