@@ -102,6 +102,8 @@ class Model:
     """What it adds to the model memory in use."""
     profiles: dict[str, bool] = field(default_factory=dict)
     """The saved profiles by name, and whether each is exposed as a model."""
+    profile_settings: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """What is saved in a profile, by its name."""
     saved: Any = None
     """The settings someone saved for it. None when nobody ever did."""
     drafter_error: str | None = None
@@ -110,6 +112,8 @@ class Model:
     """The engine type it falls back to when it is loaded."""
     offload_forced: bool = False
     """It says that the model only fits with a part of it on the SSD."""
+    variant: str = ""
+    """The profile it was loaded with. The model list does not show it."""
 
     def listed(self) -> dict[str, Any]:
         entry: dict[str, Any] = {
@@ -143,7 +147,7 @@ class Model:
                 "api_name": name,
                 "expose_as_model": True,
                 "model_id": f"{self.id}:{name}",
-                "settings": {},
+                "settings": self.profile_settings.get(name, {}),
             }
             for name, exposed in self.profiles.items()
             if exposed
@@ -166,7 +170,10 @@ class FakeOmlx:
     on_request: Callable[[str], None] | None = None
     """Called with the path of every request, before it is answered."""
     load_s: float = 0
-    load_fails: tuple[int, str] | None = None
+    load_fails: dict[str, tuple[int, str]] = field(default_factory=dict)
+    """For a model, the status and message its load ends with."""
+    reports_loads_over_s: float = 1.0
+    """It says how long a load within a request took only when it took longer than this."""
     unload_s: float = 0
     """How long a model stays in memory after it was asked to go. It answers 202 at once."""
     lingering: int = 0
@@ -175,6 +182,8 @@ class FakeOmlx:
     """How long it reads the prompt. A keepalive goes out before."""
     writes_s: float = 0
     """How long it takes for all tokens after the first."""
+    token_s: float = 0
+    """How long it takes for each token."""
     prompt_tokens: int = 1_000
     separator: str = " "
     """What follows each token of the answer."""
@@ -210,6 +219,12 @@ class FakeOmlx:
     port: int = 0
     prompts: list[str] = field(default_factory=list)
     """What is in its prompt cache."""
+    loads: int = 0
+    """How many loads it has finished since it started."""
+    lock: Any = field(default_factory=threading.RLock)
+    """Held for a whole load. An unload waits for it, and then cuts off what the model answers."""
+    fallback: str | None = None
+    """The model that answers when it does not know the one in a request."""
 
     @property
     def address(self) -> str:
@@ -282,6 +297,8 @@ class FakeOmlx:
             return 200, json.dumps(
                 {"models": listed + ([MARKITDOWN] if self.markitdown else [])}
             ).encode()
+        if path == "/v1/models/status":
+            return 200, json.dumps({"load_time_observations": self.loads}).encode()
         if path == "/admin/api/activity":
             return 200, json.dumps({"active_models": self._activity()}).encode()
         if path == "/admin/api/global-settings":
@@ -395,17 +412,84 @@ class FakeOmlx:
         self.log.append(f"load {model.id} with {in_use}")
         if model.loaded:
             return 200, f"Already loaded: {model.id}"
+        with self.lock:
+            return (200, f"Loaded {model.id}") if model.loaded else self._bring_in(model, "")
+
+    def _bring_in(self, model: Model, variant: str) -> tuple[int, str]:
         model.loading = True
         if self.on_load:
             self.on_load()
         time.sleep(self.load_s)
         model.loading = False
-        if self.load_fails:
-            return self.load_fails
-        model.loaded = True
+        if model.id in self.load_fails:
+            return self.load_fails[model.id]
+        model.loaded, model.variant = True, variant
+        self.loads += 1
         return 200, f"Loaded {model.id}"
 
+    def someone_loads(self, name: str, load_s: float, answer_s: float = 0) -> None:
+        """Another client asks this model something, which has to be loaded for it."""
+        model = next(model for model in self.models if model.id == name)
+        began = threading.Event()
+
+        def go() -> None:
+            with self.lock:
+                model.loading = True
+                began.set()
+                time.sleep(load_s)
+                model.loading, model.loaded, model.variant = False, True, ""
+                self.loads += 1
+                model.running += 1
+            time.sleep(answer_s)
+            model.running -= 1
+
+        threading.Thread(target=go, daemon=True).start()
+        began.wait()
+
+    def someone_asks(self, name: str, after_s: float, answer_s: float) -> None:
+        """Another client asks a model that is loaded."""
+        model = next(model for model in self.models if model.id == name)
+
+        def go() -> None:
+            time.sleep(after_s)
+            model.running += 1
+            time.sleep(answer_s)
+            model.running -= 1
+
+        threading.Thread(target=go, daemon=True).start()
+
+    def _named(self, name: str) -> tuple[Model | None, str]:
+        """The model that a request means, and the profile if the name is an exposed one."""
+        for model in self.models:
+            if model.id == name:
+                return model, ""
+            for profile, exposed in model.profiles.items():
+                if exposed and name == f"{model.id}:{profile}":
+                    return model, profile
+        return next((model for model in self.models if model.id == self.fallback), None), ""
+
+    def _load_within(self, model: Model, variant: str) -> tuple[int, str, float]:
+        """What a request does first: it loads the model, or loads it again with other settings."""
+        if model.loaded and model.variant == variant:
+            return 200, "", 0
+        began = time.perf_counter()
+        with self.lock:
+            if model.loaded and model.running:
+                return 409, f"Model {model.id} is busy: cannot reload runtime settings variant", 0
+            pool = self._pool()
+            in_use = f"{pool['loaded_count']} loaded, {pool['current_model_memory']} bytes"
+            self.log.append(f"load {model.id} within a request with {in_use}")
+            model.loaded = False
+            status, message = self._bring_in(model, variant)
+        return status, message, time.perf_counter() - began
+
     def _unload(self, model: Model) -> tuple[int, str]:
+        if model.loading or not model.loaded:
+            return self._unload_now(model)
+        with self.lock:
+            return self._unload_now(model)
+
+    def _unload_now(self, model: Model) -> tuple[int, str]:
         self.log.append(f"unload {model.id}{' while it answers' if model.running else ''}")
         if self.on_unload:
             self.on_unload()
@@ -439,14 +523,25 @@ class FakeOmlx:
         number = len(self.chats)
         self.log.append(f"chat {sent['model']}")
         fails = self.chat_fails.get(number)
-        model = next(model for model in self.models if model.id == sent["model"])
-        if fails == "before" or request.headers.get("Authorization") != f"Bearer {self.key}":
-            body = b'{"error": {"message": "Prompt too long", "code": "context_length_exceeded"}}'
-            request.send_response(400)
+
+        def refuse(status: int, message: str) -> None:
+            body = json.dumps({"error": {"message": message}}).encode()
+            request.send_response(status)
             request.send_header("Content-Length", str(len(body)))
             request.end_headers()
             request.wfile.write(body)
-            return
+
+        if request.headers.get("Authorization") != f"Bearer {self.key}":
+            return refuse(401, "Invalid API key")
+        model, variant = self._named(sent["model"])
+        if model is None:
+            return refuse(404, f"Model '{sent['model']}' not found")
+        # Nothing of the answer is sent before the model is loaded.
+        status, message, loading_s = self._load_within(model, variant)
+        if status != 200:
+            return refuse(status, message)
+        if fails == "before":
+            return refuse(400, "Prompt too long")
         request.send_response(200)
         request.send_header("Content-Type", "text/event-stream")
         request.send_header("Connection", "close")
@@ -482,6 +577,7 @@ class FakeOmlx:
                     if self.on_chat:
                         self.on_chat(number)
                     time.sleep(self.writes_s)
+                time.sleep(self.token_s)
                 if fails and token == 1:
                     if fails == "during":
                         message = f"Metal ran out of memory\nfor Bearer {self.key}"
@@ -497,6 +593,8 @@ class FakeOmlx:
                 "time_to_first_token": round(first, self.digits),
                 "total_time": round(total, self.digits),
             } | self.figures
+            if loading_s > self.reports_loads_over_s:
+                usage["model_load_duration"] = round(loading_s, self.digits)
             # It takes a request out of the count before it says that the answer is complete.
             model.running -= 1
             counted = False

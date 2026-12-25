@@ -1,9 +1,11 @@
-"""One test: everything out of memory, the model loaded, a first answer and the measured samples."""
+"""One run. For each test: everything out of memory, the model loaded, a first answer and the
+measured samples."""
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from modelknots.choosing import Choice
 from modelknots.configuration import Configuration
 from modelknots.judging import (
     FIRST_ANSWER,
@@ -28,49 +30,72 @@ POLL_S = 0.5
 SETTLE_S = 0.5
 """How long a model may still be in use after its answer is complete."""
 UNLOAD_S = 120
-"""How long a model may take to leave memory."""
+"""How long the models may take to leave memory once nothing is in use."""
 ASK_AGAIN_S = 5
 """When to ask again for a model that is still there. Someone may have loaded it once more."""
 BUSY_S = 300
-"""How long to wait for a model that is answering a request, before a repetition and at the end."""
-TRIES = 3
-"""How often in a row the provider may fail while everything is being unloaded."""
+"""How long to wait for a model that is answering a request: before a test, before a repetition and
+at the end."""
+AWAY_S = 60
+"""How long to wait for a provider that does not answer, for example while it starts again."""
+
+
+type Say = Callable[[str], None]
 
 
 @dataclass(frozen=True)
 class Plan:
-    model: str
+    choices: tuple[Choice, ...]
     prompt: Prompt
     output_tokens: int
 
 
-@dataclass(frozen=True)
-class Outcome:
-    error: str | None
-    left_loaded: str | None
-    """What may still be in memory and why, when not everything could be unloaded at the end."""
+class _Skipped(Exception):
+    """The test did not load the model, for this reason."""
 
 
-def test(
-    provider: Provider, results: Results, test_id: int, plan: Plan, say: Callable[[str], None]
-) -> Outcome:
-    """Stores everything it measures as soon as it has it."""
-    error: str | None = "ModelKnots stopped unexpectedly"
-    left_loaded = None
+def carry_out(
+    provider: Provider, results: Results, run_id: int, plan: Plan, say: Say
+) -> str | None:
+    """Stores everything it measures as soon as it has it. Returns what may still be in memory and
+    why, when not everything could be unloaded at the end."""
+    stored = 0
     try:
-        _TestInProgress(provider, results, test_id, plan, say).carry_out()
+        for number, choice in enumerate(plan.choices, 1):
+            say(f"\nTest {number} of {len(plan.choices)}: {choice}")
+            test_id = results.start_test(run_id, choice)
+            stored = number
+            _test(provider, results, test_id, plan, choice, say)
+    except KeyboardInterrupt:
+        reason = "the run was interrupted before this test"
+        for choice in plan.choices[stored:]:
+            results.end_test(results.start_test(run_id, choice), skip_reason=reason)
+    finally:
+        say("\nMaking sure that nothing stays loaded")
+        left_loaded = _leave_empty(provider, say)
+    results.end_run(run_id)
+    return left_loaded
+
+
+def _test(
+    provider: Provider, results: Results, test_id: int, plan: Plan, choice: Choice, say: Say
+) -> None:
+    error: str | None = "ModelKnots stopped unexpectedly"
+    skip_reason = None
+    try:
+        _TestInProgress(provider, results, test_id, plan, choice, say).carry_out()
         error = None
+    except _Skipped as skipped:
+        error, skip_reason = None, str(skipped)
+        say(f"Skipped: {skip_reason}")
     except Problem as problem:
         error = str(problem)
+        say(f"Failed: {error}")
     except KeyboardInterrupt:
         error = "interrupted"
+        raise
     finally:
-        try:
-            results.end_test(test_id, error)
-        finally:
-            say("Unloading everything")
-            left_loaded = _leave_empty(provider)
-    return Outcome(error, left_loaded)
+        results.end_test(test_id, error=error, skip_reason=skip_reason)
 
 
 @dataclass(frozen=True)
@@ -79,13 +104,12 @@ class _TestInProgress:
     results: Results
     test_id: int
     plan: Plan
-    say: Callable[[str], None]
+    choice: Choice
+    say: Say
 
     def carry_out(self) -> None:
-        self.say("Unloading everything")
-        if busy := _clear(self.provider, patience_s=0).busy():
-            raise Problem(f"{', '.join(busy)} began to answer a request, so it was not unloaded")
-        before = self.provider.configuration(self.plan.model)
+        self._begin()
+        before = self.provider.configuration(self.choice.model, self.choice.preset)
         self.results.set_configuration(self.test_id, before)
         self.results.set_memory_limit(self.test_id, self.provider.memory().limit)
         try:
@@ -96,15 +120,29 @@ class _TestInProgress:
     def _take_samples(self) -> None:
         for number in range(SAMPLES + 1):
             for attempt in range(1, ATTEMPTS + 1):
-                sample = self._measured(number, attempt) if number else self._first_answer(attempt)
-                undisturbed = self._store_and_judge(sample)
+                if number == FIRST_ANSWER:
+                    # Someone may have begun a load while the configuration was read.
+                    before = self._begin() if attempt == 1 else self._wait_for_others(keep=None)
+                    sample, own_loads = self._first_answer(attempt), 1
+                else:
+                    before = self._wait_until_ready()
+                    sample, own_loads = self._measured(number, attempt), 0
+                loads = None if before.loads is None else before.loads + own_loads
+                undisturbed = self._store_and_judge(sample, loads)
                 if undisturbed:
                     break
+
+    def _begin(self) -> Snapshot:
+        """When nothing is in use and nothing in memory."""
+        snapshot = _clear(self.provider, self.say, only_when_idle=True)
+        if snapshot.busy():
+            raise _Skipped(_still(snapshot))
+        return snapshot
 
     def _read_configuration_again(self, before: Configuration) -> None:
         verdict = SETTINGS_UNKNOWN
         try:
-            after = self.provider.configuration(self.plan.model)
+            after = self.provider.configuration(self.choice.model, self.choice.preset)
             verdict = judge_settings(before, after)
             self.results.set_configuration(self.test_id, before.completed_by(after))
         finally:
@@ -114,12 +152,14 @@ class _TestInProgress:
                 self.say(f"note: {verdict.reason}")
 
     def _first_answer(self, attempt: int) -> Sample:
-        if attempt > 1:
-            self._wait_for_others(keep=None)
-        self.say(f"Loading {self.plan.model}, then the first answer")
+        self.say(f"Loading {self.choice.model}, then the first answer")
         asked = time.perf_counter()
-        self.provider.load(self.plan.model)
+        is_loaded = self._load()
         load_s = time.perf_counter() - asked
+        if not is_loaded:
+            answer = replace(self._answer(), holds_load=True)
+            reported_s = answer.engine_figures.get("load_s")
+            return Sample(FIRST_ANSWER, attempt, answer, reported_s, NOT_JUDGED)
         # Nothing comes between these two: together they are the end-to-end time.
         try:
             answer = self._answer()
@@ -129,49 +169,59 @@ class _TestInProgress:
         return Sample(FIRST_ANSWER, attempt, answer, load_s, NOT_JUDGED)
 
     def _measured(self, number: int, attempt: int) -> Sample:
-        self._wait_until_ready()
         self.say(f"Sample {number} of {SAMPLES}{', once more' if attempt > 1 else ''}")
         return Sample(number, attempt, self._answer(), None, NOT_JUDGED)
 
+    def _load(self) -> bool:
+        return self.provider.load(self.choice.model, self.choice.preset)
+
     def _answer(self) -> Answer:
         return self.provider.answer(
-            self.plan.model, self.plan.prompt.text, self.plan.output_tokens
+            self.choice.model,
+            self.choice.preset,
+            self.plan.prompt.text,
+            self.plan.output_tokens,
         )
 
-    def _store_and_judge(self, sample: Sample) -> bool:
-        """True when nobody disturbed it, as far as that can be seen."""
+    def _store_and_judge(self, sample: Sample, loads: int | None) -> bool:
+        """True when nobody disturbed it, as far as that can be seen. `loads` is how many the engine
+        should have finished by now."""
         row = self.results.add_sample(self.test_id, sample)
-        others = _what_others_did(self.provider, self.plan.model, sample.answer)
+        others = _what_others_did(self.provider, self.choice.model, sample.answer, loads)
         self.results.set_verdict(row, judge(sample.answer, self.plan.output_tokens, others))
         if others.state == State.INVALID:
             self.say(f"  disturbed: {others.reason}")
         return others.state != State.INVALID
 
-    def _wait_until_ready(self) -> None:
+    def _wait_until_ready(self) -> Snapshot:
         """Until the model is in memory with nothing else beside it or in use."""
-        if self._wait_for_others(keep=self.plan.model):
-            return
-        self.say(f"Loading {self.plan.model} again, because it was unloaded meanwhile")
-        self.provider.load(self.plan.model)
+        model = self.choice.model
+        snapshot = self._wait_for_others(keep=model)
+        if model in snapshot.loaded():
+            return snapshot
+        self.say(f"Loading {model} again, because it was unloaded meanwhile")
+        self._load()
         # Directly after a load a model is slower, so this answer is not a sample.
         self._answer()
-        if not self._wait_for_others(keep=self.plan.model):
-            raise Problem(f"someone else unloaded {self.plan.model} over and over")
+        snapshot = self._wait_for_others(keep=model)
+        if model not in snapshot.loaded():
+            raise Problem(f"someone else unloaded {model} over and over")
+        return snapshot
 
-    def _wait_for_others(self, *, keep: str | None) -> bool:
-        """Until nothing is in use, and nothing in memory except this model. True when it is."""
-        snapshot = _clear(self.provider, patience_s=BUSY_S, keep=keep)
-        if busy := snapshot.busy():
-            raise Problem(
-                f"{', '.join(busy)} was still answering a request or loading "
-                f"after {BUSY_S / 60:.0f} minutes of waiting"
-            )
-        return keep in snapshot.loaded()
+    def _wait_for_others(self, *, keep: str | None) -> Snapshot:
+        """Until nothing is in use, and nothing in memory except this model, if it is."""
+        snapshot = _clear(self.provider, self.say, keep=keep)
+        if snapshot.busy():
+            raise Problem(_still(snapshot))
+        return snapshot
 
 
-def _what_others_did(provider: Provider, tested: str, answer: Answer) -> Verdict:
+def _what_others_did(
+    provider: Provider, tested: str, answer: Answer, loads: int | None
+) -> Verdict:
     """To the sample with this answer, seen directly after it."""
-    if (load_s := answer.engine_figures.get("load_s")) is not None:
+    load_s = answer.engine_figures.get("load_s")
+    if load_s is not None and not answer.holds_load:
         reason = f"the engine loaded the model within it, for {load_s:.2f} s"
         return Verdict(State.INVALID, reason)
     began = time.monotonic()
@@ -182,6 +232,8 @@ def _what_others_did(provider: Provider, tested: str, answer: Answer) -> Verdict
             return Verdict(
                 State.UNVERIFIED, "nobody could tell whether something else was in use"
             )
+        if loads is not None and snapshot.loads not in (loads, None):
+            return Verdict(State.INVALID, "the engine loaded a model within it")
         if others := snapshot.beside(tested):
             reason = f"{', '.join(others)} was in memory or in use at the same time"
             return Verdict(State.INVALID, reason)
@@ -196,55 +248,86 @@ def _what_others_did(provider: Provider, tested: str, answer: Answer) -> Verdict
         time.sleep(SETTLE_S / 10)
 
 
-def _leave_empty(provider: Provider) -> str | None:
+def _still(snapshot: Snapshot) -> str:
+    return (
+        f"{', '.join(snapshot.busy())} was still answering a request or loading "
+        f"after {_minutes(BUSY_S)} of waiting"
+    )
+
+
+def _minutes(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    return f"{minutes} minute{'' if minutes == 1 else 's'}"
+
+
+def _leave_empty(provider: Provider, say: Say) -> str | None:
     try:
-        busy = _clear(provider, patience_s=BUSY_S).busy()
+        snapshot = _clear(provider, say)
     except Problem as problem:
         return f"something may still be loaded: {problem}"
-    if busy:
+    if busy := snapshot.busy():
+        left = list(dict.fromkeys(busy + snapshot.loaded()))
+        who = "it" if left == busy else ", ".join(busy)
         return (
-            f"{', '.join(busy)} was left loaded, because it is answering a request "
+            f"{', '.join(left)} was left loaded, because {who} is answering a request "
             "or still loading"
         )
     return None
 
 
-def _clear(provider: Provider, *, patience_s: float, keep: str | None = None) -> Snapshot:
+def _clear(
+    provider: Provider, say: Say, *, keep: str | None = None, only_when_idle: bool = False
+) -> Snapshot:
     """Unloads every model that answers nothing, except the one to keep, and waits until they are
-    out of memory and nothing is busy. After this long it gives up on the ones that still are."""
-    began = time.monotonic()
+    out of memory and nothing is busy. After `BUSY_S` it gives up on the ones that still are. If
+    asked to, it unloads nothing at all while something is busy."""
+    began = answered = idle_since = time.monotonic()
+    waiting_for = None
     asked: dict[str, float] = {}
-    failures = 0
+    refused = ""
+
+    def wait(what: str, seconds: float) -> None:
+        nonlocal waiting_for
+        if waiting_for != what:
+            say(f"Waiting for {what}, up to {_minutes(seconds)}")
+        waiting_for = what
+        time.sleep(POLL_S)
+
     while True:
         try:
             snapshot = provider.look()
-            now = time.monotonic()
             busy = snapshot.busy()
-            idle = [
-                model for model in snapshot.loaded() if model != keep and model not in busy
-            ]
-            due = [
-                model for model in idle
-                if model not in asked or now - asked[model] >= ASK_AGAIN_S
-            ]
-            if due:
-                # One at a time, each after a fresh look: unloading cuts off an answer in progress.
-                asked[due[0]] = now
-                provider.unload(due[0])
-                continue
+            idle = [model for model in snapshot.loaded() if model != keep and model not in busy]
             kept = keep in snapshot.loaded()
             if not busy and not idle and (kept or provider.memory().is_free):
                 return snapshot
-            failures = 0
         except Problem:
-            failures += 1
-            if failures == TRIES:
+            idle_since = time.monotonic()
+            if idle_since - answered >= AWAY_S:
                 raise
-            time.sleep(POLL_S)
+            wait("the provider to answer", AWAY_S)
             continue
-        waited = now - began
-        if busy and not idle and waited >= patience_s:
-            return snapshot
-        if waited >= max(patience_s, UNLOAD_S):
-            raise Problem(f"the memory was not free {waited:.0f} s after unloading")
-        time.sleep(POLL_S)
+        now = answered = time.monotonic()
+        due = [
+            model for model in idle if model not in asked or now - asked[model] >= ASK_AGAIN_S
+        ]
+        # An unload waits until every load is over, and then cuts off whatever began meanwhile.
+        if due and not (busy if only_when_idle else snapshot.loading()):
+            # One at a time, each after a fresh look: unloading cuts off an answer in progress.
+            if due[0] not in asked:
+                say(f"Unloading {due[0]}")
+            asked[due[0]] = now
+            try:
+                provider.unload(due[0])
+            except Problem as problem:
+                refused = f": {problem}"
+        elif busy:
+            if now - began >= BUSY_S:
+                return snapshot
+            idle_since = now
+            wait(f"{', '.join(busy)} to finish", BUSY_S)
+        elif now - idle_since >= UNLOAD_S:
+            seconds = now - idle_since
+            raise Problem(f"the memory was not free {seconds:.0f} s after unloading{refused}")
+        else:
+            time.sleep(POLL_S)

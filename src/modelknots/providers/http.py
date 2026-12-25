@@ -1,9 +1,12 @@
 """Talking to a provider over HTTP, with errors the user can act on."""
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+import time
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager, suppress
+from ssl import SSLContext
 from typing import Any
 
+import httpcore
 import httpx
 
 from modelknots.config import ProviderConfig
@@ -12,7 +15,9 @@ from modelknots.problems import Problem
 CONNECT_S = 5
 ANSWER_S = 30
 WORK_S = 600
-"""How long it may be silent while it loads a model or reads a prompt."""
+"""How long loading a model or answering a prompt may take. Then it is stopped."""
+STEP_S = 0.2
+"""How long ModelKnots may take to notice Ctrl+C."""
 
 
 class Api:
@@ -22,25 +27,29 @@ class Api:
         self._who = f"{provider.name} at {provider.address}"
         self._key_hint = key_hint
         self._key = provider.key()
+        self._limit = _Limit()
         self._http = httpx.Client(
             base_url=provider.address,
             headers={"Authorization": f"Bearer {self._key}"} if self._key else {},
+            timeout=httpx.Timeout(ANSWER_S, connect=CONNECT_S),
+            transport=_Transport(self._limit),
             # A proxy set for this computer would see the key and add its own time.
             trust_env=False,
         )
 
     def get[T](self, path: str, read: Callable[[Any], T]) -> T:
         """What `read` makes of the JSON answer."""
+        self._limit.begin(ANSWER_S)
         with self._reaching():
-            answer = self._http.get(path, timeout=_timeout(ANSWER_S))
+            answer = self._http.get(path)
         self._check(answer, path, (200,))
         with self.understanding(path):
             return read(answer.json())
 
     def post(self, path: str, *, ok: tuple[int, ...] = (200,)) -> str:
         """For a command without a body. Returns the message of the answer."""
-        with self._reaching():
-            answer = self._http.post(path, timeout=_timeout(WORK_S))
+        with self._working(path):
+            answer = self._http.post(path)
         self._check(answer, path, ok)
         return _message(answer)
 
@@ -50,15 +59,26 @@ class Api:
     ) -> Iterator[Iterator[str]]:
         """The lines of the answer as they arrive."""
         with (
-            self._reaching(),
-            self._http.stream(
-                "POST", path, json=body, headers=headers, timeout=_timeout(WORK_S)
-            ) as answer,
+            self._working(path),
+            self._http.stream("POST", path, json=body, headers=headers) as answer,
         ):
             if answer.status_code != 200:
                 answer.read()
             self._check(answer, path, (200,))
             yield _lines(answer.iter_bytes())
+
+    @contextmanager
+    def _working(self, path: str) -> Iterator[None]:
+        """Around something that may take long, and be silent all the time."""
+        self._limit.begin(WORK_S)
+        with self._reaching():
+            try:
+                yield
+            except httpx.ReadTimeout:
+                raise Problem(
+                    f"{self._who} took longer than {WORK_S / 60:.0f} minutes for {path} "
+                    "and was stopped"
+                ) from None
 
     @contextmanager
     def understanding(self, path: str) -> Iterator[None]:
@@ -128,5 +148,73 @@ def _lines(parts: Iterator[bytes]) -> Iterator[str]:
             yield line.decode()
 
 
-def _timeout(answer_s: float) -> httpx.Timeout:
-    return httpx.Timeout(answer_s, connect=CONNECT_S)
+class _Limit:
+    """When the answer that is read at the moment has to be complete."""
+
+    def __init__(self) -> None:
+        self._until = 0.0
+
+    def begin(self, seconds: float) -> None:
+        self._until = time.monotonic() + seconds
+
+    def left(self) -> float:
+        return self._until - time.monotonic()
+
+
+class _Transport(httpx.HTTPTransport):
+    def __init__(self, limit: _Limit) -> None:
+        self._pool = httpcore.ConnectionPool(
+            ssl_context=httpx.create_ssl_context(trust_env=False),
+            network_backend=_Network(limit),
+        )
+
+
+class _Network(httpcore.NetworkBackend):
+    def __init__(self, limit: _Limit) -> None:
+        self._usual = httpcore.SyncBackend()
+        self._limit = limit
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore.NetworkStream:
+        stream = self._usual.connect_tcp(host, port, timeout, local_address, socket_options)
+        return _Stream(stream, self._limit)
+
+
+class _Stream(httpcore.NetworkStream):
+    """Reads until the limit. The usual timeout begins again with every part that arrives. It waits
+    in short steps, because on Windows Ctrl+C has no effect before a wait is over. Data that
+    arrives ends a step at once, so this adds nothing to a time."""
+
+    def __init__(self, stream: httpcore.NetworkStream, limit: _Limit) -> None:
+        self._stream = stream
+        self._limit = limit
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        while (left := self._limit.left()) > 0:
+            with suppress(httpcore.ReadTimeout):
+                return self._stream.read(max_bytes, min(left, STEP_S))
+        raise httpcore.ReadTimeout
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._stream.write(buffer, timeout)
+
+    def close(self) -> None:
+        self._stream.close()
+
+    def start_tls(
+        self,
+        ssl_context: SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        stream = self._stream.start_tls(ssl_context, server_hostname, timeout)
+        return _Stream(stream, self._limit)
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._stream.get_extra_info(info)

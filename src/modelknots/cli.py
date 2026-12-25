@@ -8,9 +8,10 @@ from contextlib import closing
 from pathlib import Path
 
 from modelknots import __version__, config, measure, prompt, providers, report, results
+from modelknots.choosing import choose
 from modelknots.config import ProviderConfig
 from modelknots.problems import Problem
-from modelknots.providers.base import DEFAULT, Snapshot, engine_name
+from modelknots.providers.base import Snapshot, engine_name
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,7 +44,7 @@ def _parser() -> argparse.ArgumentParser:
     description = "show what a provider offers and has loaded. It only reads"
     models = commands.add_parser("models", help=description, description=description)
     description = (
-        "test one model and store the result. It asks before it unloads every model of the provider"
+        "test models and store the results. It asks before it unloads every model of the provider"
     )
     run = commands.add_parser("run", help=description, description=description)
     for command in (models, run):
@@ -55,7 +56,12 @@ def _parser() -> argparse.ArgumentParser:
             metavar="PATH",
             help=f"the config file, {config.DEFAULT_PATH.as_posix()} unless given",
         )
-    run.add_argument("model", help="its name as `modelknots models` lists it")
+    run.add_argument(
+        "model",
+        nargs="*",
+        help="its name as `modelknots models` lists it, or NAME:PRESET. Without any, every chat "
+        "model with its default preset",
+    )
     run.add_argument(
         "--prompt", type=Path, required=True, metavar="PATH", help="a text file every answer reads"
     )
@@ -99,8 +105,8 @@ def _count(text: str) -> int:
 
 
 def _models(arguments: argparse.Namespace) -> int:
-    provider = config.choose(arguments.config, arguments.provider)
-    _list(provider, providers.look(provider))
+    setup = config.choose(arguments.config, arguments.provider)
+    _list(setup, providers.mark_skipped(providers.connect(setup).look(), setup))
     return 0
 
 
@@ -108,39 +114,34 @@ def _run(arguments: argparse.Namespace) -> int:
     setup = config.choose(arguments.config, arguments.provider)
     text = prompt.read(arguments.prompt)
     provider = providers.connect(setup)
-    snapshot = provider.look()
-    model = next((model for model in snapshot.models if model.id == arguments.model), None)
-    if model is None:
-        raise Problem(f"{setup.name} has no model {arguments.model}. `modelknots models "
-                      f"{setup.name}` lists them")
-    if not model.can_chat:
-        raise Problem(f"{model.id} cannot be tested: {model.skip_reason}")
-    _refuse_if_busy(snapshot)
+    snapshot = providers.mark_skipped(provider.look(), setup)
+    choices = choose(snapshot, arguments.model, setup.name)
+    if busy := snapshot.busy():
+        raise Problem(f"{', '.join(busy)} is answering a request or loading. Nothing was started")
 
-    loaded = [model.id for model in snapshot.models if model.loaded]
+    width = len(str(len(choices)))
     print(f"Provider  {setup.name} at {setup.address}")
-    print(f"Test      {model.id} with its {DEFAULT} preset")
     print(f"Prompt    {text.name}, {arguments.output_tokens:,} tokens out, "
-          f"a first answer and {measure.SAMPLES} samples")
-    print(f"Unloads   {', '.join(loaded) or 'nothing, no model is loaded'}")
-    print("\nEverything is unloaded before the test and after it. Nothing is loaded again.")
-    print("A model that someone else loads during the test is unloaded too, once it is idle.")
+          f"a first answer and {measure.SAMPLES} samples for each test")
+    print(f"Tests     {len(choices)}, in this order")
+    for number, choice in enumerate(choices, 1):
+        print(f"  {number:{width}}  {choice}")
+    print(f"Unloads   {', '.join(snapshot.loaded()) or 'nothing, no model is loaded'}")
+    print("\nEverything is unloaded before each test and at the end. Nothing is loaded again.")
+    print("A model that someone else loads during the run is unloaded too, once it is idle.")
     if not _confirmed():
         print("Nothing was started.")
         return 1
 
     with closing(results.Results(arguments.results, create=True)) as store:
-        snapshot = provider.look()
-        _refuse_if_busy(snapshot)
-        run = store.start_run(setup, snapshot, text, arguments.output_tokens)
-        test_id = store.start_test(run, model.id, DEFAULT)
-        plan = measure.Plan(model.id, text, arguments.output_tokens)
-        outcome = measure.test(provider, store, test_id, plan, _say)
-        store.end_run(run)
-        print(f"\n{report.show(store.read(run))}")
-    if outcome.left_loaded:
-        print(f"\nnote: {outcome.left_loaded}")
-    return 1 if outcome.error else 0
+        run_id = store.start_run(setup, snapshot, text, arguments.output_tokens)
+        plan = measure.Plan(choices, text, arguments.output_tokens)
+        left_loaded = measure.carry_out(provider, store, run_id, plan, _say)
+        run = store.read(run_id)
+        print(f"\n{report.show(run)}")
+    if left_loaded:
+        print(f"\nnote: {left_loaded}")
+    return 0 if all(test.outcome == results.TESTED for test in run.tests) else 1
 
 
 def _show(arguments: argparse.Namespace) -> int:
@@ -150,11 +151,6 @@ def _show(arguments: argparse.Namespace) -> int:
             run, configuration=arguments.configuration, answers=arguments.answers
         ))
     return 0
-
-
-def _refuse_if_busy(snapshot: Snapshot) -> None:
-    if busy := snapshot.busy():
-        raise Problem(f"{', '.join(busy)} is answering a request or loading. Nothing was started")
 
 
 def _confirmed() -> bool:

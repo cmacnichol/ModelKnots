@@ -16,9 +16,8 @@ def connect(config: ProviderConfig) -> Provider:
     return TYPES[config.type](config)
 
 
-def look(config: ProviderConfig) -> Snapshot:
-    """What it offers, with the models left out that the user never wants."""
-    snapshot = connect(config).look()
+def mark_skipped(snapshot: Snapshot, config: ProviderConfig) -> Snapshot:
+    """The same, with a reason to skip each model that the user never wants."""
     models = tuple(
         replace(model, skip_reason=model.skip_reason or "named under skip in the config file")
         if model.id in config.skip

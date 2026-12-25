@@ -64,14 +64,15 @@ providers:
 
 @pytest.fixture
 def start(run, omlx, studio, monkeypatch, tmp_path):
-    """Runs a test of `Qwen3-30B-4bit` and answers the question with this."""
+    """Runs a test of `Qwen3-30B-4bit`, or of what is named, and answers the question with this."""
     monkeypatch.setattr(measure, "POLL_S", 0.01)
     monkeypatch.setattr(measure, "UNLOAD_S", 3)
     monkeypatch.setattr(measure, "BUSY_S", 3)
+    monkeypatch.setattr(measure, "AWAY_S", 0.2, raising=False)
     omlx.models = [Model("Qwen3-30B-4bit"), Model("Gemma-4"), Model("Phi-5")]
     (tmp_path / "prompt.txt").write_text("It was a dark night.\n", encoding="utf-8")
 
-    def start(*more: str, answer="y", model: str = "Qwen3-30B-4bit"):
+    def start(*more: str, answer="y", model: str | None = "Qwen3-30B-4bit", models=()):
         start.asked = 0
 
         def reply(question: str) -> str:
@@ -79,6 +80,7 @@ def start(run, omlx, studio, monkeypatch, tmp_path):
             return answer() if callable(answer) else answer
 
         monkeypatch.setattr("builtins.input", reply)
-        return run("run", "studio", model, "--prompt", "prompt.txt", *more, config=studio)
+        named = models or ([model] if model else [])
+        return run("run", "studio", *named, "--prompt", "prompt.txt", *more, config=studio)
 
     return start

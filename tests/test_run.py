@@ -77,15 +77,18 @@ def test_does_not_start_while_a_request_is_active(start, omlx, busy):
     assert omlx.log == []
 
 
-def test_does_not_start_when_a_request_came_during_the_question(start, omlx, run):
+def test_a_request_that_came_during_the_question_is_not_cut_off(start, omlx, run, monkeypatch):
+    monkeypatch.setattr(measure, "BUSY_S", 0.05)
+
     def meanwhile() -> str:
         omlx.models[1].loaded, omlx.models[1].running = True, 1
         return "y"
 
     result = start(answer=meanwhile)
 
-    assert result.code == 1 and "Gemma-4" in result.err
+    assert result.code == 1
     assert omlx.log == []
+    assert "Gemma-4 was still answering a request" in run("show").line("Skipped")
 
 
 @pytest.mark.parametrize(
@@ -175,7 +178,7 @@ def test_never_unloads_a_model_that_began_to_answer(start, omlx, run, monkeypatc
     assert result.code == 1
     assert omlx.log == ["unload Gemma-4"]
     assert "Phi-5 was left loaded, because it is answering a request or still loading" in result.out
-    assert "Phi-5 began to answer" in run("show").line("Failed")
+    assert "Phi-5 was still answering a request" in run("show").line("Skipped")
 
 
 def test_looks_for_requests_last_before_each_unload(start, omlx):
@@ -274,7 +277,9 @@ def test_memory_that_does_not_become_free_is_an_error(start, omlx, run, monkeypa
 
 def test_a_model_someone_else_loaded_first_has_no_load_time(start, omlx, run):
     def meanwhile() -> None:
-        omlx.models[0].loaded, omlx.on_health = True, None
+        # After the last look before the load. The second one reads the memory limit.
+        if omlx.received.count(("GET", "/health")) == 3:
+            omlx.models[0].loaded, omlx.on_health = True, None
 
     omlx.on_health = meanwhile
 
@@ -413,7 +418,7 @@ def test_the_results_file_can_be_elsewhere(start, run):
 @pytest.mark.parametrize(
     ("fails", "why", "speeds"),
     [
-        ({"load_fails": (507, "Not enough memory")}, "Not enough memory", None),
+        ({"load_fails": {QWEN: (507, "Not enough memory")}}, "Not enough memory", None),
         ({"chat_fails": {1: "before"}}, "Prompt too long", None),
         ({"chat_fails": {1: "during"}}, "Metal ran out of memory for Bearer (key)", None),
         ({"chat_fails": {3: "during"}}, "Metal ran out of memory", "Median of 1"),
@@ -434,7 +439,7 @@ def test_a_failed_test_is_stored_with_its_error_and_the_next_one_works(
     assert (speeds in shown.out) if speeds else ("Median" not in shown.out)
     assert not any(model.loaded for model in omlx.models)
 
-    omlx.load_fails, omlx.chat_fails, omlx.log = None, {}, []
+    omlx.load_fails, omlx.chat_fails, omlx.log = {}, {}, []
     assert start().code == 0
     assert omlx.log == COMPLETE
     assert why in run("show", "1").line("Failed")

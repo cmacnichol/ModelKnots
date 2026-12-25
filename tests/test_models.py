@@ -183,4 +183,5 @@ def test_sends_only_reading_requests(run, omlx, studio):
         ("GET", "/admin/api/activity"),
         ("GET", "/admin/api/models"),
         ("GET", "/openapi.json"),
+        ("GET", "/v1/models/status"),
     ]

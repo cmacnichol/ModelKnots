@@ -22,11 +22,11 @@ One pass through one provider over the models and presets chosen for it, confirm
 _Avoid_: session, benchmark; "run" for one request
 
 **Test**:
-One model with one preset in a run, with the configuration it had at that moment.
+One model with one preset in a run, with the configuration it had at that moment. A test is **failed** when it ended with an error or never came to an end, and **skipped** when it did not load the model, because the provider stayed in use or the run was interrupted before it. Otherwise it is **tested**, whatever its samples are worth.
 _Avoid_: "run" for this
 
 **Configuration**:
-What a test was carried out with: the settings saved for the model, what the engine decided itself, the engine-wide settings, the request and the host. "Nothing saved" for a model is one, and is different from "could not be read".
+What a test was carried out with: the settings saved for the model and the preset, what the engine decided itself, the engine-wide settings, the request and the host. "Nothing saved" for a model is one, and is different from "could not be read".
 _Avoid_: profile, setup
 
 **Fingerprint**:
@@ -56,7 +56,7 @@ _Avoid_: "artifact" for this; an artifact is one exact revision
 ## Results
 
 **Not measured**:
-A part of a result that the provider gave no way to time. It is never estimated.
+A part of a result that the provider gave no way to time. It is never estimated. A time that only the engine could measure, such as a load within an answer, is marked as the engine's.
 
 **End-to-end time**:
 From asking for a model to the last token of its first answer: the copy if there was one, the load and the first answer.

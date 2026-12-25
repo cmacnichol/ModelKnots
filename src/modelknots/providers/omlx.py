@@ -172,6 +172,7 @@ class Omlx:
             engine="oMLX",
             version=self._version,
             models=self._api.get("/admin/api/models", _models),
+            loads=self._api.get("/v1/models/status", _loads),
             active=self._api.get("/admin/api/activity", _active),
         )
 
@@ -183,9 +184,9 @@ class Omlx:
     def memory(self) -> Memory:
         return self._api.get("/health", _memory)
 
-    def configuration(self, model: str) -> Configuration:
+    def configuration(self, model: str, preset: str) -> Configuration:
         models, everything = "/admin/api/models", "/admin/api/global-settings"
-        saved = self._part(models, lambda answer: _saved(_entry(answer, model)))
+        saved = self._part(models, lambda answer: _saved(_entry(answer, model), preset))
         decided = self._part(models, lambda answer: _decided(_entry(answer, model)))
         engine_wide = self._part(everything, lambda answer: _engine_wide(answer, saved))
         if saved.get("force_sampling"):
@@ -215,15 +216,26 @@ class Omlx:
         # 202: it is still unloading. 400: the model is not loaded, which is as good.
         self._api.post(_path(model, "unload"), ok=(200, 202, 400))
 
-    def load(self, model: str) -> None:
-        # It says this at once, and the time would pass for a very fast load.
-        if self._api.post(_path(model, "load")).startswith("Already loaded"):
+    def load(self, model: str, preset: str) -> bool:
+        # This call knows no exposed names, and it would load the model with its saved settings.
+        can_load = preset == DEFAULT
+        if can_load:
+            # It says this at once, and the time would pass for a very fast load.
+            was_loaded = self._api.post(_path(model, "load")).startswith("Already loaded")
+        else:
+            found = next((found for found in self.look().models if found.id == model), None)
+            if found is None or preset not in found.presets:
+                # A request for it could be answered by a fallback, with other settings.
+                raise _no_longer(model, preset)
+            was_loaded = found.loaded or found.loading
+        if was_loaded:
             raise Problem(f"{model} was loaded by someone else at the same moment")
+        return can_load
 
-    def answer(self, model: str, prompt: str, output_tokens: int) -> Answer:
+    def answer(self, model: str, preset: str, prompt: str, output_tokens: int) -> Answer:
         return chat.ask(
             self._api,
-            model,
+            _exposed(model, preset),
             prompt,
             output_tokens,
             extra=WHOLE_LENGTH,
@@ -252,14 +264,21 @@ def _memory(answer: Any) -> Memory:
     )
 
 
+def _loads(answer: Any) -> int | None:
+    # It counts every load, however short, and also when it loads a model with another preset.
+    count = answer.get("load_time_observations")
+    return None if count is None else int(count)
+
+
 def _entry(answer: Any, model: str) -> dict[str, Any]:
     entries: dict[str, dict[str, Any]] = {entry["id"]: entry for entry in answer["models"]}
     return entries[model]
 
 
-def _saved(entry: dict[str, Any]) -> Part:
-    """Once anything was saved for a model, it reports every setting there is, with its default."""
-    settings = entry.get("settings") or {}
+def _saved(entry: dict[str, Any], preset: str) -> Part:
+    """What is saved for the model, with the settings of the preset over it. Once anything was saved
+    for a model, oMLX reports every setting there is, with its default."""
+    settings = (entry.get("settings") or {}) | _of_preset(entry, preset)
     off = [
         name.removesuffix("_enabled")
         for name, value in settings.items()
@@ -286,6 +305,25 @@ def _saved(entry: dict[str, Any]) -> Part:
         kept = active if matters(name, value) else inactive
         kept[name] = _storable(name, value)
     return Part(active, inactive)
+
+
+def _of_preset(entry: dict[str, Any], preset: str) -> dict[str, Any]:
+    if preset == DEFAULT:
+        return {}
+    for profile in entry.get("exposed_profiles") or ():
+        if _preset(profile) == preset:
+            # Nothing or an empty text leaves a setting to the model. Only for an adapter, nothing
+            # is a choice.
+            return {
+                name: None if value == "" else value
+                for name, value in (profile.get("settings") or {}).items()
+                if value not in (None, "") or name == "lora_adapter"
+            }
+    raise _no_longer(entry["id"], preset)
+
+
+def _no_longer(model: str, preset: str) -> Problem:
+    return Problem(f"{model} has no preset {preset} any more")
 
 
 def _decided(entry: dict[str, Any]) -> Part:
@@ -369,11 +407,21 @@ def _model(entry: dict[str, Any]) -> Model:
     )
 
 
+CALLED_DEFAULT = f"profile:{DEFAULT}"
+"""What a profile is called here when its name is that of the default preset. No name of a profile
+contains a colon."""
+
+
 def _preset(profile: dict[str, Any]) -> str:
-    """The name a request uses for it, after the model's and a colon. Only a profile that is called
-    like the default preset gets another one here. Its own cannot contain a colon."""
     name = str(profile.get("api_name") or profile["name"])
-    return f"profile:{name}" if name == DEFAULT else name
+    return CALLED_DEFAULT if name == DEFAULT else name
+
+
+def _exposed(model: str, preset: str) -> str:
+    """The name that a request uses for the model with this preset."""
+    if preset == DEFAULT:
+        return model
+    return f"{model}:{DEFAULT if preset == CALLED_DEFAULT else preset}"
 
 
 def _skip_reason(entry: dict[str, Any]) -> str | None:

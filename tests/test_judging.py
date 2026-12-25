@@ -131,7 +131,7 @@ def test_without_a_switch_each_prompt_begins_with_a_line_of_its_own(
     start, omlx, run, monkeypatch
 ):
     class WithoutSwitch(Omlx):
-        def answer(self, model: str, prompt: str, output_tokens: int):
+        def answer(self, model: str, preset: str, prompt: str, output_tokens: int):
             return chat.ask(self._api, model, prompt, output_tokens, extra={}, headers={},
                             cache_switch=None, figures=lambda chunk: {})
 
@@ -470,7 +470,7 @@ def test_a_sample_is_kept_when_the_test_is_interrupted_before_it_is_judged(start
 def test_says_before_the_start_that_other_models_are_unloaded_in_between(start, omlx):
     out = " ".join(start(answer="n").out.split())
 
-    assert "A model that someone else loads during the test is unloaded too, once it is idle" in out
+    assert "A model that someone else loads during the run is unloaded too, once it is idle" in out
 
 
 # ModelKnots' clock against the engine's own

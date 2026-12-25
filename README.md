@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test one model at a time, judge its samples and store the result with the configuration. It does not compare results yet, and it has been tried with one model on a real oMLX (0.8.9). Everything else is tested with a simulated one. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. It does not compare results yet, and it has been tried with one model on a real oMLX (0.8.9). Everything else, runs over several models and presets included, is tested with a simulated one. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -61,24 +61,46 @@ Skipped
 
 Behind each chat model are its presets. With oMLX these are the default and the profiles exposed as models. An exposed profile that is itself called `default` is listed as `profile:default`. oMLX takes some OCR and image models for chat models, so ModelKnots also looks at the name.
 
-## Testing a model
+## Testing models
 
-**A test unloads every model of the provider, before and after, and loads nothing again.** ModelKnots says what it will unload and asks first. It does not start while a request is active, and looks for new requests right before each unload. A model that someone else loads during the test is unloaded too, once it is idle.
+**A run unloads every model of the provider, before each test and at the end, and loads nothing again.** ModelKnots lists the tests in order and what it will unload, and asks first. It does not start while a request is active.
+
+This tests every chat model with its default preset, but none of those listed under "Skipped":
 
 ```powershell
-uv run modelknots run studio gemma-4-26B-A4B-it-QAT-MLX-4bit --prompt prompts/three-men-in-a-boat.txt
+uv run modelknots run studio --prompt prompts/three-men-in-a-boat.txt
 ```
 
-It loads the model, sends the prompt for a first answer, then sends it three more times. Every answer is 512 tokens long unless `--output-tokens` says otherwise. The prompt in [prompts](prompts/README.md) is about 16,000 tokens of a public-domain novel with a task at the end. Any other text file works too, but results can only be compared when the prompt is the same.
+Or name what to test, in the order you want. A name alone is the model with its default preset, and `NAME:PRESET` is another preset. One of those under "Skipped" that can chat, such as an OCR model, is tested when you name it:
 
-The result goes into `data/modelknots.db`, a SQLite file that Git ignores, or into the file given with `--results`. A test that fails or is interrupted is stored too, with its error. If a client is still using a model at the end, ModelKnots waits up to 5 minutes, then leaves that model loaded and says so. Show the latest run, or another one by its number:
+```powershell
+uv run modelknots run studio Qwen3-30B-4bit Qwen3-30B-4bit:fast --prompt prompts/three-men-in-a-boat.txt
+```
+
+Each test loads the model, sends the prompt for a first answer, then sends it three more times. Every answer is 512 tokens long unless `--output-tokens` says otherwise. The prompt in [prompts](prompts/README.md) is about 16,000 tokens of a public-domain novel with a task at the end. Any other text file works too, but results can only be compared when the prompt is the same.
+
+The results go into `data/modelknots.db`, a SQLite file that Git ignores, or into the file given with `--results`. Each part is stored as soon as it is known, so an interrupted run keeps what it has.
+
+What can happen during a run:
+
+| | |
+|---|---|
+| Someone else's request is active when a test should begin | Nothing is unloaded. ModelKnots waits up to 5 minutes for it to end, then skips the test and stores the reason |
+| Someone else loads a model during the run | It is unloaded once it is idle. ModelKnots looks for new requests right before each unload, and unloads nothing while a model is loading |
+| A model cannot be loaded or fails | The error is stored and the run goes on |
+| The provider does not answer | ModelKnots waits up to 1 minute for it before each test, then stores that test as failed |
+| A load or an answer takes longer than 10 minutes | It is stopped and stored as failed, and the run goes on |
+| You press Ctrl+C | The finished tests stay and everything is unloaded. The test in progress is stored as failed, those after it as skipped |
+| A client still uses a model at the end | ModelKnots waits up to 5 minutes, then leaves that model loaded and says so |
+
+The command ends with exit code 1 when a test failed or was skipped. Show the latest run, or another one by its number:
 
 ```powershell
 uv run modelknots show
 ```
 
 ```text
-Run       1, 2026-12-24 19:09
+Run       1, 2026-12-24 19:27
 Engine    oMLX 0.8.9, through studio
 Prompt    three-men-in-a-boat.txt, 512 tokens out, sha256 816cce51175c
 
@@ -96,12 +118,29 @@ End to end             3.04 s
   Generation           0.93 s
 
                          First answer    Median of 3        Lowest to highest    oMLX's median
-Prompt tokens/s              26,130.4       26,148.1     26,131.9 to 26,150.3         26,690.0
-Generation tokens/s             549.2          554.5           535.6 to 557.7            568.0
+Prompt tokens/s              26,122.1       26,165.8     26,153.3 to 26,171.3         26,690.0
+Generation tokens/s             547.5          546.9           543.7 to 547.4            568.0
 Time to first token            0.60 s         0.60 s         0.60 s to 0.60 s           0.60 s
 ```
 
-These numbers come from the simulated oMLX. All times are ModelKnots' own, and the speeds are calculated from them and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote, and `--configuration` what it was tested with.
+These numbers come from the simulated oMLX. All times are ModelKnots' own, except in the first answer of a [preset](#presets), and all speeds are calculated from its own times and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote, and `--configuration` what it was tested with.
+
+A run with several tests ends with a summary:
+
+```text
+Summary   3 tested, 1 failed
+                                           End to end  Prompt tokens/s  Generation tokens/s  Samples
+  Qwen3-30B-4bit, default preset               1.04 s         77,567.6              1,514.1  3 valid
+  Qwen3-30B-4bit, fast preset                  1.04 s         77,513.5              1,523.1  3 valid
+  Gemma-4-26B-8bit, default preset             1.05 s         77,695.2              1,520.7  3 valid
+  Some-Large-Model-8bit, default preset  failed: studio at http://ai-01.example.lan:8000 answered /v1/models/Some-Large-Model-8bit/load with an error: Not enough memory to load the model (status 507)
+```
+
+### Presets
+
+The default preset is the model as it is saved. With oMLX, every other preset is a profile that is exposed as a model. ModelKnots sends its requests to that name, so the settings saved for the model stay as they are.
+
+oMLX cannot load such a profile before it is used: the first request does it. So the first answer holds the load. Its time comes from oMLX and is marked "reported by oMLX", and the time to the first token is what remains without it. oMLX only reports loads of more than 1 second. Otherwise the load is "not measured" and is part of the time to the first token. The prompt speed of this first answer is not measured either way, and the end-to-end time is exact either way.
 
 ### The configuration
 
@@ -109,7 +148,7 @@ ModelKnots reads the configuration before the load and again after the samples, 
 
 | Part | What it holds |
 |---|---|
-| Saved for the model | Its settings, such as the context window, drafting with its draft model, KV compression and reasoning. "Nothing saved for this model" is stored as that, and is different from "could not be read" |
+| Saved for the model | Its settings with those of the preset over them, such as the context window, drafting with its draft model, KV compression and reasoning. "Nothing saved for this model" is stored as that, and is different from "could not be read" |
 | Decided by the engine | The engine type, the model's type and native context length, and whether a draft model failed to load |
 | Engine-wide settings | Memory guard, scheduler, cache, sampling defaults and what else affects speed |
 | Request | The temperature, and what keeps the prompt cache out and the answer at its full length |

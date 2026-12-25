@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from modelknots import __version__
+from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration
 from modelknots.judging import Sample, State, Verdict, together
@@ -18,7 +19,7 @@ from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
 
 DEFAULT_PATH = Path("data/modelknots.db")
-LAYOUT = 3
+LAYOUT = 4
 """Kept in the file as `user_version`. Raise it with every change of the tables, and add the way
 from the one before to `CHANGES`."""
 TABLES = f"""
@@ -46,6 +47,7 @@ CREATE TABLE test (
     ended TEXT,
     load_s REAL,
     error TEXT,
+    skip_reason TEXT,
     configuration TEXT,
     configuration_fingerprint TEXT,
     memory_limit_bytes INTEGER
@@ -68,14 +70,17 @@ CREATE TABLE sample (
     reasoning TEXT NOT NULL,
     text TEXT NOT NULL,
     state TEXT NOT NULL,
-    reason TEXT
+    reason TEXT,
+    load_within INTEGER NOT NULL DEFAULT 0
 );
 PRAGMA user_version = {LAYOUT};
 COMMIT;
 """
 """A sample has the number 0 when it is a first answer, and `load_s` is then the load before it. A
-test has a `load_s` only for a load after which the first answer never came. The fingerprint is
-there for queries: ModelKnots itself makes it from the configuration again."""
+test has a `load_s` only for a load after which the first answer never came. With `load_within`, the
+load happened within the first answer: `load_s` is then the engine's own time for it, if it reports
+one, and the times of the answer hold it too. The speeds never do. The fingerprint is there for
+queries: ModelKnots itself makes it from the configuration again."""
 CHANGES = {
     1: (
         "ALTER TABLE sample RENAME TO old_sample",
@@ -135,25 +140,38 @@ CHANGES = {
         "ALTER TABLE test ADD COLUMN configuration_fingerprint TEXT",
         "ALTER TABLE test ADD COLUMN memory_limit_bytes INTEGER",
     ),
+    3: (
+        "ALTER TABLE test ADD COLUMN skip_reason TEXT",
+        "ALTER TABLE sample ADD COLUMN load_within INTEGER NOT NULL DEFAULT 0",
+    ),
 }
 """What turns a file with this layout into one with the next. These stay as they are when `TABLES`
 changes."""
 
 
+TESTED, FAILED, SKIPPED = OUTCOMES = ("tested", "failed", "skipped")
+"""What can become of a test."""
+
+
 @dataclass(frozen=True)
 class StoredTest:
-    model: str
-    preset: str
-    ended: bool
+    choice: Choice
     load_s: float | None
     """Of a load after which the first answer never came."""
     error: str | None
+    """Why it failed, if it did."""
+    skip_reason: str | None
+    """Why it was not carried out, if it was not."""
     configuration: Configuration | None
     """None when it was stored before this was recorded, or ended before it was read."""
     memory_limit_bytes: int | None
     """The engine's, right before the load."""
     samples: tuple[Sample, ...]
     """In the order they were taken."""
+
+    @property
+    def outcome(self) -> str:
+        return SKIPPED if self.skip_reason else FAILED if self.error else TESTED
 
     @property
     def first_answer(self) -> Sample | None:
@@ -169,6 +187,7 @@ class StoredTest:
 class StoredRun:
     id: int
     started: datetime
+    ended: bool
     provider: str
     engine: str
     engine_version: str | None
@@ -246,8 +265,10 @@ class Results:
     def end_run(self, run: int) -> None:
         self._db.execute("UPDATE run SET ended = ? WHERE id = ?", (_now(), run))
 
-    def start_test(self, run: int, model: str, preset: str) -> int:
-        return self._insert("test", run_id=run, model=model, preset=preset, started=_now())
+    def start_test(self, run: int, choice: Choice) -> int:
+        return self._insert(
+            "test", run_id=run, model=choice.model, preset=choice.preset, started=_now()
+        )
 
     def set_configuration(self, test: int, configuration: Configuration) -> None:
         self._db.execute(
@@ -261,8 +282,13 @@ class Results:
     def set_load(self, test: int, seconds: float) -> None:
         self._db.execute("UPDATE test SET load_s = ? WHERE id = ?", (seconds, test))
 
-    def end_test(self, test: int, error: str | None) -> None:
-        self._db.execute("UPDATE test SET ended = ?, error = ? WHERE id = ?", (_now(), error, test))
+    def end_test(
+        self, test: int, *, error: str | None = None, skip_reason: str | None = None
+    ) -> None:
+        self._db.execute(
+            "UPDATE test SET ended = ?, error = ?, skip_reason = ? WHERE id = ?",
+            (_now(), error, skip_reason, test),
+        )
 
     def add_sample(self, test: int, sample: Sample) -> int:
         """Before it is judged, so that it is kept whatever happens."""
@@ -273,6 +299,7 @@ class Results:
             number=sample.number,
             attempt=sample.attempt,
             load_s=sample.load_s,
+            load_within=answer.holds_load,
             first_token_s=answer.first_token_s,
             total_s=answer.total_s,
             prompt_tokens=answer.prompt_tokens,
@@ -315,6 +342,7 @@ class Results:
         return StoredRun(
             id=run["id"],
             started=datetime.fromisoformat(run["started"]),
+            ended=run["ended"] is not None,
             provider=run["provider"],
             engine=run["engine"],
             engine_version=run["engine_version"],
@@ -330,11 +358,10 @@ class Results:
         ).fetchall()
         stored = row["configuration"]
         return StoredTest(
-            model=row["model"],
-            preset=row["preset"],
-            ended=row["ended"] is not None,
+            choice=Choice(row["model"], row["preset"]),
             load_s=row["load_s"],
-            error=row["error"],
+            error=row["error"] if row["ended"] else "it never came to an end",
+            skip_reason=row["skip_reason"],
             configuration=stored and Configuration.from_json(stored),
             memory_limit_bytes=row["memory_limit_bytes"],
             samples=tuple(_sample(row) for row in samples),
@@ -367,6 +394,7 @@ def _sample(row: sqlite3.Row) -> Sample:
             reasoning=row["reasoning"],
             text=row["text"],
             engine_figures=json.loads(row["engine_figures"]),
+            holds_load=bool(row["load_within"]),
         ),
     )
 

@@ -44,12 +44,16 @@ class Snapshot:
     models: tuple[Model, ...]
     active: tuple[Active, ...]
     """Read last, since unloading a model cuts off its answers."""
+    loads: int | None = None
+    """How many loads the engine has finished since it started, if it tells."""
 
     def busy(self) -> list[str]:
         """The models that answer a request, or that are loading and so may have one waiting."""
         answering = [active.model for active in self.active]
-        loading = [model.id for model in self.models if model.loading]
-        return list(dict.fromkeys(answering + loading))
+        return list(dict.fromkeys(answering + self.loading()))
+
+    def loading(self) -> list[str]:
+        return [model.id for model in self.models if model.loading]
 
     def loaded(self) -> list[str]:
         return [model.id for model in self.models if model.loaded]
@@ -77,7 +81,8 @@ class Memory:
 
 @dataclass(frozen=True)
 class Answer:
-    """One finished answer, with the times on ModelKnots' own clock."""
+    """One finished answer, with the times on ModelKnots' own clock. Both hold the load as well when
+    the model was loaded within this answer."""
 
     first_token_s: float
     """Until the first text, whether it is reasoning or the answer."""
@@ -94,15 +99,34 @@ class Answer:
     text: str
     engine_figures: dict[str, float]
     """What the engine itself says, as far as it does: `first_token_s`, `prompt_tokens_per_s`,
-    `generation_tokens_per_s` and `total_s`. `load_s` is there only when the engine had to load the
-    model within this request."""
+    `generation_tokens_per_s` and `total_s`, none of them with a load. `load_s` is there only when
+    the engine had to load the model within this request."""
+    holds_load: bool = False
+    """The provider cannot load this preset before, so this answer had to."""
+
+    @property
+    def reading_s(self) -> float | None:
+        """Until the first text, without the load that this answer `holds_load`."""
+        return self._without_load(self.first_token_s)
+
+    @property
+    def answering_s(self) -> float | None:
+        """Until the last token, without the same."""
+        return self._without_load(self.total_s)
+
+    def _without_load(self, seconds: float) -> float | None:
+        """None when the engine did not say how long the load within this answer took."""
+        if not self.holds_load:
+            return seconds
+        load_s = self.engine_figures.get("load_s")
+        return None if load_s is None or load_s > seconds else seconds - load_s
 
     @property
     def prompt_tokens_per_s(self) -> float | None:
-        if self.prompt_tokens is None:
+        """Without the engine's figures, so there is none for an answer that holds a load."""
+        if self.prompt_tokens is None or self.holds_load or not self.first_token_s:
             return None
-        read = self.prompt_tokens - (self.cached_tokens or 0)
-        return read / self.first_token_s if self.first_token_s > 0 else None
+        return (self.prompt_tokens - (self.cached_tokens or 0)) / self.first_token_s
 
     @property
     def generation_s(self) -> float:
@@ -131,19 +155,21 @@ class Provider(Protocol):
         """Reads only."""
         ...
 
-    def configuration(self, model: str) -> Configuration:
+    def configuration(self, model: str, preset: str) -> Configuration:
         """Reads only. What cannot be read is marked in it."""
         ...
 
     def unload(self, model: str) -> None:
-        """Asks for it. The model may stay in memory for a while. It ends answers in progress."""
+        """Asks for it. The model may stay in memory for a while. It ends answers in progress, and
+        while any model is loading, it may do so only after that."""
         ...
 
-    def load(self, model: str) -> None:
-        """Returns when the model is loaded."""
+    def load(self, model: str, preset: str) -> bool:
+        """Returns when the model is loaded. False when the provider cannot load it with this preset
+        before it is used, so that the next answer will do it."""
         ...
 
-    def answer(self, model: str, prompt: str, output_tokens: int) -> Answer:
+    def answer(self, model: str, preset: str, prompt: str, output_tokens: int) -> Answer:
         """At temperature 0, with exactly this many tokens and without the prompt cache."""
         ...
 

@@ -471,6 +471,8 @@ def test_older_results_say_that_it_was_not_recorded(start, run, tmp_path):
     db = sqlite3.connect(tmp_path / "data" / "modelknots.db")
     for column in ("configuration", "configuration_fingerprint", "memory_limit_bytes"):
         db.execute(f"ALTER TABLE test DROP COLUMN {column}")
+    db.execute("ALTER TABLE test DROP COLUMN skip_reason")
+    db.execute("ALTER TABLE sample DROP COLUMN load_within")
     db.execute("PRAGMA user_version = 2")
     db.commit()
     db.close()
