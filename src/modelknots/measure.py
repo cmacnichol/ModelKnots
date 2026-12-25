@@ -26,11 +26,15 @@ from modelknots.problems import Problem
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Provider, Snapshot
 from modelknots.results import Results
+from modelknots.storage import StorageFailed
 
 SAMPLES = 3
 ATTEMPTS = 2
 """How often a sample is taken at most. Only one that someone else disturbed is repeated."""
 POLL_S = 0.5
+ENDING_S = 0.02
+"""How long to wait after an answer before the look at who else is active. The engine may still
+count the request that it has just answered."""
 SETTLE_S = 0.5
 """How long a model may still be in use after its answer is complete."""
 UNLOAD_S = 120
@@ -98,7 +102,8 @@ def carry_out(
     provider: Provider, results: Results, run_id: int, plan: Plan, say: Say
 ) -> str | None:
     """Stores everything it measures as soon as it has it. Returns what may still be in memory and
-    why, when not everything could be unloaded at the end. Each copy knows itself what is left."""
+    why, when not everything could be unloaded at the end. Each copy knows itself what is left. When
+    nothing can be stored any more, the run ends early, and `results` know why."""
     stored = 0
 
     def start_test(choice: Choice) -> int:
@@ -106,24 +111,28 @@ def carry_out(
 
     try:
         try:
-            for number, choice in enumerate(plan.choices, 1):
-                say(f"\nTest {number} of {len(plan.choices)}: {choice}")
-                test_id = start_test(choice)
-                stored = number
-                _test(provider, results, test_id, plan, choice, say)
-                later = [plan.copies.get(each) for each in plan.choices[number:]]
-                copy = plan.copies.get(choice)
-                if copy and copy.is_held and (copy.trouble or copy not in later):
-                    _give_back(provider, copy, say)
-        finally:
-            # One that was to stay for a later test, or whose test was cut off.
-            for copy in plan.each_copy():
-                if copy.is_held:
-                    _give_back(provider, copy, say)
-    except KeyboardInterrupt:
-        reason = "the run was interrupted before this test"
-        for choice in plan.choices[stored:]:
-            results.end_test(start_test(choice), skip_reason=reason)
+            try:
+                for number, choice in enumerate(plan.choices, 1):
+                    say(f"\nTest {number} of {len(plan.choices)}: {choice}")
+                    test_id = start_test(choice)
+                    stored = number
+                    _test(provider, results, test_id, plan, choice, say)
+                    later = [plan.copies.get(each) for each in plan.choices[number:]]
+                    copy = plan.copies.get(choice)
+                    if copy and copy.is_held and (copy.trouble or copy not in later):
+                        _give_back(provider, copy, say)
+            finally:
+                # One that was to stay for a later test, or whose test was cut off.
+                for copy in plan.each_copy():
+                    if copy.is_held:
+                        _give_back(provider, copy, say)
+        except KeyboardInterrupt:
+            reason = "the run was interrupted before this test"
+            for choice in plan.choices[stored:]:
+                results.end_test(start_test(choice), skip_reason=reason)
+    except StorageFailed:
+        # `results` know why. The cleaning up does not depend on them.
+        pass
     finally:
         try:
             for copy in plan.each_copy():
@@ -131,7 +140,8 @@ def carry_out(
                 copy.put_back()
         finally:
             left_loaded = None if plan.is_fixed else _leave_empty(provider, say)
-    results.end_run(run_id)
+    if not results.failure:
+        results.end_run(run_id)
     for copy in plan.may_move():
         copy.look_again()
     return left_loaded
@@ -158,6 +168,9 @@ def _test(
         say(f"Failed: {error}")
     except KeyboardInterrupt:
         error = "interrupted"
+        raise
+    except StorageFailed:
+        error = "the results could not be stored any more"
         raise
     finally:
         results.end_test(test_id, error=error, skip_reason=skip_reason)
@@ -366,14 +379,18 @@ class _TestInProgress:
     def _store_and_judge(self, sample: Sample, loads: int | None) -> bool:
         """True when nobody disturbed it, as far as that can be seen. `loads` is how many the engine
         should have finished by now."""
-        row = self.results.add_sample(self.test_id, sample)
-        others = _what_others_did(self.provider, self.choice.model, sample.answer, loads)
-        if moving := [copy.alias for copy in self.plan.may_move() if copy.has_moved()]:
-            reason = f"ModelHarbor was copying or removing {', '.join(moving)} at the same time"
-            others = Verdict(State.INVALID, reason)
-        is_first = sample.is_first_answer and not self.plan.is_fixed
-        verdict = judge(sample.answer, self.plan.output_tokens, others, is_first=is_first)
-        self.results.set_verdict(row, verdict)
+        verdict = NOT_JUDGED
+        try:
+            others = _what_others_did(self.provider, self.choice.model, sample.answer, loads)
+            if moving := [copy.alias for copy in self.plan.may_move() if copy.has_moved()]:
+                reason = f"ModelHarbor was copying or removing {', '.join(moving)} at the same time"
+                others = Verdict(State.INVALID, reason)
+            is_first = sample.is_first_answer and not self.plan.is_fixed
+            verdict = judge(sample.answer, self.plan.output_tokens, others, is_first=is_first)
+        finally:
+            # Also when it was interrupted. Not before the look at the others: storing can take
+            # minutes when the database is away, and whoever disturbed it would be gone.
+            self.results.add_sample(self.test_id, replace(sample, verdict=verdict))
         if others.state == State.INVALID:
             self.say(f"  disturbed: {others.reason}")
         return others.state != State.INVALID
@@ -413,6 +430,7 @@ def _what_others_did(
     if load_s is not None and not answer.holds_load:
         reason = f"the engine loaded the model within it, for {load_s:.2f} s"
         return Verdict(State.INVALID, reason)
+    time.sleep(ENDING_S)
     began = time.monotonic()
     while True:
         try:

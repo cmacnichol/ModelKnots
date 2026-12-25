@@ -191,14 +191,15 @@ def test_nobody_sees_a_run_before_it_shows_that_it_is_going_on(tmp_path, monkeyp
     past_run()
     found = []
     with closing(Results(place(), create=False)) as store:
-        lock = store._storage.lock
+        storage = store._storage._storage
+        lock = storage.lock
 
         def look_and_lock(number):
             with opened(tmp_path) as db:
                 found.append(db.execute("SELECT count(*) FROM run").fetchall())
             return lock(number)
 
-        monkeypatch.setattr(store._storage, "lock", look_and_lock)
+        monkeypatch.setattr(storage, "lock", look_and_lock)
         store.start_run(PROVIDER, Snapshot("oMLX", "0.8.9", (), ()), Prompt("a", "b"), 512)
 
     assert found == [[(1,)]]

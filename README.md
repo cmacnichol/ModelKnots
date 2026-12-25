@@ -123,6 +123,8 @@ CREATE ROLE modelknots LOGIN PASSWORD 'choose one';
 CREATE DATABASE modelknots OWNER modelknots ENCODING 'UTF8' TEMPLATE template0;
 ```
 
+A run needs the database until its end. It waits up to 5 minutes for one that is away, and [stops](#when-the-results-cannot-be-stored) after that.
+
 The driver is an optional extra. `uv sync` in this folder installs it with the tools for development, and this one without them:
 
 ```powershell
@@ -229,6 +231,7 @@ What can happen during a run:
 | A load or an answer takes longer than 10 minutes | It is stopped and stored as failed, and the run goes on |
 | A model has to be copied to the SSD first, and that does not work | The test is skipped and the reason stored. See [below](#a-model-that-is-not-on-the-ssd) |
 | You press Ctrl+C | The finished tests stay and everything is unloaded. The test in progress is stored as failed, those after it as skipped |
+| The results cannot be stored any more | The run cleans up and stops. See [below](#when-the-results-cannot-be-stored) |
 | A client still uses a model at the end | ModelKnots waits up to 5 minutes, then leaves that model loaded and says so |
 
 The command ends with exit code 1 when a test failed or was skipped. Show the latest run, or another one by its number:
@@ -277,6 +280,22 @@ Summary   3 tested, 1 failed
   Gemma-4-26B-8bit, default preset             1.05 s         15,760         77,695.2              1,520.7  3 valid
   Some-Large-Model-8bit, default preset  failed: studio at http://ai-01.example.lan:8000 answered /v1/models/Some-Large-Model-8bit/load with an error: Not enough memory to load the model (status 507)
 ```
+
+### When the results cannot be stored
+
+Before a run asks its question, it checks that it can write. A user with only read rights, a read-only file or a disk with less than 10 MB left is an error, and nothing is unloaded or copied.
+
+A database can also go away during a run. ModelKnots then waits up to 5 minutes for it. What is loaded stays loaded meanwhile. When the database is back, the run goes on, and nothing is missing or stored twice. A results file that another program is writing to is waited for in the same way. A full disk is not.
+
+When the wait is over, or you end it with Ctrl+C:
+
+- Nothing more is tested, everything is unloaded, and a copied model gets its old tier back. ModelKnots does not try to store anything again.
+- The results of the whole run are printed as `modelknots show` would show them, with a note that names the test that is not stored to its end. Copy what you need of it, because nothing else has all of it.
+- The command ends with the reason and exit code 1.
+
+`modelknots show` has what was stored until then, once the database is back. The next run finds out from ModelHarbor what became of a copied model.
+
+The run also stops when another ModelKnots used the interruption to see to its copied model as to [that of a stopped run](#a-model-that-is-not-on-the-ssd).
 
 ### A note about a run
 

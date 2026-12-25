@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from modelknots import comparing
 from modelknots.berth import LOADED, HostCheck, OtherModel
+from modelknots.choosing import Choice
 from modelknots.comparing import MEASURES, Measure
 from modelknots.judging import Sample, State
 from modelknots.modelharbor import Brought, CopiedModel, Copyable, Loan, gb
@@ -42,6 +43,15 @@ def prompt(run: StoredRun) -> str:
 def note(text: str | None) -> list[str]:
     """What the user wrote about a run, if anything."""
     return [f"Note      {text}"] if text else []
+
+
+def not_stored(run: int, cut_off: Choice | None) -> str:
+    """For a run that could store nothing any more. `cut_off` is the test this happened in."""
+    so = (
+        f"Of {cut_off}, nothing but this output may have all that was measured" if cut_off
+        else "All that was measured is stored"
+    )
+    return f"run {run} is not stored to its end. {so}"
 
 
 def when(run: StoredRun) -> str:

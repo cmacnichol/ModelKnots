@@ -1,6 +1,9 @@
 """The tables that the results are in. They are written as SQLite has them, and are the same in
 PostgreSQL but for the names of the types."""
 
+import re
+from contextlib import suppress
+
 from modelknots.problems import Problem
 from modelknots.storage import NoResults, Storage
 
@@ -182,6 +185,7 @@ says what is in it. A login for charts may read this table and nothing else, so 
 no prompt and no address. **Never drop it to make it again:** the rights to a table go with it, and
 the charts would have no access any more. Add a column with `ALTER TABLE`, and empty the table with
 `DELETE FROM figures`. The next command then fills it again."""
+NAMES = tuple(name for table in TABLES for name in re.findall(r"CREATE TABLE (\w+)", table))
 CHANGES = {
     1: (
         "ALTER TABLE sample RENAME TO old_sample",
@@ -373,6 +377,24 @@ CHANGES = {
 changes. PostgreSQL has had tables since layout 10, so from there on they have to work in both."""
 
 
+class _NotKept(Exception):
+    pass
+
+
+def try_to_make(storage: Storage) -> None:
+    """Raises why there can be no tables. Otherwise there are none afterwards either."""
+    with suppress(_NotKept), storage.changing_tables():
+        if storage.layout() is None:
+            _make(storage)
+        raise _NotKept
+
+
+def _make(storage: Storage) -> None:
+    for table in TABLES:
+        storage.change_tables(table)
+    storage.set_layout(LAYOUT)
+
+
 def prepare(storage: Storage, *, create: bool) -> None:
     """Makes the tables where there are none, when it may, and brings older ones up to date."""
     layout = storage.layout()
@@ -383,10 +405,8 @@ def prepare(storage: Storage, *, create: bool) -> None:
             # Someone else may have done it since.
             layout = storage.layout()
             if layout is None:
-                for table in TABLES:
-                    storage.change_tables(table)
+                _make(storage)
                 layout = LAYOUT
-                storage.set_layout(layout)
             while layout in CHANGES:
                 for change in CHANGES[layout]:
                     storage.change_tables(change)

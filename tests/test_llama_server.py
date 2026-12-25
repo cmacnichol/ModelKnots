@@ -3,6 +3,7 @@
 import json
 import re
 import threading
+import time
 
 import pytest
 from conftest import KEY_ENV
@@ -709,3 +710,18 @@ def test_comparing_tests_of_a_fixed_model_says_what_was_not_measured(run_test, f
     assert compared.line("Unknown") == "Unknown in both: artifact, decisions of the engine, host"
     series = run("series", FILE).line("2")
     assert series.endswith("not measured not measured 3 valid")
+
+
+def test_its_own_request_that_the_server_still_counts_disturbs_no_sample(
+    run_test, fixed, monkeypatch
+):
+    monkeypatch.setattr(measure, "ENDING_S", 0.4)
+    stream = fixed._stream
+
+    def end_slowly(*arguments):
+        stream(*arguments)
+        time.sleep(0.1)
+
+    fixed._stream = end_slowly
+
+    assert run_test(FILE).line("Samples") == "Samples 3 valid"

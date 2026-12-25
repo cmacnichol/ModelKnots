@@ -3,6 +3,7 @@ from collections.abc import Callable, Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -316,3 +317,16 @@ def wrongly_valid(harbor, omlx, stored):
         return [state for state, was_moving in latest if was_moving and state == "valid"]
 
     return wrongly_valid
+
+
+@pytest.fixture
+def charted(tmp_path):
+    """The figures for charts as they are, one row for each test."""
+
+    def charted() -> list[SimpleNamespace]:
+        with opened(tmp_path) as db:
+            found = db.execute("SELECT * FROM figures ORDER BY test_id")
+            names = [column[0] for column in found.description]
+            return [SimpleNamespace(**dict(zip(names, row, strict=True))) for row in found]
+
+    return charted

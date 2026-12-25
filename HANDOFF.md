@@ -484,6 +484,19 @@ The dashboard for Grafana, since issue 26 (`grafana/modelknots.json`). The READM
 - The comparison takes only tests with the text of the prompt that the chosen series has, and one per model and preset.
 - Tried with Grafana 11.5.2 and PostgreSQL 18 in containers, with made-up results over eight weeks: two engine versions, a new revision, an edited setting, and tests that failed, were skipped, unverified, copied or incomplete.
 
+What happens when the results cannot be stored any more, since issue 24:
+
+- **`Results` stores through `LastingStorage` (`lasting.py`) only**, which stands before the storage. It waits up to `AWAY_S`, 5 minutes, for one that is away (`StorageAway`), and then does again what was interrupted. So everything has to come to the same when it is done twice: a row gets its number from the server before it is inserted (`begin`, `add`), an update sets fixed values, and what belongs together is a function that `change` calls as a whole. Never call `all_or_nothing` from `Results`, and read nothing within such a function that it changes itself. `begin_run` stores and locks a run in one piece.
+- **A run has all it stores in memory too**, in the same tables of an SQLite database without a file. After a failure for good (`Results.failure`), only the memory gets anything, nothing waits again, and the report at the end comes from there.
+- **What the cleaning up stores raises nothing** (`stops=False`): the end of a test and of the run, and what became of a copy. Everything else raises `StorageFailed`, every time. So the run cannot go on without storing, and the cleaning up does not depend on it.
+- **A lost connection ends the locks.** `come_back` takes them again. The server may still have the old connection, so it is ended first, by the name that each ModelKnots gives its connections. Whoever has a lock after that is another ModelKnots. One that had it and is done has left marks in the table `copy` that this one does not know. In both cases the run stops.
+- **The figures for charts wait for nothing** (`once`), because the next command makes them when they are missing. A run whose figures could not be stored has a note and exit code 0. After a failure they are not even tried.
+- While a model is copied, nothing is stored for up to an hour. The run asks the database for a sign of life every 2 seconds then, because it would not notice otherwise that its lock is gone.
+- A statement without an answer for 30 seconds counts as a lost connection, also when the server only hangs. psycopg has no such limit for all its supported versions, so `_Connection.wait` adds it.
+- **A sample is stored after the look at who else was active**, with its verdict. The wait for a database would hide whoever disturbed it. The storing before the look used to give the engine a moment to end ModelKnots' own request. That is a pause of its own now (`ENDING_S`, 0.02 s). Without it, 14 of 128 rounds on a busy computer took a good sample for a disturbed one.
+- The check before the question writes to a file for real. In PostgreSQL it only tries the rights, so a server with a full disk is noticed when the run is stored. That is after the question, but before anything is unloaded.
+- `tests/cable.py` is what the tests cut between ModelKnots and the server: at once, silently, or right before or after any statement.
+
 **Done when** a change between two oMLX versions is visible in a chart.
 
 ### Step 4: a service on Docker Swarm, with jobs

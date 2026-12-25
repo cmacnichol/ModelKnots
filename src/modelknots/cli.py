@@ -221,12 +221,16 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
     provider = providers.connect(setup)
     snapshot = provider.look()
     harbor = ModelHarbor(settings.modelharbor, setup)
+    store = results.Results.for_a_run(place, _say)
+    if store:
+        at_the_end.enter_context(closing(store))
     leftovers = at_the_end.enter_context(closing(Leftovers(
-        results.Results.if_any(place), harbor, provider, arguments.model, _say, _agrees,
-        is_fixed=snapshot.is_fixed,
+        store, harbor, provider, arguments.model, _say, _agrees, is_fixed=snapshot.is_fixed,
     )))
     if leftovers.see_to():
         snapshot = provider.look()
+    if store and store.failure:
+        raise store.failure
     snapshot = providers.mark_skipped(snapshot, setup, leftovers.leaving)
     if settings.modelharbor and not snapshot.is_fixed:
         chosen = _look_up(harbor, snapshot, arguments.model, setup)
@@ -273,6 +277,8 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
     print(f"Unloads   {unloads}")
     if host:
         _say_what_else_is_loaded(host, setup)
+    if not store:
+        results.Results.check_that_they_can_begin(place)
     print(f"\n{meaning}")
     if not _agrees("Start?"):
         print("Nothing was started.")
@@ -283,45 +289,53 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
     if now and now.problem and host and not host.problem:
         _say_what_else_is_loaded(now, setup)
     loaded = provider.look().loaded()
-    with closing(results.Results(place, create=True)) as store:
-        run_id = store.start_run(
-            setup, snapshot, text, arguments.output_tokens, arguments.note or None
-        )
-        copies: dict[Choice, copying.CopyForTest] = {}
-        for tests in shared:
-            copy = copying.CopyForTest(harbor, store, chosen.loans[tests[0]], _say)
-            copies |= dict.fromkeys(tests, copy)
-        plan = measure.Plan(
-            choices,
-            text,
-            arguments.output_tokens,
-            identify=lambda model, earlier: harbor.look().artifact(
-                model, began, earlier, [copy.artifact for copy in copies.values()]
-            ),
-            loaded=loaded,
-            check_host=berth.look,
-            refresh_is_pending=harbor.refresh_is_pending if settings.modelharbor else None,
-            is_fixed=snapshot.is_fixed,
-            copies=copies,
-            refused=chosen.refused,
-            leftovers=leftovers.during_the_run(),
-        )
-        left: list[str | None] = []
-        undone = [*plan.each_copy(), *leftovers.undone]
+    if not store:
+        store = at_the_end.enter_context(closing(results.Results(place, create=True, say=_say)))
+    run_id = store.start_run(setup, snapshot, text, arguments.output_tokens, arguments.note or None)
+    copies: dict[Choice, copying.CopyForTest] = {}
+    for tests in shared:
+        copy = copying.CopyForTest(harbor, store, chosen.loans[tests[0]], _say)
+        copies |= dict.fromkeys(tests, copy)
+    plan = measure.Plan(
+        choices,
+        text,
+        arguments.output_tokens,
+        identify=lambda model, earlier: harbor.look().artifact(
+            model, began, earlier, [copy.artifact for copy in copies.values()]
+        ),
+        loaded=loaded,
+        check_host=berth.look,
+        refresh_is_pending=harbor.refresh_is_pending if settings.modelharbor else None,
+        is_fixed=snapshot.is_fixed,
+        copies=copies,
+        refused=chosen.refused,
+        leftovers=leftovers.during_the_run(),
+    )
+    left: list[str | None] = []
+    undone = [*plan.each_copy(), *leftovers.undone]
+    run = None
+    try:
         try:
-            try:
-                left.append(measure.carry_out(provider, store, run_id, plan, _say))
-            finally:
-                leftovers.see_to_the_rest()
-            run = store.read(run_id)
-            print(f"\n{report.show(run)}")
+            left.append(measure.carry_out(provider, store, run_id, plan, _say))
         finally:
-            # Also when it was interrupted to the last.
-            for copy in undone:
-                left += copy.all_left
-            for what in dict.fromkeys(filter(None, left)):
-                print(f"\nnote: {what}")
+            leftovers.see_to_the_rest()
+        run = store.read(run_id)
+    finally:
+        # Also when it was interrupted to the last.
+        if store.failure:
+            # Nowhere else is all of it.
+            run = store.read(run_id)
+            left.append(None if store.has_all else wording.not_stored(run_id, store.cut_off))
+        if run:
+            print(f"\n{report.show(run)}")
+        for copy in undone:
+            left += copy.all_left
+        for what in dict.fromkeys(filter(None, left)):
+            print(f"\nnote: {what}")
+        if not store.failure:
             _bring_figures_up_to_date(store)
+    if store.failure:
+        raise store.failure
     return 0 if all(test.outcome == results.TESTED for test in run.tests) else 1
 
 

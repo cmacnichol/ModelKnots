@@ -43,7 +43,7 @@ class Leftovers:
         *,
         is_fixed: bool,
     ) -> None:
-        """`results` are those so far, which it closes. `names` is what the user named for this run,
+        """`results` are those so far. `names` is what the user named for this run,
         `agrees` asks the user something, and
         `is_fixed` says that the provider has only one model, which nobody can unload."""
         self._results = results
@@ -70,11 +70,9 @@ class Leftovers:
         """What the engine calls the models that ModelHarbor may take off during this run."""
 
     def close(self) -> None:
-        """Only from now on, other windows may see to the same."""
+        """Until the results are closed too, no other window sees to the same."""
         for undone in [] if self._is_over else self._for_later:
             self._say_that_it_stays(undone.alias)
-        if self._results:
-            self._results.close()
 
     def see_to(self) -> bool:
         """Before the run. Names what is left, and undoes it when the user agrees. Returns whether

@@ -2,14 +2,18 @@
 server is in its storage, so the rest knows only one kind of SQL."""
 
 import glob
+import shutil
 import sqlite3
-from collections.abc import Iterable, Iterator, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import Any, Protocol
 
 from modelknots.lock import Lock
 from modelknots.problems import Problem
+
+ROOM = 10_000_000
+"""How many bytes have to be free for a results file before a run. Most runs take far less."""
 
 
 class NoResults(Problem):
@@ -24,8 +28,24 @@ class StorageFailed(Exception):
     something that only one test had."""
 
     def __init__(self, what: str, why: object) -> None:
+        self.what = what
         self.why = " ".join(str(why).split())
         super().__init__(f"{what} failed ({self.why})")
+
+
+class StorageAway(StorageFailed):
+    """It may be back in a moment. Nobody can tell whether it still did what it was asked for."""
+
+
+class TakenOver(StorageFailed):
+    """The storage is there, but the lock of a run ended meanwhile, and someone else had it."""
+
+    def __init__(self, what: str, run: int) -> None:
+        super().__init__(
+            what,
+            f"while the connection to it was lost, another ModelKnots took run {run} for a "
+            "stopped one",
+        )
 
 
 class Row(Protocol):
@@ -45,11 +65,25 @@ class Storage(Protocol):
         """Each `?` stands for a value. Whatever it changes is kept from now on, unless it is one of
         several that are `all_or_nothing`."""
 
+    def number(self, table: str) -> int | None:
+        """One for a new row, so that this can be inserted a second time without harm. None where
+        nobody ever has to do that."""
+
+    def insert(self, table: str, number: int | None, values: Mapping[str, object]) -> int:
+        """Returns the number of the row."""
+
     def all_or_nothing(self) -> AbstractContextManager[None]:
         """When something within it fails, everything stays as it was."""
 
     def one_at_a_time(self) -> AbstractContextManager[None]:
         """All or nothing too, and every other ModelKnots waits here meanwhile."""
+
+    def try_out(self, tables: Sequence[str]) -> None:
+        """Whether it can write there. Afterwards, everything is as before."""
+
+    def come_back(self) -> None:
+        """Call this after `StorageAway`, before anything else. It has every lock again then, or
+        raises why not."""
 
     def layout(self) -> int | None:
         """None when there are no tables yet."""
@@ -93,15 +127,41 @@ class FileStorage:
         with self._failing():
             return self._db.execute(statement, values).fetchall()
 
+    def number(self, table: str) -> int | None:
+        return None
+
+    def insert(self, table: str, number: int | None, values: Mapping[str, object]) -> int:
+        if number is not None:
+            values = {"id": number, **values}
+        [row] = self.execute(f"{insertion(table, values)} RETURNING id", tuple(values.values()))
+        stored: int = row["id"]
+        return stored
+
     @contextmanager
     def all_or_nothing(self) -> Iterator[None]:
         self.execute("BEGIN IMMEDIATE")
         try:
             yield
+            self.execute("COMMIT")
         except BaseException:
-            self.execute("ROLLBACK")
+            # SQLite may have done that already, for example when the disk is full.
+            if self._db.in_transaction:
+                self.execute("ROLLBACK")
             raise
-        self.execute("COMMIT")
+
+    def try_out(self, tables: Sequence[str]) -> None:
+        with suppress(OSError):
+            free = shutil.disk_usage(self._path.resolve().parent).free
+            if free < ROOM:
+                raise StorageFailed(
+                    "the results file", f"its disk has only {free / 1e6:.1f} MB left"
+                )
+        with self.changing_tables():
+            # This writes, although it is the same number. An empty file has none, or 0.
+            self.set_layout(self.layout() or 0)
+
+    def come_back(self) -> None:
+        """Nothing was lost: somebody else was writing for too long."""
 
     def one_at_a_time(self) -> AbstractContextManager[None]:
         return self.all_or_nothing()
@@ -171,4 +231,12 @@ class FileStorage:
         try:
             yield
         except sqlite3.Error as error:
-            raise StorageFailed("the results file", error) from None
+            # The first byte is the kind of error. The module's own ones have none.
+            is_busy = getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY
+            kind = StorageAway if is_busy else StorageFailed
+            raise kind("the results file", error) from None
+
+
+def insertion(table: str, columns: Collection[str], rows: int = 1) -> str:
+    marks = f"({', '.join('?' * len(columns))})"
+    return f"INSERT INTO {table} ({', '.join(columns)}) VALUES {', '.join([marks] * rows)}"

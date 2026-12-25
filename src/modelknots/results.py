@@ -3,7 +3,8 @@ what it has."""
 
 import json
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from itertools import batched
@@ -15,6 +16,7 @@ from modelknots.choosing import Choice
 from modelknots.config import PostgresConfig, ProviderConfig
 from modelknots.configuration import Configuration
 from modelknots.judging import Sample, State, Verdict, for_median, together
+from modelknots.lasting import LastingStorage
 from modelknots.modelharbor import (
     Artifact,
     Brought,
@@ -27,8 +29,16 @@ from modelknots.modelharbor import (
 from modelknots.problems import Problem
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
-from modelknots.storage import FileStorage, NoResults, Row, Storage, StorageFailed
-from modelknots.tables import prepare
+from modelknots.storage import (
+    FileStorage,
+    NoResults,
+    Row,
+    Storage,
+    StorageFailed,
+    TakenOver,
+    insertion,
+)
+from modelknots.tables import NAMES, prepare, try_to_make
 
 DEFAULT_PATH = Path("data/modelknots.db")
 Place = Path | PostgresConfig
@@ -200,25 +210,71 @@ class StoredRun:
 
 
 class Results:
-    def __init__(self, where: Place | Storage, *, create: bool) -> None:
+    def __init__(
+        self,
+        where: Place | Storage,
+        *,
+        create: bool,
+        say: Callable[[str], None] | None = None,
+    ) -> None:
         """Raises `NoResults` when there are none and it may not `create` what they go into. A
-        storage that is open already may be in the middle of something that is all or nothing."""
-        try:
-            self._storage = _open(where, create=create)
+        storage that is open already may be in the middle of something that is all or nothing. With
+        `say` they are for a run. Then it is a problem when nothing can be written, and later on
+        `say` is told when they are away."""
+        with _usable(where):
+            storage = _open(where, create=create)
             try:
-                prepare(self._storage, create=create)
+                prepare(storage, create=create)
+                if say:
+                    storage.try_out(NAMES)
             except BaseException:
-                self._storage.close()
+                storage.close()
                 raise
-        except StorageFailed as failure:
-            raise Problem(f"{_name(where)} cannot be used for results ({failure.why})") from None
+        self._storage = LastingStorage(storage, say, self._check_that_nobody_took_over)
+        self._marks: dict[int, set[str | None]] = {}
+        """When each copy that this ModelKnots takes care of was put back, taken off or forgotten,
+        as far as it knows."""
+        self._in_progress: int | None = None
+        """The test that was begun last, until its end is stored."""
+        self.has_all = False
+        """Whether this run is stored to its end."""
 
     @classmethod
-    def if_any(cls, where: Place) -> "Results | None":
+    def for_a_run(cls, where: Place, say: Callable[[str], None]) -> "Results | None":
+        """None when there are none yet."""
         try:
-            return cls(where, create=False)
+            return cls(where, create=False, say=say)
         except NoResults:
             return None
+
+    @staticmethod
+    def check_that_they_can_begin(where: Place) -> None:
+        """For a run when there are none yet, before the user has agreed to it. There are none
+        afterwards either."""
+        with _usable(where), closing(_open(where, create=True)) as storage:
+            storage.try_out(())
+            try_to_make(storage)
+
+    @property
+    def failure(self) -> StorageFailed | None:
+        """Why nothing is stored any more, if that is so. What this run has found out can still be
+        read then, and nothing else."""
+        return self._storage.failure
+
+    @property
+    def cut_off(self) -> Choice | None:
+        """The test of this run that is not stored to its end."""
+        if self._in_progress is None:
+            return None
+        [row] = self._storage.read(
+            "SELECT model, preset FROM test WHERE id = ?", (self._in_progress,)
+        )
+        return Choice(row["model"], row["preset"])
+
+    def stay(self) -> None:
+        """Call this now and then where a run stores nothing for long. When the connection was lost,
+        other windows take it for a stopped one until it has noticed that."""
+        self._storage.stay()
 
     def close(self) -> None:
         self._storage.close()
@@ -232,43 +288,41 @@ class Results:
         note: str | None = None,
     ) -> int:
         """From now on until `close`, other windows see that the run is going on."""
-        with self._storage.all_or_nothing():
-            run = self._insert(
-                "run",
-                started=_now(),
-                provider=provider.name,
-                provider_type=provider.type,
-                address=provider.address,
-                engine=snapshot.engine,
-                engine_version=snapshot.version,
-                prompt_name=prompt.name,
-                prompt_fingerprint=prompt.fingerprint,
-                output_tokens=output_tokens,
-                modelknots_version=__version__,
-                ssd_bytes_per_s=provider.ssd_bytes_per_s,
-                note=note,
-            )
-            # Before anyone else can see the run, and take it for a stopped one.
-            if not self._storage.lock(run):
-                raise Problem(f"another window has the lock of run {run}")
-        return run
+        return self._storage.begin_run(dict(
+            started=_now(),
+            provider=provider.name,
+            provider_type=provider.type,
+            address=provider.address,
+            engine=snapshot.engine,
+            engine_version=snapshot.version,
+            prompt_name=prompt.name,
+            prompt_fingerprint=prompt.fingerprint,
+            output_tokens=output_tokens,
+            modelknots_version=__version__,
+            ssd_bytes_per_s=provider.ssd_bytes_per_s,
+            note=note,
+        ))
 
     def set_note(self, run: int, note: str | None) -> None:
         self._storage.execute("UPDATE run SET note = ? WHERE id = ?", (note, run))
 
     def end_run(self, run: int) -> None:
-        self._storage.execute("UPDATE run SET ended = ? WHERE id = ?", (_now(), run))
+        self._storage.execute(
+            "UPDATE run SET ended = ? WHERE id = ?", (_now(), run), stops=False
+        )
+        self.has_all = not self.failure
 
     def start_test(self, run: int, choice: Choice, *, was_loaded: bool) -> int:
         """`was_loaded` is whether the model was loaded when the run began."""
-        return self._insert(
-            "test",
+        test = self._storage.begin("test", dict(
             run_id=run,
             model=choice.model,
             preset=choice.preset,
             started=_now(),
             was_loaded=was_loaded,
-        )
+        ))
+        self._in_progress = test
+        return test
 
     def set_model(self, test: int, model: str) -> None:
         """What the engine calls it, once it knows it."""
@@ -276,8 +330,7 @@ class Results:
 
     def start_copy(self, test: int, modelharbor: str, loan: Loan, request_note: str) -> int:
         """Before ModelHarbor is asked, so that it can be undone whatever happens."""
-        return self._insert(
-            "copy",
+        copy = self._storage.begin("copy", dict(
             test_id=test,
             modelharbor=modelharbor,
             artifact=loan.model.artifact,
@@ -289,44 +342,71 @@ class Results:
             request_note=request_note,
             goes_back_to=loan.goes_back_to,
             brings=json.dumps([asdict(each) for each in loan.model.brings]),
-        )
+        ))
+        self._marks[copy] = set()
+        return copy
 
     def set_copied(self, copy: int, copied: Copied) -> None:
-        with self._storage.all_or_nothing():
-            self._storage.execute(
+        numbered = [(self._storage.number("copied"), model) for model in copied.models]
+
+        def store(storage: Storage) -> None:
+            storage.execute(
                 "UPDATE copy SET copy_s = ?, waited_s = ?, unknown_reason = ? WHERE id = ?",
                 (copied.seconds, copied.waited_s, copied.unknown_because, copy),
             )
-            for model in copied.models:
-                self._insert(
-                    "copied",
+            for number, model in numbered:
+                storage.insert("copied", number, dict(
                     copy_id=copy,
                     alias=model.alias,
                     source_tier=model.source,
                     source_role=model.source_role,
                     bytes=model.bytes,
-                )
+                ))
+
+        self._storage.change(store)
 
     def set_put_back(self, copy: int) -> None:
-        self._storage.execute("UPDATE copy SET put_back = ? WHERE id = ?", (_now(), copy))
+        self._mark(copy, "put_back")
 
     def set_taken_off(self, copy: int) -> None:
-        self._storage.execute("UPDATE copy SET taken_off = ? WHERE id = ?", (_now(), copy))
+        self._mark(copy, "taken_off")
 
     def forget_copy(self, copy: int) -> None:
         """When there is nothing for ModelKnots to undo any more, or the user has dismissed it."""
-        self._storage.execute("UPDATE copy SET forgotten = ? WHERE id = ?", (_now(), copy))
+        self._mark(copy, "forgotten")
+
+    def _mark(self, copy: int, what: str) -> None:
+        """Stops nothing when it fails: the next run asks ModelHarbor what became of the copy."""
+        now = _now()
+        self._marks.setdefault(copy, set()).add(now)
+        self._storage.execute(
+            f"UPDATE copy SET {what} = ? WHERE id = ?", (now, copy), stops=False
+        )
+
+    def _check_that_nobody_took_over(self, storage: Storage) -> None:
+        """While the locks were gone. Whoever still has one was found out already."""
+        for copy, known in self._marks.items():
+            for row in storage.execute(
+                "SELECT copy.*, test.run_id FROM copy JOIN test ON test.id = copy.test_id "
+                "WHERE copy.id = ?",
+                (copy,),
+            ):
+                marks = {row["put_back"], row["taken_off"], row["forgotten"]}
+                if marks - known - {None}:
+                    raise TakenOver(storage.where, row["run_id"])
 
     def copies_left(self) -> list[StoredCopy]:
         """Those of earlier runs that may not be undone yet, the latest first. A run that is still
         going on, or that another window takes care of, is left out. The others are this one's to
         take care of until `close`."""
-        rows = self._storage.execute(
+        rows = self._storage.read(
             "SELECT copy.*, test.run_id FROM copy JOIN test ON test.id = copy.test_id "
             "WHERE forgotten IS NULL AND (put_back IS NULL OR taken_off IS NULL) "
             "ORDER BY copy.asked DESC, copy.id DESC"
         )
-        return [_stored_copy(row) for row in rows if self._storage.lock(row["run_id"])]
+        ours = [row for row in rows if self._storage.lock(row["run_id"])]
+        self._marks |= {row["id"]: {row["put_back"], row["taken_off"]} for row in ours}
+        return [_stored_copy(row) for row in ours]
 
     def set_artifact(self, test: int, artifact: Artifact) -> None:
         self._storage.execute(
@@ -358,16 +438,19 @@ class Results:
 
     def set_loaded_bytes(self, test: int, loaded_bytes: int) -> None:
         """How much each load of the test read. Known only after them."""
-        with self._storage.all_or_nothing():
-            self._storage.execute(
+
+        def store(storage: Storage) -> None:
+            storage.execute(
                 "UPDATE test SET loaded_bytes = ?, load_bytes_per_s = ? / NULLIF(load_s, 0) "
                 "WHERE id = ?",
                 (loaded_bytes, loaded_bytes, test),
             )
-            self._storage.execute(
+            storage.execute(
                 "UPDATE sample SET load_bytes_per_s = ? / NULLIF(load_s, 0) WHERE test_id = ?",
                 (loaded_bytes, test),
             )
+
+        self._storage.change(store)
 
     def set_memory_used(self, test: int, used: int) -> None:
         self._storage.execute("UPDATE test SET memory_used_bytes = ? WHERE id = ?", (used, test))
@@ -383,13 +466,14 @@ class Results:
         self._storage.execute(
             "UPDATE test SET ended = ?, error = ?, skip_reason = ? WHERE id = ?",
             (_now(), error, skip_reason, test),
+            stops=False,
         )
+        if not self.failure:
+            self._in_progress = None
 
-    def add_sample(self, test: int, sample: Sample) -> int:
-        """Before it is judged, so that it is kept whatever happens."""
+    def add_sample(self, test: int, sample: Sample) -> None:
         answer = sample.answer
-        return self._insert(
-            "sample",
+        self._storage.add("sample", dict(
             test_id=test,
             number=sample.number,
             attempt=sample.attempt,
@@ -408,116 +492,101 @@ class Results:
             text=answer.text,
             state=sample.verdict.state,
             reason=sample.verdict.reason,
-        )
-
-    def set_verdict(self, sample: int, verdict: Verdict) -> None:
-        self._storage.execute(
-            "UPDATE sample SET state = ?, reason = ? WHERE id = ?",
-            (verdict.state, verdict.reason, sample),
-        )
+        ))
 
     def add_to_verdicts(self, test: int, verdict: Verdict) -> None:
         """What is found out later about all samples of a test."""
-        with self._storage.all_or_nothing():
-            samples = self._storage.execute(
-                "SELECT id, state, reason FROM sample WHERE test_id = ?", (test,)
-            )
-            for row in samples:
-                known = Verdict(State(row["state"]), row["reason"])
-                self.set_verdict(row["id"], together(known, verdict))
+        samples = self._storage.read(
+            "SELECT number, attempt, state, reason FROM sample WHERE test_id = ?", (test,)
+        )
+        # Not within `store`: it would add the reason once more when it is called again.
+        verdicts = {
+            (row["number"], row["attempt"]):
+                together(Verdict(State(row["state"]), row["reason"]), verdict)
+            for row in samples
+        }
+
+        def store(storage: Storage) -> None:
+            # In memory, a sample may have another `id`.
+            for (number, attempt), both in verdicts.items():
+                storage.execute(
+                    "UPDATE sample SET state = ?, reason = ? "
+                    "WHERE test_id = ? AND number = ? AND attempt = ?",
+                    (both.state, both.reason, test, number, attempt),
+                )
+
+        self._storage.change(store)
 
     def read(self, number: int | None) -> StoredRun:
         """That run, or the latest. One that was taken over from a file can have a higher number
         than later ones."""
         chosen = number
         if chosen is None:
-            latest = self._storage.execute(
-                "SELECT id FROM run ORDER BY started DESC, id DESC LIMIT 1"
-            )
+            latest = self._storage.read("SELECT id FROM run ORDER BY started DESC, id DESC LIMIT 1")
             chosen = latest[0]["id"] if latest else None
-        runs = self._runs("run.id = ?", (chosen,))
+        runs = _runs(self._storage.read, "run.id = ?", (chosen,))
         if not runs:
             raise Problem("there is no run yet" if number is None else f"there is no run {number}")
         return runs[0]
 
     def read_all(self) -> list[StoredRun]:
         """In order of time."""
-        return self._runs("1 = 1")
-
-    def _runs(self, which: str, values: Sequence[object] = ()) -> list[StoredRun]:
-        """`which` is what has to be true of them. It takes as many statements for all of them as
-        for one, because a server on another computer needs its time for each."""
-
-        def rows(table: str, *joins: str, order: str = "") -> Sequence[Row]:
-            return self._storage.execute(
-                f"SELECT {table}.* FROM {' JOIN '.join((table, *joins))} WHERE {which} "
-                f"ORDER BY {order}{table}.id",
-                values,
-            )
-
-        run, test = "run ON run.id = test.run_id", "test ON test.id = {}.test_id"
-        runs = rows("run", order="run.started, ")
-        of_runs = _Rows(
-            tests=_by("run_id", rows("test", run)),
-            samples=_by("test_id", rows("sample", test.format("sample"), run)),
-            copies=_by("test_id", rows("copy", test.format("copy"), run)),
-            copied=_by(
-                "copy_id",
-                rows("copied", "copy ON copy.id = copied.copy_id", test.format("copy"), run),
-            ),
-        )
-        return [_run(run, of_runs) for run in runs]
+        return _runs(self._storage.read)
 
     def lacks_figures(self) -> bool:
         """Whether a test that is over has none yet."""
-        return bool(self._over("NOT EXISTS (SELECT 1 FROM figures WHERE test_id = test.id)"))
-
-    def _over(self, which: str = "1 = 1") -> list[int]:
-        """The tests that are over, of those that `which` is true of."""
-        rows = self._storage.execute(
-            f"SELECT test.id, test.run_id, {HAS_ENDED} AS has_ended FROM test "
-            f"JOIN run ON run.id = test.run_id WHERE ({HAS_ENDED} OR {WAS_STOPPED}) AND {which} "
-            "ORDER BY test.id"
-        )
-        doubtful = {row["run_id"] for row in rows if not row["has_ended"]}
-        going_on = {run for run in doubtful if self._storage.is_locked_by_others(run)}
-        return [row["id"] for row in rows if row["has_ended"] or row["run_id"] not in going_on]
+        without = "NOT EXISTS (SELECT 1 FROM figures WHERE test_id = test.id)"
+        return self._storage.once(lambda storage: bool(_over(storage, without)))
 
     def set_figures(
         self, calculate: Callable[[Sequence[StoredRun]], Mapping[int, Mapping[str, object]]]
     ) -> None:
-        """Of every test that is over. `calculate` returns the columns of each test by its id. If
-        two did this at the same time, older figures could take the place of newer ones."""
-        with self._storage.one_at_a_time():
-            # Before the results are read, since another test may end meanwhile.
-            over = self._over()
-            figures = calculate(self.read_all())
-            stored = {
-                row["test_id"]: row for row in self._storage.execute("SELECT * FROM figures")
-            }
-            changed = [
-                {"test_id": test, **figures[test]}
-                for test in over
-                if not _is_as_stored(figures[test], stored.get(test))
-            ]
-            for rows in batched(changed, AT_ONCE):
-                names = list(rows[0])
-                marks = f"({', '.join('?' * len(names))})"
-                self._storage.execute(
-                    f"INSERT INTO figures ({', '.join(names)}) "
-                    f"VALUES {', '.join([marks] * len(rows))} ON CONFLICT (test_id) DO UPDATE SET "
-                    f"{', '.join(f'{name} = excluded.{name}' for name in names)}",
-                    [row[name] for row in rows for name in names],
-                )
+        """Of every test that is over. `calculate` returns the columns of each test by its id."""
+        self._storage.once(lambda storage: _set_figures(storage, calculate))
 
-    def _insert(self, table: str, **values: object) -> int:
-        names = ", ".join(values)
-        marks = ", ".join("?" * len(values))
-        [row] = self._storage.execute(
-            f"INSERT INTO {table} ({names}) VALUES ({marks}) RETURNING id", tuple(values.values())
-        )
-        number: int = row["id"]
-        return number
+
+def _over(storage: Storage, which: str = "1 = 1") -> list[int]:
+    """The tests that are over, of those that `which` is true of."""
+    rows = storage.execute(
+        f"SELECT test.id, test.run_id, {HAS_ENDED} AS has_ended FROM test "
+        f"JOIN run ON run.id = test.run_id WHERE ({HAS_ENDED} OR {WAS_STOPPED}) AND {which} "
+        "ORDER BY test.id"
+    )
+    doubtful = {row["run_id"] for row in rows if not row["has_ended"]}
+    going_on = {run for run in doubtful if storage.is_locked_by_others(run)}
+    return [row["id"] for row in rows if row["has_ended"] or row["run_id"] not in going_on]
+
+
+def _set_figures(
+    storage: Storage,
+    calculate: Callable[[Sequence[StoredRun]], Mapping[int, Mapping[str, object]]],
+) -> None:
+    # If two did this at the same time, older figures could take the place of newer ones.
+    with storage.one_at_a_time():
+        # Before the results are read, since another test may end meanwhile.
+        over = _over(storage)
+        figures = calculate(_runs(storage.execute))
+        stored = {row["test_id"]: row for row in storage.execute("SELECT * FROM figures")}
+        changed = [
+            {"test_id": test, **figures[test]}
+            for test in over
+            if not _is_as_stored(figures[test], stored.get(test))
+        ]
+        for rows in batched(changed, AT_ONCE):
+            names = list(rows[0])
+            storage.execute(
+                f"{insertion('figures', names, len(rows))} ON CONFLICT (test_id) DO UPDATE SET "
+                f"{', '.join(f'{name} = excluded.{name}' for name in names)}",
+                [row[name] for row in rows for name in names],
+            )
+
+
+@contextmanager
+def _usable(where: Place | Storage) -> Iterator[None]:
+    try:
+        yield
+    except StorageFailed as failure:
+        raise Problem(f"{_name(where)} cannot be used for results ({failure.why})") from None
 
 
 def _open(where: Place | Storage, *, create: bool) -> Storage:
@@ -552,6 +621,35 @@ def _by(column: str, rows: Sequence[Row]) -> defaultdict[int, list[Row]]:
     for row in rows:
         found[row[column]].append(row)
     return found
+
+
+def _runs(
+    read: Callable[[str, Sequence[object]], Sequence[Row]],
+    which: str = "1 = 1",
+    values: Sequence[object] = (),
+) -> list[StoredRun]:
+    """In order of time. `which` is what has to be true of them. It takes as many statements for all
+    of them as for one, because a server on another computer needs its time for each."""
+
+    def rows(table: str, *joins: str, order: str = "") -> Sequence[Row]:
+        return read(
+            f"SELECT {table}.* FROM {' JOIN '.join((table, *joins))} WHERE {which} "
+            f"ORDER BY {order}{table}.id",
+            values,
+        )
+
+    run, test = "run ON run.id = test.run_id", "test ON test.id = {}.test_id"
+    runs = rows("run", order="run.started, ")
+    of_runs = _Rows(
+        tests=_by("run_id", rows("test", run)),
+        samples=_by("test_id", rows("sample", test.format("sample"), run)),
+        copies=_by("test_id", rows("copy", test.format("copy"), run)),
+        copied=_by(
+            "copy_id",
+            rows("copied", "copy ON copy.id = copied.copy_id", test.format("copy"), run),
+        ),
+    )
+    return [_run(run, of_runs) for run in runs]
 
 
 def _run(run: Row, rows: _Rows) -> StoredRun:

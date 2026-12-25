@@ -256,6 +256,8 @@ class CopyForTest:
         """`when` is how what others do now stands to the copy: `while` or `since` it was made."""
         patience, said = _Patience(self._say), 0
         while True:
+            # A copy can take an hour, and nothing is stored meanwhile.
+            self._results.stay()
             situation = None
             held_up: str | None = "the copy did not get any further"
             try:

@@ -12,7 +12,7 @@ from typing import Any
 from modelknots.config import PostgresConfig
 from modelknots.problems import Problem
 from modelknots.results import Results
-from modelknots.storage import FileStorage, Row, Storage, StorageFailed
+from modelknots.storage import FileStorage, Row, Storage, StorageFailed, insertion
 
 PARTS = {
     "test": ("run_id", "run"),
@@ -136,8 +136,6 @@ def _identity(run: Row) -> tuple[object, ...]:
 def _insert(new: Storage, table: str, rows: Sequence[Mapping[str, Any]]) -> None:
     for some in batched(rows, ROWS):
         names = tuple(some[0])
-        marks = f"({', '.join('?' * len(names))})"
         new.execute(
-            f"INSERT INTO {table} ({', '.join(names)}) VALUES {', '.join([marks] * len(some))}",
-            [row[name] for row in some for name in names],
+            insertion(table, names, len(some)), [row[name] for row in some for name in names]
         )

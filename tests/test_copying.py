@@ -8,8 +8,7 @@ from fake_modelharbor import NAS, SSD, Job
 from fake_omlx import Model
 from keeping import everything
 
-from modelknots import cli, copying, measure, results
-from modelknots.storage import StorageFailed
+from modelknots import cli, copying, measure
 
 QWEN, GLM = "Qwen3-30B-4bit", "GLM-5-4bit"
 GB = 1_000_000_000
@@ -748,25 +747,6 @@ def test_a_modelharbor_that_stays_away_is_reported(copy, harbor, omlx, glm, impa
     )
     assert "status 503" in note
     assert stored("SELECT put_back, taken_off FROM copy") == [(None, None)]
-
-
-@pytest.mark.parametrize("broken", ["end_test", "set_put_back"])
-def test_a_results_file_that_fails_keeps_nothing_from_being_undone(
-    copy, omlx, glm, monkeypatch, broken
-):
-    def fail(*_, **__):
-        raise StorageFailed("the results file", "database or disk is full")
-
-    monkeypatch.setattr(results.Results, broken, fail)
-
-    result = copy()
-
-    assert result.err == "error: the results file failed (database or disk is full)\n"
-    assert glm.assigned == NAS and not any(model.loaded for model in omlx.models)
-    if broken == "set_put_back":
-        assert result.line("note:") == (
-            "note: glm-5 is still on ssd. ModelHarbor takes it off by itself as soon as it can"
-        )
 
 
 # The admin token

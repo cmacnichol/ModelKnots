@@ -52,19 +52,6 @@ OF_RESULTS = ("prompt_tokens_per_s", "generation_tokens_per_s", "time_to_first_t
 
 
 @pytest.fixture
-def charted(tmp_path):
-    """The rows as they are, one for each test."""
-
-    def charted() -> list[SimpleNamespace]:
-        with opened(tmp_path) as db:
-            found = db.execute("SELECT * FROM figures ORDER BY test_id")
-            names = [column[0] for column in found.description]
-            return [SimpleNamespace(**dict(zip(names, row, strict=True))) for row in found]
-
-    return charted
-
-
-@pytest.fixture
 def figures_of(run, charted) -> Callable[..., list[SimpleNamespace]]:
     """Of a run with these tests, once a command has looked at it."""
 

@@ -1,16 +1,19 @@
 """Results in a PostgreSQL database, which several computers can share."""
 
 import re
-from collections.abc import Iterator, Sequence
+import secrets
+import time
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from typing import Any
 
 from modelknots.config import PostgresConfig
 from modelknots.problems import Problem
-from modelknots.storage import Row, StorageFailed
+from modelknots.storage import Row, StorageAway, StorageFailed, TakenOver, insertion
 
 try:
     import psycopg
-    from psycopg.rows import dict_row
+    from psycopg.rows import DictRow, dict_row
 except ImportError as error:
     raise Problem(
         "the config file names a PostgreSQL database, and the driver for it is not installed "
@@ -35,6 +38,31 @@ CONNECT_S = 10
 IDLE_S, INTERVAL_S, TRIES = 30, 10, 3
 """When nothing has come from the other side for `IDLE_S`, it is asked `TRIES` times. So both notice
 within a minute when the other computer is off. The server then ends the locks."""
+ANSWER_S = 30
+"""How long the answer to one statement may take. The connection counts as lost after that, because
+a server that hangs, or is gone without a word, could keep a run waiting forever."""
+ENDS_S = 5
+"""How long the server may take to end a connection."""
+
+
+class _Connection(psycopg.Connection[DictRow]):
+    def wait(self, gen: Generator[Any, Any, Any], *arguments: Any, **named: Any) -> Any:
+        """Everything that waits for the server goes through this."""
+        return super().wait(self._limited(gen), *arguments, **named)
+
+    def _limited(self, gen: Generator[Any, Any, Any]) -> Generator[Any, Any, Any]:
+        until = time.monotonic() + ANSWER_S
+        try:
+            wants = next(gen)
+            while True:
+                # Every 0.1 s, even when nothing has come.
+                ready = yield wants
+                if not ready and time.monotonic() >= until:
+                    self.pgconn.finish()
+                    raise psycopg.OperationalError(f"no answer for {ANSWER_S} s")
+                wants = gen.send(ready)
+        except StopIteration as done:
+            return done.value
 
 
 class PostgresStorage:
@@ -42,16 +70,23 @@ class PostgresStorage:
 
     def __init__(self, config: PostgresConfig) -> None:
         self.where = str(config)
+        self._config = config
         self._locks: set[int] = set()
+        self._name = f"modelknots {secrets.token_hex(4)}"
+        """By which the server lists its connections, and those of nobody else."""
+        self._connect()
+
+    def _connect(self) -> None:
+        config = self._config
         password = config.password()
-        with self._failing():
-            self._db = psycopg.connect(
+        try:
+            self._db = _Connection.connect(
                 host=config.host.strip("[]"),
                 port=config.port,
                 dbname=config.database,
                 user=config.user,
                 password=password,
-                application_name="modelknots",
+                application_name=self._name,
                 client_encoding="utf8",
                 connect_timeout=CONNECT_S,
                 keepalives_idle=IDLE_S,
@@ -62,6 +97,8 @@ class PostgresStorage:
                 prepare_threshold=None,
                 row_factory=dict_row,
             )
+        except psycopg.Error as error:
+            raise StorageAway(self.where, error) from None
         try:
             for setting, value in {
                 "search_path": SCHEMA,
@@ -81,6 +118,26 @@ class PostgresStorage:
             )
             return cursor.fetchall() if cursor.description else []
 
+    def number(self, table: str) -> int | None:
+        [row] = self.execute(
+            "SELECT nextval(pg_get_serial_sequence(?, 'id')) AS number", (table,)
+        )
+        number: int = row["number"]
+        return number
+
+    def insert(self, table: str, number: int | None, values: Mapping[str, object]) -> int:
+        assert number is not None
+        new = {"id": number, **values}
+        if not self.execute(
+            f"{insertion(table, new)} ON CONFLICT (id) DO NOTHING RETURNING id",
+            tuple(new.values()),
+        ):
+            # An earlier try has stored it, and only the answer got lost.
+            [row] = self.execute(f"SELECT * FROM {table} WHERE id = ?", (number,))
+            if any(row[name] != _value(value) for name, value in values.items()):
+                raise StorageFailed(self.where, f"it has another {table} with the number {number}")
+        return number
+
     @contextmanager
     def all_or_nothing(self) -> Iterator[None]:
         with self._failing(), self._db.transaction():
@@ -91,6 +148,39 @@ class PostgresStorage:
         with self.all_or_nothing():
             self.execute("SELECT pg_advisory_xact_lock(?, ?)", (LOCKS, ONE_AT_A_TIME))
             yield
+
+    def try_out(self, tables: Sequence[str]) -> None:
+        """Whether the user may do it. A server that is full shows that only when the run is stored,
+        but then nothing has been unloaded yet either."""
+        with self.all_or_nothing():
+            for table in tables:
+                self.execute(f"INSERT INTO {table} SELECT * FROM {table} WHERE 1 = 0")
+                self.execute(f"SELECT 1 FROM {table} WHERE 1 = 0 FOR UPDATE")
+            for row in self.execute(
+                f"SELECT relname FROM pg_class WHERE relnamespace = to_regnamespace('{SCHEMA}') "
+                "AND CASE relkind WHEN 'S' THEN NOT has_sequence_privilege(oid, 'USAGE') END"
+            ):
+                raise StorageFailed(
+                    self.where, f"permission denied for sequence {row['relname']}"
+                )
+
+    def come_back(self) -> None:
+        self._db.close()
+        self._connect()
+        # The server may not have noticed yet that the old connection is gone. It would keep the
+        # locks, and may still be at work on what came last.
+        until = time.monotonic() + ENDS_S
+        while self.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE application_name = ? AND pid != pg_backend_pid()",
+            (self._name,),
+        ):
+            if time.monotonic() >= until:
+                raise StorageAway(self.where, "the server does not end the lost connection")
+            time.sleep(0.05)
+        for run in self._locks:
+            if not self._try_lock(run):
+                raise TakenOver(self.where, run)
 
     def layout(self) -> int | None:
         [found] = self.execute(
@@ -129,8 +219,7 @@ class PostgresStorage:
     def lock(self, run: int) -> bool:
         """The server has it as long as this connection lasts."""
         if run not in self._locks:
-            [row] = self.execute("SELECT pg_try_advisory_lock(?, ?) AS is_ours", (LOCKS, run))
-            if not row["is_ours"]:
+            if not self._try_lock(run):
                 return False
             self._locks.add(run)
         return True
@@ -143,6 +232,11 @@ class PostgresStorage:
             (LOCKS, run),
         ))
 
+    def _try_lock(self, run: int) -> bool:
+        [row] = self.execute("SELECT pg_try_advisory_lock(?, ?) AS is_ours", (LOCKS, run))
+        is_ours: bool = row["is_ours"]
+        return is_ours
+
     def close(self) -> None:
         self._db.close()
 
@@ -151,7 +245,8 @@ class PostgresStorage:
         try:
             yield
         except psycopg.Error as error:
-            raise StorageFailed(self.where, error) from None
+            kind = StorageAway if self._db.closed else StorageFailed
+            raise kind(self.where, error) from None
 
 
 def _value(value: object) -> object:
