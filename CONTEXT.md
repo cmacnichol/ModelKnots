@@ -15,6 +15,10 @@ The program that has the model in memory and generates the text, such as oMLX or
 A named choice of settings for one model that the provider already offers. The **default** preset is what the provider uses when none is named.
 _Avoid_: "variant" (in ModelHarbor, one downloadable choice in a repository), profile
 
+**Fixed model**:
+The only model of a provider that serves it from its start to its end. It cannot be loaded or unloaded, so its load and its end-to-end time are not measured.
+_Avoid_: static model, single model
+
 ## Testing
 
 **Run**:
@@ -34,7 +38,7 @@ A short code that is the same for two configurations when no setting that may af
 _Avoid_: hash, checksum
 
 **Sample**:
-One timed request within a test. It is **valid**, **invalid** with a reason, or **unverified** when nobody can confirm that the prompt cache was unused, how many tokens came out, that nothing else was in use or that the settings stayed the same. A sample that someone else disturbed is repeated once, as a second **attempt**.
+One timed request within a test. It is **valid**, **invalid** with a reason, or **unverified** when nobody can confirm that the prompt cache was unused, that no token was guessed from an earlier answer, how many tokens came out, that nothing else was in use or that the settings stayed the same. A sample that someone else disturbed is repeated once, as a second **attempt**.
 _Avoid_: measurement, iteration
 
 **First answer**:

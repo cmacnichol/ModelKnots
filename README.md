@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. It has been tried with one model on a real oMLX (0.8.9). Looking models up has been tried on a real ModelHarbor, outside of a run. Everything else, runs over several models and presets included, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. It works through oMLX and through the `llama-server` of llama.cpp. It has been tried with one model on a real oMLX (0.8.9), and with one model file under several names on a real `llama-server` (b10099). Looking models up has been tried on a real ModelHarbor, outside of a run. Everything else, such as runs over several models of oMLX and its presets, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -27,9 +27,9 @@ Each entry under `providers` is one provider, a connection through which ModelKn
 | Setting | Required | Description |
 |---|---|---|
 | `name` | Yes | What you call the provider on the command line |
-| `type` | Yes | `omlx`, the only type so far |
+| `type` | Yes | `omlx`, or `llama-server` with [some things to know](#llama-server) |
 | `address` | Yes | Where it listens, such as `http://ai-01.example.lan:8000` |
-| `key_env` | No | The name of the environment variable that holds the key, in capitals with an underscore. oMLX needs its main key |
+| `key_env` | No | The name of the environment variable that holds the key, in capitals with an underscore. oMLX needs its main key, `llama-server` the one it was started with |
 | `skip` | No | Models never to test unless you name them |
 | `ssd_read_gb_per_s` | No | How many GB per second the SSD of the provider's host reads, such as `7.4`. ModelKnots needs it to [recognise loads from memory](#the-load) |
 | `modelharbor_engine` | No | What ModelHarbor calls this engine, such as `studio/omlx`. Only needed when ModelKnots [cannot tell](#the-artifact) |
@@ -60,6 +60,40 @@ modelharbor:
 
 That variable holds Berth's admin key, because its other keys do not show what is loaded. ModelKnots only reads from Berth. [Other models on the host](#other-models-on-the-host) says what it adds.
 
+### llama-server
+
+Start `llama-server` in router mode, which means without a model but with a preset file. It then loads and unloads models when ModelKnots asks for it:
+
+```powershell
+llama-server --models-preset models.ini --offline --port 8080
+```
+
+```ini
+version = 1
+
+[Qwen3-30B]
+model = /models/Qwen3-30B-Q4_K_M.gguf
+ctx-size = 32768
+
+[Qwen3-30B-one-slot]
+model = /models/Qwen3-30B-Q4_K_M.gguf
+ctx-size = 32768
+parallel = 1
+```
+
+`llama-server` reads its key from the variable `LLAMA_API_KEY`.
+
+| | |
+|---|---|
+| Presets | Each entry of the preset file is a model of its own, with the `default` preset only and a series of its own. To test a model with other settings, add another entry, then [compare the two tests](#two-tests) |
+| Load | Its time includes the start of a program, because `llama-server` starts one for each model |
+| Sleeping models | A model that `llama-server` has put to sleep counts as loaded. Looking does not wake it, and a run unloads it |
+| `--offline` | Without it, `llama-server` may download a model before it loads it. So ModelKnots does not test an entry that names a source on the internet, such as `hf-repo`. With it, `llama-server` uses only files that are already there |
+| `--no-slots` | A model with this option cannot be tested, because nobody can tell whether it is in use. While one is loaded, no run starts |
+| Drafting from n-grams | With `ngram-mod` or `ngram-cache`, the engine guesses tokens from its earlier answers. Every sample has the same prompt, so it can be faster than an answer to a new one. Such samples are unverified |
+
+**When `llama-server` was started with a model, it serves only that one, and nothing can load or unload it.** ModelKnots tests it all the same. The model stays loaded, and its load and the end-to-end time are "not measured". `llama-server` then does not tell what it was started with. So such a result has no fingerprint, and a comparison names the decisions of the engine under "Unknown". What is known, such as the context window of each slot, is listed under "Saved for the model". When the model drafts, its samples are unverified, because nobody can tell what it drafts from.
+
 ## Listing a provider's models
 
 ```powershell
@@ -85,7 +119,7 @@ Skipped
   Qwen3-30B-DFlash       draft model
 ```
 
-Behind each chat model are its presets. With oMLX these are the default and the profiles exposed as models. An exposed profile that is itself called `default` is listed as `profile:default`. oMLX takes some OCR and image models for chat models, so ModelKnots also looks at the name.
+Behind each chat model are its presets. With `llama-server` that is only the default. With oMLX these are the default and the profiles exposed as models. An exposed profile that is itself called `default` is listed as `profile:default`. oMLX takes some OCR and image models for chat models, so ModelKnots also looks at the name.
 
 ## Testing models
 
@@ -246,13 +280,15 @@ ModelKnots reads the configuration before the load and again after the samples, 
 | Host | Chip, GPU cores and memory |
 | Memory limit | How much memory the engine allowed itself right before the load |
 
+`llama-server` reports less. "Saved for the model" is what it starts the model with, and "decided" what came of it, such as the context window of each slot, and what a request gets when it does not say it. It does not report the host or a memory limit.
+
 The fingerprint after `Config` is the same for two tests when nothing in the first four parts differs that may affect the speed. The model's name, favourites, the details of a feature that is off and a saved temperature do not change it. `--configuration` lists such settings as "without effect".
 
 **A setting that is changed during a test makes the results invalid**, and the reason names it. If the settings cannot be read before or after the samples, these are unverified.
 
 Models are always asked for temperature 0. With oMLX's `force_sampling` on, the model uses its own temperature instead, and the result has a note about it. There is also a note when a draft model could not be loaded, or when a part of the model may have been read from the SSD during the answers.
 
-Only named parts of the engine's answers are stored, because they also hold keys. oMLX often gets new settings for models. ModelKnots stores one it does not know when it is a number or a switch. If it is a text, only its fingerprint is stored. An error message of the engine is stored as it is.
+Only named parts of the engine's answers are stored, because they also hold keys. oMLX often gets new settings for models. ModelKnots stores one it does not know when it is a number or a switch. If it is a text, only its fingerprint is stored. The same goes for the options of `llama-server`. Of a file, only the name is stored, without its folder. An error message of the engine is stored as it is.
 
 ### Which samples count
 
@@ -262,7 +298,7 @@ ModelKnots looks for other models and requests before and after each sample, and
 |---|---|
 | Valid | No token came from the prompt cache, the answer has exactly the length asked for, nothing else was in memory or in use, and the settings stayed the same |
 | Invalid | One of these is known to be wrong, or the engine had to load the model within the sample. The reason is stored with it |
-| Unverified | Nothing is known to be wrong, but one of these could not be confirmed |
+| Unverified | Nothing is known to be wrong, but one of these could not be confirmed. Or the engine may have guessed tokens from an earlier answer to the same prompt |
 
 A sample that someone else disturbed is repeated once, and both attempts are stored. Before that, ModelKnots waits up to 5 minutes for the other answer to end and unloads the other model. A disturbed first answer is repeated together with its load. If the model being tested was itself unloaded meanwhile, it is loaded again and answers once without being measured, because a model is slower directly after a load.
 
@@ -350,13 +386,13 @@ Prompt    three-men-in-a-boat.txt, 512 tokens out, sha256 816cce51175c
 Model     mlx-community/Qwen3-30B-4bit, 4bit
 
                                Prompt        Prompt    Generation       Time to
-  Run  Started                 tokens      tokens/s      tokens/s   first token            Load  End to end  Samples
-    1  2026-12-24 21:10        15,760      26,193.5         556.9        0.60 s          2.50 s      4.02 s  3 valid
+  Run  Started                 tokens      tokens/s      tokens/s   first token            Load    End to end  Samples
+    1  2026-12-24 21:10        15,760      26,193.5         556.9        0.60 s          2.50 s        4.02 s  3 valid
        Change: engine version from 0.8.9 to 0.9.0
        Change: revision from 3f1c9a7e5b2d to 9d24be069d24
-    2  2026-12-24 21:10        15,760      31,391.2         552.1        0.50 s          2.50 s      3.93 s  3 valid
+    2  2026-12-24 21:10        15,760      31,391.2         552.1        0.50 s          2.50 s        3.93 s  3 valid
        Change: max_context_window from 65536 to 131072
-    3  2026-12-24 21:10        15,760      26,174.8         558.6        0.60 s     from memory     2.73 s*  3 valid
+    3  2026-12-24 21:10        15,760      26,174.8         558.6        0.60 s     from memory       2.73 s*  3 valid
        * with a load from memory
 ```
 
@@ -368,7 +404,7 @@ The series is the one that the latest test of that name is part of. `RUN/NAME` s
 
 Two runs are paired by model, preset, prompt and output length, whatever the provider. Tests without a partner are listed.
 
-When the source repository and the quantization of both tests are known, these decide whether it is the same model, even if its name has changed. Otherwise its name in the engine decides. So results from before you used ModelHarbor can still be compared, and "Unknown" then names the artifact. A series also holds tests of unknown source under any other name that its model has had in this provider.
+When the source repository and the quantization of both tests are known, these decide whether it is the same model, even if its name has changed. Otherwise its name in the engine decides. So results from before you used ModelHarbor can still be compared, and "Unknown" then names the artifact. A series also holds tests of unknown source under any other name that its model has had in this provider. With `llama-server`, a name also stands for the settings. So two tests under different names never belong to one series and are not paired, but you can still name both to [compare them](#two-tests).
 
 ## Development
 
@@ -380,4 +416,20 @@ uv run pytest
 uv run ruff check
 ```
 
-The tests run the command against a simulated oMLX, ModelHarbor and Berth and need none of them. Guidelines for contributors and coding agents are in [AGENTS.md](AGENTS.md).
+The tests run the command against a simulated oMLX, `llama-server`, ModelHarbor and Berth and need none of them.
+
+Some tests need a real `llama-server` and are skipped without one. They start it themselves, on this computer only, and take about a minute. Name its program and a GGUF file with a chat model:
+
+```powershell
+$env:MODELKNOTS_TEST_LLAMA_SERVER = "C:/llama.cpp/llama-server.exe"
+```
+
+```powershell
+$env:MODELKNOTS_TEST_GGUF = "C:/models/small-chat-model.gguf"
+```
+
+```powershell
+uv run pytest tests/test_real_llama_server.py
+```
+
+Guidelines for contributors and coding agents are in [AGENTS.md](AGENTS.md).

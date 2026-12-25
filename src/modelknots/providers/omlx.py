@@ -1,7 +1,5 @@
 """oMLX, through its admin API. What is known about it: HANDOFF.md, "oMLX"."""
 
-import hashlib
-import json
 from collections.abc import Callable
 from dataclasses import replace
 from functools import cached_property
@@ -9,7 +7,7 @@ from typing import Any
 from urllib.parse import quote
 
 from modelknots.config import ProviderConfig
-from modelknots.configuration import Configuration, Part
+from modelknots.configuration import Configuration, Part, number, storable
 from modelknots.http import Api
 from modelknots.problems import Problem
 from modelknots.providers import chat
@@ -332,9 +330,9 @@ def _saved(entry: dict[str, Any], preset: str) -> Part:
         if value is None or name in LISTING:
             continue
         if name == "chat_template_kwargs":
-            value = {key: _storable(key, own) for key, own in value.items()}
+            value = {key: storable(own, in_clear=key in TEXTS) for key, own in value.items()}
         kept = active if matters(name, value) else inactive
-        kept[name] = _storable(name, value)
+        kept[name] = storable(value, in_clear=name in TEXTS)
     return Part(active, inactive)
 
 
@@ -380,7 +378,7 @@ def _decided(entry: dict[str, Any]) -> Part:
 def _engine_wide(answer: Any, saved: Part) -> Part:
     by_splash = saved.get("external_engine") == "splash"
     values = {
-        f"{section}.{name}": _number(answer[section][name])
+        f"{section}.{name}": number(answer[section][name])
         for section, names in (ENGINE_WIDE | (OF_SPLASH if by_splash else {})).items()
         for name in names
         if answer[section].get(name) is not None
@@ -407,18 +405,6 @@ def _own_temperature(saved: Part, decided: Part, engine_wide: Part) -> float | N
     if own is None and decided.get("config_model_type") in OCR_TYPES:
         return 0
     return engine_wide.get("sampling.temperature") if own is None else own
-
-
-def _number(value: Any) -> Any:
-    """The same number has the same form, or 4 and 4.0 would have different fingerprints."""
-    return int(value) if isinstance(value, float) and value.is_integer() else value
-
-
-def _storable(name: str, value: Any) -> Any:
-    if isinstance(value, bool | int | float) or name in TEXTS:
-        return _number(value)
-    text = json.dumps(value, sort_keys=True)
-    return f"(text, sha256 {hashlib.sha256(text.encode()).hexdigest()[:12]})"
 
 
 def _models(answer: Any) -> tuple[Model, ...]:

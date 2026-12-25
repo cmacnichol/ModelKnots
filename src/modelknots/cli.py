@@ -26,7 +26,7 @@ from modelknots.comparing import Entry, is_same_request
 from modelknots.config import ProviderConfig
 from modelknots.modelharbor import Catalog, ModelHarbor
 from modelknots.problems import Problem
-from modelknots.providers.base import Snapshot, engine_name
+from modelknots.providers.base import Active, Snapshot, engine_name
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -171,7 +171,11 @@ def _run(arguments: argparse.Namespace) -> int:
     snapshot = providers.mark_skipped(provider.look(), setup)
     choices = choose(snapshot, arguments.model, setup.name)
     if busy := snapshot.busy():
-        raise Problem(f"{', '.join(busy)} is answering a request or loading. Nothing was started")
+        is_unclear = any(use.running is None for use in snapshot.active)
+        doubt = ", or nobody can tell" if is_unclear else ""
+        raise Problem(
+            f"{', '.join(busy)} is answering a request or loading{doubt}. Nothing was started"
+        )
     berth = Berth(setup.berth)
     host = _idle_host(berth)
 
@@ -187,11 +191,19 @@ def _run(arguments: argparse.Namespace) -> int:
         print(f"  {number:{width}}  {choice}")
     if settings.modelharbor:
         _say_which_are_known(began, choices)
-    print(f"Unloads   {', '.join(snapshot.loaded()) or 'nothing, no model is loaded'}")
+    if snapshot.is_fixed:
+        unloads = f"nothing, because {setup.name} serves only this model"
+        meaning = "The model stays loaded, so its load and the end-to-end time are not measured."
+    else:
+        unloads = ", ".join(snapshot.loaded()) or "nothing, no model is loaded"
+        meaning = (
+            "Everything is unloaded before each test and at the end. Nothing is loaded again.\n"
+            "A model that someone else loads during the run is unloaded too, once it is idle."
+        )
+    print(f"Unloads   {unloads}")
     if host:
         _say_what_else_is_loaded(host, setup)
-    print("\nEverything is unloaded before each test and at the end. Nothing is loaded again.")
-    print("A model that someone else loads during the run is unloaded too, once it is idle.")
+    print(f"\n{meaning}")
     if not _confirmed():
         print("Nothing was started.")
         return 1
@@ -210,6 +222,7 @@ def _run(arguments: argparse.Namespace) -> int:
             identify=lambda model, earlier: harbor.look().artifact(model, began, earlier),
             loaded=loaded,
             check_host=berth.look,
+            is_fixed=snapshot.is_fixed,
         )
         left_loaded = measure.carry_out(provider, store, run_id, plan, _say)
         run = store.read(run_id)
@@ -328,18 +341,22 @@ def _say(line: str) -> None:
     print(line, flush=True)
 
 
+def _use(active: Active) -> str:
+    if active.preparing:
+        return "preparing a request"
+    if active.running is None:
+        return "nobody can tell whether it is in use"
+    waiting = "" if active.waiting is None else f", {active.waiting} waiting"
+    return f"{active.running} running{waiting}"
+
+
 def _list(provider: ProviderConfig, snapshot: Snapshot) -> None:
     loaded = [
         f"{model.id} (still loading)" if model.loading else model.id
         for model in snapshot.models
         if model.loaded or model.loading
     ]
-    active = [
-        f"{active.model} (preparing a request)"
-        if active.preparing
-        else f"{active.model} ({active.running} running, {active.waiting} waiting)"
-        for active in snapshot.active
-    ]
+    active = [f"{active.model} ({_use(active)})" for active in snapshot.active]
     print(f"Provider  {provider.name} at {provider.address}")
     print(f"Engine    {engine_name(snapshot.engine, snapshot.version)}")
     print(f"Loaded    {', '.join(loaded) or 'nothing'}")

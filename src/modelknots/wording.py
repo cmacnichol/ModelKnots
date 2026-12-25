@@ -72,8 +72,10 @@ def memory(limit: int | None) -> str:
 
 def end_to_end(first: Sample | None, load: Load | None) -> str:
     """Has `FROM_MEMORY_MARK` when the load in this time came from memory."""
-    if first is None or first.end_to_end_s is None:
+    if first is None:
         return NOTHING
+    if first.end_to_end_s is None:
+        return NOT_MEASURED
     return f"{seconds(first.end_to_end_s)}{FROM_MEMORY_MARK * is_from_memory(load)}"
 
 

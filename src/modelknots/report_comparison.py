@@ -272,7 +272,7 @@ def _step(entry: Entry) -> str:
 
 
 def _row_of_series(*cells: str) -> str:
-    widths = (">5", "<16", ">12", ">12", ">12", ">12", ">14", ">10", "")
+    widths = (">5", "<16", ">12", ">12", ">12", ">12", ">14", ">12", "")
     return "  ".join(f"{cell:{width}}" for cell, width in zip(cells, widths, strict=False))
 
 
@@ -289,7 +289,8 @@ def _load(entry: Entry) -> str:
 
 
 def _total(entry: Entry) -> str:
-    return wording.seconds(entry.first_answer.end_to_end_s if entry.first_answer else None)
+    """Without a mark, because the row has a note about the load."""
+    return wording.end_to_end(entry.first_answer, None)
 
 
 def _with_load_from_memory(first: Entry, second: Entry) -> str:

@@ -26,6 +26,10 @@ NOT_JUDGED = Verdict(State.UNVERIFIED, "the test ended before it was judged")
 SETTINGS_UNKNOWN = Verdict(
     State.UNVERIFIED, "nobody could tell whether the settings stayed the same"
 )
+DRAFTED = Verdict(
+    State.UNVERIFIED,
+    "it was drafted, and nobody could tell whether from an earlier answer to the same prompt",
+)
 FIRST_ANSWER = 0
 """Its number among the samples of a test."""
 
@@ -52,9 +56,11 @@ class Sample:
         return self.number == FIRST_ANSWER
 
 
-def judge(answer: Answer, output_tokens: int, others: Verdict) -> Verdict:
-    """`others` is what can be said about other requests and models at the same time."""
-    return together(others, _cached(answer), _length(answer, output_tokens))
+def judge(answer: Answer, output_tokens: int, others: Verdict, *, is_first: bool) -> Verdict:
+    """`others` is what can be said about other requests and models at the same time. `is_first`
+    says that the model has answered nothing before, since it was loaded."""
+    drafted = DRAFTED if answer.may_repeat and not is_first else VALID
+    return together(others, _cached(answer), drafted, _length(answer, output_tokens))
 
 
 def _cached(answer: Answer) -> Verdict:

@@ -2,9 +2,11 @@
 
 import _thread
 import re
+import socket
 import sqlite3
 import subprocess
 import sys
+import time
 
 import pytest
 from fake_omlx import Model
@@ -307,6 +309,36 @@ def test_times_come_from_its_own_clock_and_add_up_to_end_to_end(start, omlx, run
     assert 0.4 <= writing < 0.6
     assert total == pytest.approx(load + first + writing, abs=0.05)
     assert ["longest" in line for line in end_to_end] == [False, True, False, False]
+
+
+def test_finding_the_address_of_a_name_is_in_no_time(start, omlx, studio, run, monkeypatch):
+    omlx.load_s = 0.1
+    looked_up = socket.getaddrinfo
+
+    def slowly(host, *more, **named):
+        if host == "ai-01.example.lan":
+            time.sleep(0.5)
+            host = "127.0.0.1"
+        return looked_up(host, *more, **named)
+
+    monkeypatch.setattr(socket, "getaddrinfo", slowly)
+
+    assert start(config=studio.replace("127.0.0.1", "ai-01.example.lan")).code == 0
+
+    assert 0.1 <= numbers(run("show").line("End to end"))[0] < 0.4
+
+
+def test_a_name_that_leads_elsewhere_by_now_is_looked_up_again(start, studio, monkeypatch):
+    connect = socket.create_connection
+
+    def only_by_name(address, *more, **named):
+        if address[0] != "ai-01.example.lan":
+            raise ConnectionRefusedError
+        return connect(("127.0.0.1", address[1]), *more, **named)
+
+    monkeypatch.setattr(socket, "create_connection", only_by_name)
+
+    assert start(config=studio.replace("127.0.0.1", "ai-01.example.lan")).code == 0
 
 
 def test_speeds_are_calculated_and_the_engines_own_stand_beside_them(start, omlx, run):

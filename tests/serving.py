@@ -16,6 +16,12 @@ def serving(answer: Callable[[BaseHTTPRequestHandler], None]) -> Iterator[int]:
     """Gives every request to `answer`, whatever its method. Yields the port."""
 
     class Handler(BaseHTTPRequestHandler):
+        # Keeps connections open like the real ones. Windows has only 16,384 ports for new ones, and
+        # each stays taken for two minutes after its end.
+        protocol_version = "HTTP/1.1"
+        # Or the second part of an answer waits until the first has been acknowledged.
+        disable_nagle_algorithm = True
+
         def handle_one_request(self) -> None:
             try:
                 super().handle_one_request()

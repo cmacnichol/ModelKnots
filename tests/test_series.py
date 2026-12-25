@@ -293,6 +293,19 @@ def test_a_series_follows_the_model_to_another_name(run, series):
         assert "Change: name in the engine from Old-name to Qwen3-30B-4bit" in rows(shown)
 
 
+def test_a_name_that_stands_for_other_settings_is_a_choice(run, series):
+    past_run(Past("Qwen"), provider_type="llama-server", engine="llama-server")
+    past_run(Past("Qwen-one-slot"), provider_type="llama-server", engine="llama-server")
+    past_run(Past("Qwen"), provider_type="llama-server", engine="llama-server")
+
+    assert runs(series("Qwen")) == [1, 3]
+    assert runs(series("Qwen-one-slot")) == [2]
+    compared = run("compare", "1", "2")
+    assert compared.line("Only in the first").startswith("Only in the first Qwen, ")
+    assert compared.line("Only in the second").startswith("Only in the second Qwen-one-slot, ")
+    assert run("compare", "1/Qwen", "2/Qwen-one-slot").code == 0
+
+
 def test_a_name_in_another_provider_says_nothing_about_this_one(run, series):
     past_run(Past("local-model", artifact=None))
     past_run(Past("local-model"), provider="laptop")

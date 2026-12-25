@@ -30,13 +30,19 @@ class Api:
         self._unclear = unclear
         self._key = key
         self._limit = _Limit()
-        self._http = httpx.Client(
-            base_url=address,
-            headers={"Authorization": f"Bearer {self._key}"} if self._key else {},
-            timeout=httpx.Timeout(ANSWER_S, connect=CONNECT_S),
-            transport=_Transport(self._limit),
-            # A proxy set for this computer would see the key and add its own time.
-            trust_env=False,
+        network = _Network(self._limit)
+        # A server may close a connection at the moment it is used again. Then nobody can tell
+        # whether it has seen the request. So what must not be sent twice gets a new connection.
+        self._again, self._anew = (
+            httpx.Client(
+                base_url=address,
+                headers={"Authorization": f"Bearer {self._key}"} if self._key else {},
+                timeout=httpx.Timeout(ANSWER_S, connect=CONNECT_S),
+                transport=_Transport(network, keeps_open=keeps_open),
+                # A proxy set for this computer would see the key and add its own time.
+                trust_env=False,
+            )
+            for keeps_open in (True, False)
         )
 
     def get[T](
@@ -45,17 +51,22 @@ class Api:
         """What `read` makes of the JSON answer."""
         self._limit.begin(within_s or ANSWER_S)
         with self._reaching():
-            answer = self._http.get(path)
+            try:
+                answer = self._again.get(path)
+            except (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError):
+                answer = self._anew.get(path)
         self._check(answer, path, (200,))
         if answer.headers.get("Content-Type", "").startswith("text/html"):
             raise Problem(f"{self._who} answered {path} with a web page, probably a login")
         with self.understanding(path):
             return read(answer.json())
 
-    def post(self, path: str, *, ok: tuple[int, ...] = (200,)) -> str:
-        """For a command without a body. Returns the message of the answer."""
+    def post(
+        self, path: str, body: dict[str, Any] | None = None, *, ok: tuple[int, ...] = (200,)
+    ) -> str:
+        """For a command. Returns the message of the answer."""
         with self._working(path):
-            answer = self._http.post(path)
+            answer = self._anew.post(path, json=body)
         self._check(answer, path, ok)
         return _message(answer)
 
@@ -66,7 +77,7 @@ class Api:
         """The lines of the answer as they arrive."""
         with (
             self._working(path),
-            self._http.stream("POST", path, json=body, headers=headers) as answer,
+            self._anew.stream("POST", path, json=body, headers=headers) as answer,
         ):
             if answer.status_code != 200:
                 answer.read()
@@ -170,17 +181,22 @@ class _Limit:
 
 
 class _Transport(httpx.HTTPTransport):
-    def __init__(self, limit: _Limit) -> None:
+    def __init__(self, network: httpcore.NetworkBackend, *, keeps_open: bool) -> None:
         self._pool = httpcore.ConnectionPool(
             ssl_context=httpx.create_ssl_context(trust_env=False),
-            network_backend=_Network(limit),
+            max_keepalive_connections=None if keeps_open else 0,
+            network_backend=network,
         )
 
 
 class _Network(httpcore.NetworkBackend):
+    """Goes straight to where a name led before. To look for it again would add to the time of each
+    load and answer: Windows takes 2 seconds for `localhost` when only 127.0.0.1 listens."""
+
     def __init__(self, limit: _Limit) -> None:
         self._usual = httpcore.SyncBackend()
         self._limit = limit
+        self._found: dict[tuple[str, int], str] = {}
 
     def connect_tcp(
         self,
@@ -190,7 +206,16 @@ class _Network(httpcore.NetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[Any] | None = None,
     ) -> httpcore.NetworkStream:
-        stream = self._usual.connect_tcp(host, port, timeout, local_address, socket_options)
+        def connect(to: str) -> httpcore.NetworkStream:
+            return self._usual.connect_tcp(to, port, timeout, local_address, socket_options)
+
+        try:
+            stream = connect(self._found.get((host, port), host))
+        except (httpcore.ConnectError, httpcore.ConnectTimeout):
+            if self._found.pop((host, port), host) == host:
+                raise
+            stream = connect(host)
+        self._found[host, port] = stream.get_extra_info("server_addr")[0]
         return _Stream(stream, self._limit)
 
 

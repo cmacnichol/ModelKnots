@@ -71,6 +71,20 @@ class Result:
             found.append(line.strip())
         return found
 
+    def section(self, title: str) -> list[str]:
+        """What is below this title, one in each, with single spaces."""
+        lines = self.out.splitlines()
+        found: list[str] = []
+        for line in lines[lines.index(title) + 1 :]:
+            if not line.startswith("  "):
+                break
+            words = " ".join(line.split())
+            if line.startswith("    "):
+                found[-1] += f" {words}"
+            else:
+                found.append(words)
+        return found
+
 
 @pytest.fixture
 def omlx(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeOmlx]:

@@ -21,6 +21,8 @@ class Model:
     """Why it is left out unless named, or None for a chat model."""
     loaded: bool
     loading: bool
+    asleep: bool = False
+    """It counts as loaded, but its engine took it out of memory until the next request."""
 
 
 @dataclass(frozen=True)
@@ -28,9 +30,10 @@ class Active:
     """Requests that one model is working on or has waiting."""
 
     model: str
-    running: int
-    waiting: int
-    """An engine may count none here for a model that is still loading."""
+    running: int | None
+    """None when the engine does not tell. Then the model counts as in use."""
+    waiting: int | None
+    """An engine may count none here for a model that is still loading, or not tell."""
     preparing: bool
     """In use while the engine counts no request: one is about to begin or has just ended."""
 
@@ -46,6 +49,8 @@ class Snapshot:
     """Read last, since unloading a model cuts off its answers."""
     loads: int | None = None
     """How many loads the engine has finished since it started, if it tells."""
+    is_fixed: bool = False
+    """The provider serves one model from its start to its end, so it cannot unload it."""
 
     def busy(self) -> list[str]:
         """The models that answer a request, or that are loading and so may have one waiting."""
@@ -57,6 +62,10 @@ class Snapshot:
 
     def loaded(self) -> list[str]:
         return [model.id for model in self.models if model.loaded]
+
+    def ready(self) -> list[str]:
+        """The loaded ones that a request does not have to wake first."""
+        return [model.id for model in self.models if model.loaded and not model.asleep]
 
     def beside(self, tested: str) -> list[str]:
         """The other models that are in memory or in use."""
@@ -103,6 +112,9 @@ class Answer:
     the engine had to load the model within this request."""
     holds_load: bool = False
     """The provider cannot load this preset before, so this answer had to."""
+    may_repeat: bool = False
+    """The engine guessed some of its tokens, perhaps from what it had answered to the same prompt
+    since the model was loaded. Then it was faster than an answer to a new prompt."""
 
     @property
     def reading_s(self) -> float | None:
@@ -165,13 +177,14 @@ class Provider(Protocol):
         ...
 
     def unload(self, model: str) -> None:
-        """Asks for it. The model may stay in memory for a while. It ends answers in progress, and
-        while any model is loading, it may do so only after that."""
+        """Asks for it, and never for a fixed model. The model may stay in memory for a while. It
+        ends answers in progress, and while any model is loading, it may do so only after that."""
         ...
 
     def load(self, model: str, preset: str) -> bool:
         """Returns when the model is loaded. False when the provider cannot load it with this preset
-        before it is used, so that the next answer will do it."""
+        before it is used, so that the next answer will do it. A fixed model is only woken up, if it
+        is asleep."""
         ...
 
     def answer(self, model: str, preset: str, prompt: str, output_tokens: int) -> Answer:

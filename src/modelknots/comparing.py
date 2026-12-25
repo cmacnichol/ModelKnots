@@ -8,6 +8,7 @@ from modelknots.configuration import Part, in_words, unlike
 from modelknots.judging import Sample, State
 from modelknots.measure import SAMPLES
 from modelknots.modelharbor import Artifact
+from modelknots.providers import SETTINGS_BY_NAME
 from modelknots.providers.base import Answer
 from modelknots.results import Load, StoredRun, StoredTest
 
@@ -64,6 +65,8 @@ def _has_same_name(first: Entry, second: Entry) -> bool:
 
 
 def _has_same_preset(first: Entry, second: Entry) -> bool:
+    if {first.run.provider_type, second.run.provider_type} <= SETTINGS_BY_NAME:
+        return _has_same_name(first, second)
     return first.test.choice.preset == second.test.choice.preset
 
 
@@ -314,8 +317,9 @@ def unknown(entry: Entry, *, with_host: bool) -> list[str]:
         if set(parts) <= set(names):
             at = names.index(parts[0])
             names[at : at + len(parts)] = [whole]
+    first = entry.first_answer
     is_known = entry.load and entry.load.is_from_memory is not None
-    if entry.first_answer and not entry.test.error and not is_known:
+    if first and first.end_to_end_s is not None and not entry.test.error and not is_known:
         # Also when the load was not measured, because the end-to-end time holds it.
         names.append("whether the load came from memory")
     return names

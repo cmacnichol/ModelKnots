@@ -2,11 +2,11 @@
 
 providers:
   - name: studio                          # what you call it on the command line
-    type: omlx                            # the only type so far
+    type: omlx                            # or llama-server
     address: http://ai-01.example.lan:8000
     # The NAME of the environment variable that holds the key, in capitals with an underscore. The
-    # key itself never goes into this file. oMLX needs its main key. Leave this out when it asks for
-    # none.
+    # key itself never goes into this file. oMLX needs its main key. Leave this out when the provider
+    # asks for none.
     key_env: MODELKNOTS_STUDIO_KEY
     # Models never tested unless you name them, spelled as `modelknots models` lists them. OCR,
     # embedding, image and draft models are skipped without being named here.
@@ -23,9 +23,11 @@ providers:
     #   address: http://ai-01.example.lan:8080
     #   key_env: MODELKNOTS_BERTH_KEY
 
-  - name: laptop
-    type: omlx
-    address: http://127.0.0.1:8000
+  # llama-server, best started without a model and with --models-preset. Each entry of its preset file
+  # is then a model of its own.
+  - name: workstation
+    type: llama-server
+    address: http://127.0.0.1:8080
 
 # Optional. With ModelHarbor's address, each result also names the model's alias, source repository,
 # exact revision, quantization and format. ModelKnots only reads there. If it cannot tell which of

@@ -124,6 +124,7 @@ def with_notes(*notes: str) -> Configuration:
 def past_run(
     *tests: Past,
     provider: str = "studio",
+    provider_type: str = "omlx",
     address: str = "http://ai-01.example.lan:8000",
     engine: str = "oMLX",
     version: str | None = "0.8.9",
@@ -135,7 +136,7 @@ def past_run(
     """Stores a run and returns its number."""
     setup = ProviderConfig(
         name=provider,
-        type="omlx",
+        type=provider_type,
         address=address,
         key_env=None,
         skip=(),

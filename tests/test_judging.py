@@ -394,7 +394,7 @@ def test_repeats_the_sample_when_the_other_model_took_the_place_of_this_one(star
     result = start()
 
     assert result.code == 0
-    assert f"Loading {QWEN} again, because it was unloaded meanwhile" in result.out
+    assert f"Loading {QWEN} again, because it was no longer in memory" in result.out
     assert run("show").line("Samples") == "Samples 3 valid, 1 invalid"
     # Directly after a load a model is slower, so it answers once more than there are samples.
     chat = f"chat {QWEN}"

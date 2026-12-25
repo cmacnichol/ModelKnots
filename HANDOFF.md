@@ -1,6 +1,6 @@
 # ModelKnots handoff
 
-Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> [model[:preset] ...]` with `modelknots show`, which test models and show the stored results ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). One run covers every chat model, or the models and presets that are named ([issue 7](https://github.com/cmacnichol/ModelKnots/issues/7)). Each sample is judged valid, invalid or unverified ([issue 5](https://github.com/cmacnichol/ModelKnots/issues/5)), and each test keeps its configuration ([issue 6](https://github.com/cmacnichol/ModelKnots/issues/6)) and, with ModelHarbor, the exact revision of its model ([issue 9](https://github.com/cmacnichol/ModelKnots/issues/9)). `modelknots compare` compares two runs or two tests, and `modelknots series` shows one model over time with every change marked ([issue 11](https://github.com/cmacnichol/ModelKnots/issues/11)). Loads from memory are marked and left out of comparisons ([issue 8](https://github.com/cmacnichol/ModelKnots/issues/8)). With Berth, no run starts while the host has other requests, and each test names what else was loaded ([issue 10](https://github.com/cmacnichol/ModelKnots/issues/10)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). `models`, `run` and `show` worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else, the judging, the configuration, presets, runs over several models, comparing, loads from memory and the host check included, is tested with a simulated oMLX only. The host check was also tried with a real Berth in front of simulated engines. The lookup in ModelHarbor was tried that day on a real one, outside of a run. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
+Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> [model[:preset] ...]` with `modelknots show`, which test models and show the stored results ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). One run covers every chat model, or the models and presets that are named ([issue 7](https://github.com/cmacnichol/ModelKnots/issues/7)). Each sample is judged valid, invalid or unverified ([issue 5](https://github.com/cmacnichol/ModelKnots/issues/5)), and each test keeps its configuration ([issue 6](https://github.com/cmacnichol/ModelKnots/issues/6)) and, with ModelHarbor, the exact revision of its model ([issue 9](https://github.com/cmacnichol/ModelKnots/issues/9)). `modelknots compare` compares two runs or two tests, and `modelknots series` shows one model over time with every change marked ([issue 11](https://github.com/cmacnichol/ModelKnots/issues/11)). Loads from memory are marked and left out of comparisons ([issue 8](https://github.com/cmacnichol/ModelKnots/issues/8)). With Berth, no run starts while the host has other requests, and each test names what else was loaded ([issue 10](https://github.com/cmacnichol/ModelKnots/issues/10)). `llama-server` is the second type of provider, beside oMLX ([issue 12](https://github.com/cmacnichol/ModelKnots/issues/12)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). `models`, `run` and `show` worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else, the judging, the configuration, presets, runs over several models, comparing, loads from memory and the host check included, is tested with a simulated oMLX only. All commands were tried that day with a real `llama-server` too, on the workstation, with one model file under several names and as a fixed model. The host check was also tried with a real Berth in front of simulated engines. The lookup in ModelHarbor was tried that day on a real one, outside of a run. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
 
 ## Goal
 
@@ -120,7 +120,7 @@ How this works since issue 7:
 - Before a test, during it and at the end, ModelKnots waits up to 1 minute for a provider that does not answer. A model that makes the engine start again therefore costs one test, not all that follow. When the provider stays away, every remaining test takes that minute and fails.
 - ModelKnots starts only when no request is active. One that begins after that check, for example during the question, is waited for.
 - At the beginning of a test nothing is unloaded while anything is in use, not even the model tested before. During a test and at the end of the run, idle models are unloaded at once and the others when they are done.
-- **Nothing is ever unloaded while a model is loading**, because oMLX would do it only after that load and then cut off whatever began meanwhile (see the pitfalls).
+- **Nothing is ever unloaded while a model is loading** (one exception with `llama-server`, see issue 12 below), because oMLX would do it only after that load and then cut off whatever began meanwhile (see the pitfalls).
 - ModelKnots looks once more right before it loads the model, since someone may have begun a load while it read the configuration.
 - Whether something was loaded within a sample is seen by the engine's count of finished loads, before and after it. A first answer has one of its own.
 - The 10 minutes count for each request. For a preset that the first request loads, they cover the load and the answer together.
@@ -205,9 +205,25 @@ How this works since issue 10:
 - `compare` and `series` treat the other models on the host as a condition: a difference or a change, or unknown when one of the two moments was not checked or Berth could not use one of its engines then. Whether they were in use is part of it. When no test in a comparison has a host check, because there was no Berth, nothing is said.
 - Berth's `size_bytes` is what it reserves. `measured` may be too low, so both are stored.
 
+How this works since issue 12:
+
+- **Each entry of `llama-server`'s preset file is a model of its own, with the default preset only.** Entries with the same model file are not put together as presets of one model: `llama-server` has no default among them, and a request always names an entry. **But the name is chosen like a preset**, so tests under two names are never in one series and never paired, even when ModelHarbor takes both for the same artifact (`SETTINGS_BY_NAME`). Two of them are compared by naming both tests.
+- A load is timed until the list of models says `loaded`, because the command to load answers before that. ModelKnots asks every 0.02 s, so a load time can be too long by that much. It holds the start of a program for the model.
+- After an unload, ModelKnots waits until the model's program has ended. Until then, `llama-server` calls the model loaded, and a question about its slots hangs.
+- **A question or an answer never loads a model**: everything that names one says `autoload=false`. When someone unloads the tested model right before a sample, the test fails instead of holding a load that nobody knows of.
+- A model that is started with `--no-slots` is not tested, since nobody can tell whether it is in use. Loaded, it counts as in use: no run starts beside it, and it is never unloaded.
+- **An entry that may begin with a download is not tested**, unless `llama-server` runs with `--offline`. The time would be in the load, and in b10099 nothing shows a download while a model is loading. An entry with a file (`--model`) and no source on the internet is safe.
+- **An answer that was drafted from an earlier one is unverified.** Every sample has the same prompt, so the kinds of drafting that remember answers (`ngram-mod`, `ngram-cache`) repeat parts of the one before it, with 0 cached tokens. In the trial with `ngram-mod`, the first answer drafted nothing, and each later one 15 tokens of 200 or 512. At 200 tokens, all 15 were right and the answer was 6% faster. Other settings may repeat more. The first answer after a load has nothing to repeat. A fixed model says how many tokens it drafted, but not with what, so all its drafted answers are unverified.
+- A load that is stopped after 10 minutes is the only case in which a model is unloaded while it is loading. `llama-server` ends that process only, and no answer can have begun in it.
+- A sleeping model counts as loaded and is unloaded like any other. ModelKnots does not ask for its slots, because that wakes it. A tested model that falls asleep between two samples is loaded again and answers once without being measured.
+- The configuration is stored under the names of the options. A text is stored only when its option is named in `TEXTS` in `llama_server.py`, else as its fingerprint, because it may be a key. Of a file, only the name is stored.
+- **A fixed model is never unloaded, and its load and end-to-end time are not measured.** A run of it only waits until nobody uses it. What it was started with is unknown, so its result has no fingerprint. This does not make its samples unverified, because an option cannot change while the program runs.
+- **A command and an answer get a connection of their own.** A server may close an open one at the moment it is used again. That happened once in the trial: the request of a sample never arrived, and the test failed. Nobody can tell in such a case whether the server has seen a request, so it must not be sent twice. A question can be, and is asked again.
+- ModelKnots remembers the address that a name led to. Otherwise the search for it would be in every load and answer. On Windows, it takes 2 s for `localhost` when the server listens on 127.0.0.1 only.
+
 **Rules for a valid result:**
 
-- Cached tokens are 0, output tokens equal the number asked for, and no other model was in memory and no other request active, before or after the sample. What cannot be confirmed makes the sample unverified. This goes by the provider alone: what Berth sees of the rest of the host is stored but changes no verdict (issue 10). The median uses the valid samples, or the unverified ones when there are no valid ones.
+- Cached tokens are 0, no token was drafted from an earlier answer, output tokens equal the number asked for, and no other model was in memory and no other request active, before or after the sample. What cannot be confirmed makes the sample unverified. This goes by the provider alone: what Berth sees of the rest of the host is stored but changes no verdict (issue 10). The median uses the valid samples, or the unverified ones when there are no valid ones.
 - A load within a sample makes it invalid too, and counts as a disturbance.
 - When the tested model was unloaded meanwhile, it is loaded again and answers once without being measured, because a model is slower directly after a load. If it is gone again after that, the test ends with an error.
 - A request to the tested model that begins and ends within one sample is not noticed.
@@ -235,7 +251,7 @@ How this works since issue 11:
 - A test that was skipped marks no change, since nothing was carried out. A failed one does: the change may be why it failed.
 - The memory limit is shown by `compare` beside the speeds. It is no change, because it varies by itself, and `series` leaves it out. The version of ModelKnots is stored but not compared.
 
-`llama-server` is the second provider of this step, in router mode. Berth follows after it.
+`llama-server` is the second provider of this step, built with issue 12. Berth follows after it.
 
 **Done when** one confirmed run covers every chat model oMLX holds, a run works through a `llama-server` provider too, each test has results with its configuration or a stored error, a command compares two runs and names any configuration difference, and one model has passed the check against oMLX's own benchmark.
 
@@ -264,6 +280,8 @@ Choose models, start runs, manage prompts and compare results in a browser. Begi
 - **Berth** gets a way to reserve the host for a test, and a command that loads a model without a request ([Berth #103](https://github.com/cmacnichol/Berth/issues/103), opened 2026-12-24). Its documented API has neither.
 
 ## What is known about the APIs
+
+**The engines' own speeds are not comparable.** oMLX, `mlx-serve` and `llama-server` b10099 divide all output tokens by the time, a newer `llama-server` all but the first. `prompt_n` leaves cached tokens out in `llama-server` and includes them in `mlx-serve`. Calculate speeds from token counts and ModelKnots' own times. `llama-server` and `mlx-serve` report no load time with an answer.
 
 ### oMLX
 
@@ -319,24 +337,59 @@ Pitfalls:
 - **oMLX slows prompt reading when memory is short.** With `prefill_priority` at its default, `context`, it reads the prompt in smaller steps as memory runs low. Other programs on the host cause this too. `final_ceiling` in `GET /health` is oMLX's memory limit at that moment.
 - **oMLX's own benchmark uploads its results to the public omlx.ai site at its default output length of 128 tokens.** Use another length, such as 512. It also loads some vision models as text-only, so its numbers can differ from what clients get. It also switches prompt reading to `speed` for its own duration, so its prompt speed can be higher than a chat request gets. It is still useful for peak memory, CPU, GPU and thermal readings.
 
-### llama-server and mlx-serve
+### llama-server
 
-Read in the source on 2026-12-24: llama.cpp commit 9c6a37d and [mlx-serve](https://github.com/ddalcu/mlx-serve) 26.12.6. Nothing has been tried.
+Read in the source of llama.cpp, commit 9c6a37d, on 2026-12-24. Tried that day on a Windows PC with release **b10099**, in the Vulkan build that LM Studio brings along, which calls itself `b1-1a064ab`. The model was a 9B in Q4_K_S. The last column says what was seen there.
 
-| Need | `llama-server` | `mlx-serve` |
+| Need | How | Seen |
 |---|---|---|
-| Load | Only in router mode (started without a model): `POST /models/load`. It answers before loading is finished, so poll `GET /models`. With one model, loading is part of the program's start | `POST /v1/load-model` answers when loading is finished |
-| Unload | Router mode: `POST /models/unload?wait=1`. **It cuts off running answers** | `POST /v1/unload-model` waits for running answers, without a time limit. With `"if_idle": true` it refuses instead |
-| What is loaded | `GET /models` in router mode | `GET /v1/models` |
-| Configuration | `GET /props`. No GPU layers in it | `GET /props` |
-| Active requests | `GET /slots` | `GET /metrics.json`, only when started with `--metrics` |
-| Prompt cache off | `"cache_prompt": false` in the request | No switch in the request. Start it with `--prefix-cache-entries 0`, or begin each prompt with unique text |
-| Exact output length | `max_tokens` with `ignore_eos: true` | The same |
-| Timings | `timings` in the last chunk: `cache_n`, `prompt_n`, `predicted_n` and milliseconds | `timings` in the last chunk, with `cached_n` |
+| Version, and router mode or not | `GET /props`: `build_info`, and `role` is `router` in router mode (started without a model) | Yes |
+| Models and what is loaded | `GET /models`. In router mode each entry has `status.value`: `unloaded`, `loading`, `loaded` or `sleeping`, and for a download others. A fixed model has no `status`, and its `id` is the whole path of its file unless it was given an alias | Yes, except for downloads |
+| Load | Router mode only: `POST /models/load`. It answers after 8 ms, before the model is loaded. `GET /models` says `loaded` at the same moment (within 14 ms) as the event of `GET /models/sse`. A model that cannot be loaded goes back to `unloaded` with `failed` and `exit_code` | Yes |
+| Unload | Router mode only: `POST /models/unload`. **It cuts off running answers.** It answers at once, also with `?wait=1`, which only a newer version knows, and the model stays `loaded` until its process has ended. `400` when it is not running | Yes |
+| Active requests | `GET /slots?model=X&autoload=false`: `is_processing` of each slot. Requests that wait for a slot are not shown | Yes |
+| Configuration | `status.args` in `GET /models` holds what the model is started with, under the long names of the options. `GET /props?model=X&autoload=false` holds what came of it: `n_ctx` of each slot, `total_slots`, the chat template and the defaults for requests. For a fixed model there is only the latter | Yes |
+| Size of a model | `meta.size` in `GET /models`, only while it is loaded. It counts neither a draft model nor the part that sees images | Yes, for a model without either |
+| Prompt cache off | `"cache_prompt": false` in the request | Yes. The same prompt gave 0 cached tokens, and without the switch nearly all of them |
+| Exact output length | `max_tokens` with `ignore_eos: true` | Yes, 200 of 200, for a prompt whose answer else ended at once |
+| Token counts | The last chunk has `usage` when `stream_options` asks for it. `prompt_tokens` counts all, the cached ones included, as in oMLX | Yes |
+| Timings | `timings` in the last chunk, in milliseconds. `prompt_ms` was 0.02 to 0.05 s shorter than ModelKnots' time to first token, `predicted_ms` the same as its generation time | Yes |
 
-- **The engines' own speeds are not comparable.** `llama-server` divides the output tokens less one by the time, oMLX and `mlx-serve` divide all of them. `prompt_n` leaves cached tokens out in `llama-server` and includes them in `mlx-serve`. Calculate speeds from token counts and ModelKnots' own times.
-- Neither reports time to first token or load time with an answer.
-- **In router mode, `GET /props?model=X` and `/slots?model=X` load the model** unless `autoload=false` is added.
+Pitfalls:
+
+- **In router mode, whatever names a model loads it**, an answer as well as `GET /props?model=X` and `GET /slots?model=X`, unless the address says `autoload=false`. Then it answers `400`, "model is not loaded".
+- **While a model is being unloaded, a question about its slots hangs for about 2 s** and ends with status `500`. So ask only for the status until its process has ended.
+- **`GET /slots` wakes a sleeping model**, `GET /props` and `GET /models` do not. A fixed model says in `is_sleeping` of `/props` whether it sleeps.
+- **When someone asks a sleeping model, it is listed as `sleeping` for about 0.5 s more**, then as `loading`. An unload in that moment cuts the request off, and nothing shows it. ModelKnots cannot prevent this.
+- `speculative.types` in `/props` was `none` although the model was started with `ngram-mod`. Only `draft_n` in the `timings` of an answer shows that it drafted.
+- `--no-host` is a switch of its own and not the other side of `--host`.
+- `GET /models` answered without a key in b10099. So a wrong key shows only at the next question.
+- `status.args` can hold keys and folders. Leave out the options that hold keys, and store a text only when its option is known to hold none.
+- A model that is started with `--no-slots` answers `/slots` with `501`.
+- `GET /models` can list an entry called `default`, for options that belong to no model in particular. It has no model file.
+- A tag after a colon in the name of an entry comes back in capitals: `[X:short]` is listed as `X:SHORT`.
+- An embedding model that is started without `--embeddings` is listed like a chat model and answers with status `500`. ModelKnots goes by its name. One whose name says nothing, such as `bge-m3`, has to be named under `skip`, or its test fails.
+- While a fixed model is loading, everything answers `503`.
+- A fixed model answers a request for any name.
+- A prompt that is too long gets `400` with the type `exceed_context_size_error`.
+- `llama-server` closes a connection after 100 requests or 5 s without one.
+- **`--cache-ram`, on by default, copies each finished prompt into the host's memory before the next request begins**, also with `cache_prompt` off. The engine's own clock leaves that out, a client waits for it. With 7,100 tokens it made no measurable difference: 12 samples with it had a median time to first token of 3.93 s, 12 without it 3.95 s. A much larger context may show one.
+
+### mlx-serve
+
+Read in the source of [mlx-serve](https://github.com/ddalcu/mlx-serve) 26.12.6 on 2026-12-24. Nothing has been tried.
+
+| Need | How |
+|---|---|
+| Load | `POST /v1/load-model` answers when loading is finished |
+| Unload | `POST /v1/unload-model` waits for running answers, without a time limit. With `"if_idle": true` it refuses instead |
+| What is loaded | `GET /v1/models` |
+| Configuration | `GET /props` |
+| Active requests | `GET /metrics.json`, only when started with `--metrics` |
+| Prompt cache off | No switch in the request. Start it with `--prefix-cache-entries 0`, or begin each prompt with unique text |
+| Exact output length | `max_tokens` with `ignore_eos: true` |
+| Timings | `timings` in the last chunk, with `cached_n` |
+
 
 ### Clearing the host's file cache
 

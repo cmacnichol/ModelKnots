@@ -1,13 +1,22 @@
 """The provider types. Everything a type does differently is in its own module here."""
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from modelknots.config import ProviderConfig
 from modelknots.problems import Problem
 from modelknots.providers.base import Provider, Snapshot
+from modelknots.providers.llama_server import LlamaServer
 from modelknots.providers.omlx import Omlx
 
-TYPES = {"omlx": Omlx}
+TYPES: dict[str, Callable[[ProviderConfig], Provider]] = {
+    "omlx": Omlx,
+    "llama-server": LlamaServer,
+}
+
+SETTINGS_BY_NAME = {"llama-server"}
+"""The types without presets. There, two names can be one model with different settings, so the user
+chooses a name like a preset."""
 
 
 def connect(config: ProviderConfig) -> Provider:

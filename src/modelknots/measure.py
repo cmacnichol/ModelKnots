@@ -59,6 +59,8 @@ class Plan:
     """The models that were loaded when the run began."""
     check_host: Callable[[], HostCheck | None]
     """Tells what else is on the host. None without a Berth."""
+    is_fixed: bool
+    """Whether the provider serves one model from its start to its end. Then no load is measured."""
 
 
 class _Skipped(Exception):
@@ -86,8 +88,7 @@ def carry_out(
         for choice in plan.choices[stored:]:
             results.end_test(start_test(choice), skip_reason=reason)
     finally:
-        say("\nMaking sure that nothing stays loaded")
-        left_loaded = _leave_empty(provider, say)
+        left_loaded = None if plan.is_fixed else _leave_empty(provider, say)
     results.end_run(run_id)
     return left_loaded
 
@@ -206,10 +207,11 @@ class _TestInProgress:
             self.results.set_loaded_bytes(self.test_id, loaded_bytes)
 
     def _first_answer(self, attempt: int) -> Sample:
-        self.say(f"Loading {self.choice.model}, then the first answer")
+        model, is_fixed = self.choice.model, self.plan.is_fixed
+        self.say("First answer" if is_fixed else f"Loading {model}, then the first answer")
         asked = time.perf_counter()
         is_loaded = self._load()
-        load_s = time.perf_counter() - asked
+        load_s = None if is_fixed else time.perf_counter() - asked
         if not is_loaded:
             answer = replace(self._answer(), holds_load=True)
             reported_s = answer.engine_figures.get("load_s")
@@ -218,8 +220,9 @@ class _TestInProgress:
         try:
             answer = self._answer()
         except BaseException:
-            self.results.set_load(self.test_id, load_s)
-            self._read_loaded_bytes()
+            if load_s is not None:
+                self.results.set_load(self.test_id, load_s)
+                self._read_loaded_bytes()
             raise
         return Sample(FIRST_ANSWER, attempt, answer, load_s, NOT_JUDGED)
 
@@ -243,7 +246,9 @@ class _TestInProgress:
         should have finished by now."""
         row = self.results.add_sample(self.test_id, sample)
         others = _what_others_did(self.provider, self.choice.model, sample.answer, loads)
-        self.results.set_verdict(row, judge(sample.answer, self.plan.output_tokens, others))
+        is_first = sample.is_first_answer and not self.plan.is_fixed
+        verdict = judge(sample.answer, self.plan.output_tokens, others, is_first=is_first)
+        self.results.set_verdict(row, verdict)
         if others.state == State.INVALID:
             self.say(f"  disturbed: {others.reason}")
         return others.state != State.INVALID
@@ -252,14 +257,14 @@ class _TestInProgress:
         """Until the model is in memory with nothing else beside it or in use."""
         model = self.choice.model
         snapshot = self._wait_for_others(keep=model)
-        if model in snapshot.loaded():
+        if model in snapshot.ready():
             return snapshot
-        self.say(f"Loading {model} again, because it was unloaded meanwhile")
+        self.say(f"Loading {model} again, because it was no longer in memory")
         self._load()
         # Directly after a load a model is slower, so this answer is not a sample.
         self._answer()
         snapshot = self._wait_for_others(keep=model)
-        if model not in snapshot.loaded():
+        if model not in snapshot.ready():
             raise Problem(f"someone else unloaded {model} over and over")
         return snapshot
 
@@ -316,6 +321,7 @@ def _minutes(seconds: float) -> str:
 
 
 def _leave_empty(provider: Provider, say: Say) -> str | None:
+    say("\nMaking sure that nothing stays loaded")
     try:
         snapshot = _clear(provider, say)
     except Problem as problem:
@@ -335,7 +341,7 @@ def _clear(
 ) -> Snapshot:
     """Unloads every model that answers nothing, except the one to keep, and waits until they are
     out of memory and nothing is busy. After `BUSY_S` it gives up on the ones that still are. If
-    asked to, it unloads nothing at all while something is busy."""
+    asked to, it unloads nothing at all while something is busy. A fixed model always stays."""
     began = answered = idle_since = time.monotonic()
     waiting_for = None
     asked: dict[str, float] = {}
@@ -352,9 +358,15 @@ def _clear(
         try:
             snapshot = provider.look()
             busy = snapshot.busy()
-            idle = [model for model in snapshot.loaded() if model != keep and model not in busy]
-            kept = keep in snapshot.loaded()
-            if not busy and not idle and (kept or provider.memory().is_free):
+            kept = keep in snapshot.ready()
+            if snapshot.is_fixed:
+                idle = []
+            else:
+                stays = [keep, *busy] if kept else busy
+                idle = [model for model in snapshot.loaded() if model not in stays]
+            if not busy and not idle and (
+                kept or snapshot.is_fixed or provider.memory().is_free
+            ):
                 return snapshot
         except Problem:
             idle_since = time.monotonic()

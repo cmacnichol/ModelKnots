@@ -107,3 +107,17 @@ def in_words(value: Any) -> str:
     if isinstance(value, bool):
         return "on" if value else "off"
     return value if isinstance(value, str) else json.dumps(value)
+
+
+def storable(value: Any, *, in_clear: bool) -> Any:
+    """A number or a switch as it is, and a text only when it is known to hold no key. Of any other
+    it is the fingerprint."""
+    if isinstance(value, bool | int | float) or in_clear:
+        return number(value)
+    text = json.dumps(value, sort_keys=True)
+    return f"(text, sha256 {hashlib.sha256(text.encode()).hexdigest()[:12]})"
+
+
+def number(value: Any) -> Any:
+    """The same number has the same form, or 4 and 4.0 would have different fingerprints."""
+    return int(value) if isinstance(value, float) and value.is_integer() else value
