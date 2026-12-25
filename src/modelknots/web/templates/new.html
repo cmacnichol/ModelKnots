@@ -17,6 +17,7 @@
     {% endif %}
   </form>
 </section>
+{% if snapshot and snapshot.unseen %}<p class="notice warn">Nobody can tell now what {{ snapshot.unseen|join(" and ") }} has in memory. Until someone can, no sample is valid.</p>{% endif %}
 {% if trouble %}<p class="notice bad">{{ trouble }}</p>{% endif %}
 
 {% if snapshot %}

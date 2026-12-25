@@ -1,7 +1,7 @@
 """The config file: which providers there are and how to reach them.
 
 A key may have been pasted into it by mistake. So messages show only the names of settings, and of
-the values a provider's name, its address and the variable that `key_env` names.
+the values a provider's name, its address and the variables that `key_env` and the like name.
 """
 
 import os
@@ -19,7 +19,18 @@ DEFAULT_PATH = Path("config/modelknots.yml")
 EXAMPLE = "config/modelknots.example.yml"
 REQUIRED = ("name", "type", "address")
 KNOWN = ("providers", "modelharbor", "postgresql")
-SETTINGS = (*REQUIRED, "key_env", "skip", "modelharbor_engine", "ssd_read_gb_per_s", "berth")
+SETTINGS = (
+    *REQUIRED,
+    "key_env",
+    "admin_key_env",
+    "skip",
+    "modelharbor_engine",
+    "ssd_read_gb_per_s",
+    "berth",
+)
+THROUGH_BERTH = "berth"
+"""The type of a provider whose engines are behind Berth. It has a key for requests and one for all
+else."""
 OF_BERTH = ("address", "key_env")
 OF_MODELHARBOR = ("address", "key_env")
 OF_POSTGRESQL = ("address", "database", "user", "password_env")
@@ -85,10 +96,16 @@ class ProviderConfig:
     ssd_bytes_per_s: float | None
     """How fast the SSD of its host reads. A faster load came from memory."""
     berth: BerthConfig | None
-    """The Berth on its host, if there is one."""
+    """The Berth on its host, if there is one. Not for a provider that is Berth itself."""
+    admin_key_env: str | None = None
+    """The same as `key_env` for Berth's admin key. Only a provider that is Berth has one."""
 
     def key(self) -> str | None:
         return None if self.key_env is None else _key(self.key_env, repr(self.name))
+
+    def admin_key(self) -> str | None:
+        env = self.admin_key_env
+        return None if env is None else _key(env, repr(self.name), "admin key")
 
 
 @dataclass(frozen=True)
@@ -127,10 +144,10 @@ def secret(variable: str) -> str:
     return value
 
 
-def _key(variable: str, whose: str) -> str:
+def _key(variable: str, whose: str, what: str = "key") -> str:
     key = secret(variable).strip()
     if not key:
-        raise Problem(f"{variable}, the variable with the key of {whose}, is not set")
+        raise Problem(f"{variable}, the variable with the {what} of {whose}, is not set")
     if not re.fullmatch(r"[!-~]+", key):
         raise Problem(f"the key in {variable} has a space, line break or other character that a "
                       "key cannot have")
@@ -185,6 +202,8 @@ def load(path: Path) -> Config:
 def _provider(entry: Any, where: str) -> ProviderConfig:
     _check(entry, where, REQUIRED, SETTINGS)
     _check_key_env(entry, where)
+    _check_key_env(entry, where, "admin_key_env")
+    _check_type(entry, where)
     skip = entry.get("skip") or []
     if not isinstance(skip, list) or not all(isinstance(name, str) for name in skip):
         raise Problem(f"{where}: skip must be a list of model names")
@@ -207,7 +226,22 @@ def _provider(entry: Any, where: str) -> ProviderConfig:
         modelharbor_engine=engine,
         ssd_bytes_per_s=None if speed is None else float(speed) * 1e9,
         berth=_berth(entry["berth"], f"{where}, berth") if "berth" in entry else None,
+        admin_key_env=entry.get("admin_key_env"),
     )
+
+
+def _check_type(entry: dict[str, Any], where: str) -> None:
+    """The settings that only some types have. Which types there are is not known here."""
+    if entry["type"] != THROUGH_BERTH:
+        if "admin_key_env" in entry:
+            raise Problem(f"{where}: admin_key_env is only for a provider of type {THROUGH_BERTH}")
+        return
+    if "berth" in entry:
+        raise Problem(f"{where}: the part named berth is for a provider that has a Berth beside "
+                      f"it. One of type {THROUGH_BERTH} is asked itself, so take that part out")
+    if not entry.get("key_env") or not entry.get("admin_key_env"):
+        raise Problem(f"{where}: type {THROUGH_BERTH} needs both key_env, for the variable with an "
+                      "inference key of Berth, and admin_key_env, for the one with an admin key")
 
 
 def _berth(entry: Any, where: str) -> BerthConfig:
@@ -222,8 +256,8 @@ def _check_key_env(entry: dict[str, Any], where: str, setting: str = "key_env") 
     if variable is not None and not re.fullmatch(r"[A-Z][A-Z0-9]*(_[A-Z0-9]+)+", str(variable)):
         what = setting.removesuffix("_env")
         raise Problem(f"{where}: {setting} must be the name of an environment variable, in "
-                      f"capitals with an underscore, such as MODELKNOTS_{what.upper()}. The {what} "
-                      "goes in that variable")
+                      f"capitals with an underscore, such as MODELKNOTS_{what.upper()}. The "
+                      f"{what.replace('_', ' ')} goes in that variable")
 
 
 def _modelharbor(entry: Any, where: str) -> ModelHarborConfig:

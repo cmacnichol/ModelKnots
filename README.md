@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, models that are not on the SSD can be copied there for their tests, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. The results are in a file or in [PostgreSQL](#results-in-postgresql), where a [dashboard for Grafana](#the-dashboard-for-grafana) can draw them. It works through oMLX and through the `llama-server` of llama.cpp. It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor that also copied models for their tests, and with one model file under several names on a real `llama-server` (b10099). PostgreSQL 18, Grafana 11.5.2 and ModelKnots itself were tried in containers on one computer, with Docker Compose and as a stack in a Swarm of one node. There, only the engine was a simulated one. Everything else, such as the presets of oMLX, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, models that are not on the SSD can be copied there for their tests, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time, on the command line or in its [web app](#the-web-app). The results are in a file or in [PostgreSQL](#results-in-postgresql), where a [dashboard for Grafana](#the-dashboard-for-grafana) can draw them. It works through oMLX, through the `llama-server` of llama.cpp and [through Berth](#berth). It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor that also copied models for their tests, and with one model file under several names on a real `llama-server` (b10099). PostgreSQL 18, Grafana 11.5.2 and ModelKnots itself were tried in containers on one computer, with Docker Compose and as a stack in a Swarm of one node. There, only the engine was a simulated one. The web app was tried in a container with Docker Compose too, but not in a Swarm. Berth as a provider was tried with a real Berth on one computer, but with simulated engines behind it. Everything else, such as the presets of oMLX, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -27,13 +27,14 @@ Each entry under `providers` is one provider, a connection through which ModelKn
 | Setting | Required | Description |
 |---|---|---|
 | `name` | Yes | What you call the provider on the command line |
-| `type` | Yes | `omlx`, or `llama-server` with [some things to know](#llama-server) |
+| `type` | Yes | `omlx`, or `llama-server` or `berth` with some things to know: [llama-server](#llama-server), [Berth](#berth) |
 | `address` | Yes | Where it listens, such as `http://ai-01.example.lan:8000` |
-| `key_env` | No | The name of the environment variable that holds the key, in capitals with an underscore. oMLX needs its main key, `llama-server` the one it was started with |
+| `key_env` | No | The name of the environment variable that holds the key, in capitals with an underscore. oMLX needs its main key, `llama-server` the one it was started with, and Berth an inference key |
+| `admin_key_env` | For `berth` only | The same for Berth's admin key. Berth needs both |
 | `skip` | No | Models never to test unless you name them |
 | `ssd_read_gb_per_s` | No | How many GB per second the SSD of the provider's host reads, such as `7.4`. ModelKnots needs it to [recognise loads from memory](#the-load) |
 | `modelharbor_engine` | No | What ModelHarbor calls this engine, such as `studio/omlx`. Only needed when ModelKnots [cannot tell](#the-artifact) |
-| `berth` | No | The Berth on the provider's host, see below |
+| `berth` | No | The Berth on the provider's host, see below. Not for a provider of type `berth` |
 
 The key itself stays out of the file. ModelKnots reads it from the variable and never prints it. When that variable is not set, ModelKnots reads the key from the file that a variable of the same name with `_FILE` at its end names, such as `MODELKNOTS_STUDIO_KEY_FILE`. That is how Docker hands over secrets, and it works for the password of a database too. ModelKnots connects directly and ignores a proxy set for the computer.
 
@@ -47,7 +48,7 @@ modelharbor:
 
 `key_env` names the variable with ModelHarbor's admin token. It is only needed for [copying a model for its test](#a-model-that-is-not-on-the-ssd), and only when ModelHarbor has such a token. [The artifact](#the-artifact) says what the address alone adds.
 
-[Berth](https://github.com/cmacnichol/Berth) is optional too. An engine reports only itself, while Berth knows what is loaded in every engine it uses on the same host. Add it to the provider that is on its host:
+[Berth](https://github.com/cmacnichol/Berth) is optional too. An engine reports only itself, while Berth knows what is loaded in every engine it uses on the same host. Add it to the provider that is on its host. To test the models that Berth itself serves, [make it a provider](#berth) instead.
 
 ```yaml
   - name: studio
@@ -95,6 +96,45 @@ parallel = 1
 
 **When `llama-server` was started with a model, it serves only that one, and nothing can load or unload it.** ModelKnots tests it all the same. The model stays loaded, and its load and the end-to-end time are "not measured". `llama-server` then does not tell what it was started with. So such a result has no fingerprint, and a comparison names the decisions of the engine under "Unknown". What is known, such as the context window of each slot, is listed under "Saved for the model". When the model drafts, its samples are unverified, because nobody can tell what it drafts from.
 
+### Berth
+
+[Berth](https://github.com/cmacnichol/Berth) loads models into several engines and passes requests on to them. As a provider of its own, it has the models of all of them tested in the way its clients get them:
+
+```yaml
+  - name: front-door
+    type: berth
+    address: http://ai-01.example.lan:8080
+    key_env: MODELKNOTS_BERTH_INFERENCE_KEY
+    admin_key_env: MODELKNOTS_BERTH_ADMIN_KEY
+```
+
+ModelKnots needs both keys. Berth answers prompts only with an inference key, and loads, unloads and shows its models only with an admin key.
+
+| | |
+|---|---|
+| Presets | A model is an alias of Berth. Its presets are `default`, which is the alias itself, and every workload that leads to it. A workload that is itself called `default` is listed as `workload:default` |
+| Skipped models | Those that Berth cannot serve, with its reason, and those for another task than `chat`. Berth takes a model for a chat model until its owner says otherwise, so ModelKnots also looks at the name and at the workloads |
+| Files that are not on the SSD | With ModelHarbor's catalog, Berth would have them copied before the load. Such a model is not tested, and neither is one whose draft model is not there. When a copy begins all the same, the test fails and the load is withdrawn |
+| Load | From asking Berth for the model until Berth says that it is loaded. When Berth has not begun after 10 seconds, the test fails with what it waited for |
+| Models that Berth did not load | They may be in use in its oMLX, and nobody can tell. No run starts beside one. Berth unloads it by itself when nobody uses it |
+| Resident models | A run unloads them too, and they stay unloaded until someone asks for them or Berth starts again |
+| Memory | What Berth measured when the model was loaded, never what it reserves. "Unknown" when it had measured nothing by then |
+| Prompt cache | Each engine gets the switch that it understands. `mlx-serve` has none, so each prompt begins with a line of its own |
+| Artifact | With ModelHarbor's address, the one whose revision Berth has loaded. That works when Berth has its models from ModelHarbor's catalog, and `modelharbor_engine` is not needed. A local artifact has no revision to know it by and is unknown |
+| Copies for a test | ModelKnots has no model copied through a provider of this type |
+
+**Berth does not tell everything about its engines**, and that limits what a result can say:
+
+| What it does not tell | What follows |
+|---|---|
+| The version of the engine, and what it was started with | No result has a fingerprint, and a comparison names the decisions of the engine under "Unknown" |
+| What oMLX itself is set to, which can be changed at any time | Samples of a model in oMLX are unverified |
+| What `mlx-serve` guesses from earlier answers | Its samples are unverified, except for the first answer |
+| What is loaded in an oMLX that does not answer | Samples are unverified until it answers again, for the models of every engine. The question before a run says so |
+| How much of the files a load has read | Nobody can tell whether a load came from memory |
+
+The models that Berth starts a `llama-server` for can have valid samples. An oMLX that Berth does not use is better tested directly.
+
 ### Results in PostgreSQL
 
 Results go into a file unless the config file names a PostgreSQL database. Several computers can then share them, and see from each other which run is still going on. Add it on the same level as `providers`:
@@ -130,6 +170,8 @@ The driver is an optional extra. `uv sync` in this folder installs it with the t
 ```powershell
 uv sync --no-dev --extra postgres
 ```
+
+`--extra web` does the same for [the web app](#the-web-app). Name both to have both.
 
 #### Results from before
 
@@ -180,7 +222,7 @@ docker compose -f docker/temporary-servers.yml exec db psql -U postgres -1 -f /l
 
 The dashboard is then at <http://127.0.0.1:13000/d/modelknots>. Looking at it needs no login. After a change of `grafana/modelknots.json`, `restart grafana` in place of `up -d --wait` shows the new one.
 
-**Everyone can read the passwords in this repository.** So both servers answer only on the computer they run on. Leave it that way, and use these passwords nowhere else.
+**Everyone can read the passwords in this repository.** So everything here answers only on the computer they run on. Leave it that way, and use these passwords nowhere else.
 
 Both start again with Docker. The results are in the volume `modelknots-temporary_results` and stay there when you stop the servers with `down` in place of `up -d --wait`. **`down -v` deletes them.**
 
@@ -202,7 +244,7 @@ docker compose -f docker/temporary-servers.yml cp db:/tmp/modelknots.dump data/m
 
 ### In Docker
 
-ModelKnots also runs in a container. There is no published image yet, so build it in this folder. It has the driver for PostgreSQL, and no key, password or config:
+ModelKnots also runs in a container. There is no published image yet, so build it in this folder. It has the driver for PostgreSQL and the web app, and no key, password or config:
 
 ```powershell
 docker build -t modelknots .
@@ -215,7 +257,7 @@ There is an example for each of two ways to run it together with PostgreSQL and 
 | One computer | Docker Compose | [docker/temporary-servers.yml](docker/temporary-servers.yml) |
 | A Swarm, also one of a single computer | `docker stack deploy` | [docker/stack.example.yml](docker/stack.example.yml) |
 
-ModelKnots does nothing by itself in either. You start each command, and `run` asks first, as always. Tests at set times are [planned](HANDOFF.md).
+The stack always runs [the service](#the-service), which starts [jobs](#jobs) at their set times and serves [the web app](#the-web-app). With Compose, that one runs only when you ask for it. Every run that you start yourself asks first, as always.
 
 In a container, `127.0.0.1` is the container itself. So its config needs addresses that can be reached from there. [docker/modelknots.example.yml](docker/modelknots.example.yml) is an example for both ways. Copy it to `docker/modelknots.yml`, which Git ignores, and edit the copy:
 
@@ -242,6 +284,12 @@ It starts the database if necessary. The keys come from the environment variable
 ```text
 TZ=Europe/Berlin
 MODELKNOTS_STUDIO_KEY=the key
+```
+
+The service, with the web app at <http://127.0.0.1:18642>, stays until you stop it. The password is `temporary-web`. **From then on, a [job](#jobs) with a set time starts by itself and unloads every model of its provider:**
+
+```powershell
+docker compose -f docker/temporary-servers.yml --profile service up -d --wait
 ```
 
 If your config names other variables, add them in `docker/temporary-servers.yml` under `environment`. A ModelHarbor or an engine on this computer is at `host.docker.internal`. After an update of ModelKnots, build the image again.
@@ -272,7 +320,7 @@ On Linux, add `--user "$(id -u):$(id -g)"` when the folder `data` belongs to you
    cp docker/modelknots.example.yml docker/modelknots.yml
    ```
 
-3. **The passwords and keys** become secrets of the Swarm. This asks for each. Choose the three passwords yourself, and make a further secret for each other key that your config names:
+3. **The passwords and keys** become secrets of the Swarm. This asks for each. Choose the four passwords yourself, that of the web app with at least 8 characters, and make a further secret for each other key that your config names:
 
    ```bash
    for name in db_password web_password charts_password grafana_password studio_key; do
@@ -293,7 +341,7 @@ On Linux, add `--user "$(id -u):$(id -g)"` when the folder `data` belongs to you
    docker stack deploy -c docker/stack.yml modelknots
    ```
 
-The container of ModelKnots is [the service that starts jobs](#jobs). Every other command runs in it too, on the node that `docker service ps modelknots_modelknots` names:
+The container of ModelKnots is [the service](#the-service), which starts jobs and serves [the web app](#the-web-app) on port 8642 of every node. Every other command runs in it too, on the node that `docker service ps modelknots_modelknots` names:
 
 ```bash
 docker exec -it $(docker ps -q -f name=modelknots_modelknots) modelknots run studio
@@ -338,7 +386,7 @@ Skipped
   Qwen3-30B-DFlash       draft model
 ```
 
-Behind each chat model are its presets. With `llama-server` that is only the default. With oMLX these are the default and the profiles exposed as models. An exposed profile that is itself called `default` is listed as `profile:default`. oMLX takes some OCR and image models for chat models, so ModelKnots also looks at the name.
+Behind each chat model are its presets. With `llama-server` that is only the default. With oMLX these are the default and the profiles exposed as models. An exposed profile that is itself called `default` is listed as `profile:default`. With Berth they are the default and [the workloads](#berth). oMLX takes some OCR and image models for chat models, so ModelKnots also looks at the name.
 
 With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), the list goes on with the models that are not on the SSD:
 
@@ -526,7 +574,7 @@ Others    before: phi-4-14b-q4 in llama-server, 10.7 GB reserved, 10.1 GB measur
 
 "Reserved" is what Berth keeps free for a model, and "measured" what it takes, which may be too low. For a model that Berth found in an engine but did not load, it does not know whether there are requests.
 
-Do not test an engine that Berth itself uses: Berth unloads every model there that it did not load. The tested model would also be listed as something else.
+Do not test an engine directly when Berth itself uses it: Berth unloads every model there that it did not load. The tested model would also be listed as something else. Test it [through Berth](#berth). Such a provider has no lines about others, because Berth's models are then the provider's own, and they count when samples are judged.
 
 When Berth does not answer, the run goes on. The output and the result then say "not checked" and why. **None of this changes whether a sample is valid**, because that goes by the provider alone. When there were requests after a test, look at its samples with care, and test again if they are far apart.
 
@@ -706,7 +754,7 @@ ModelKnots reads the configuration before the load and again after the samples, 
 | Host | Chip, GPU cores and memory |
 | Memory limit | How much memory the engine allowed itself right before the load |
 
-`llama-server` reports less. "Saved for the model" is what it starts the model with, and "decided" what came of it, such as the context window of each slot, and what a request gets when it does not say it. It does not report the host or a memory limit.
+`llama-server` reports less. "Saved for the model" is what it starts the model with, and "decided" what came of it, such as the context window of each slot, and what a request gets when it does not say it. It does not report the host or a memory limit. Berth names the engine and what it gives that for the model, and its budget as the memory limit, but [not the rest](#berth).
 
 The fingerprint after `Config` is the same for two tests when nothing in the first four parts differs that may affect the speed. The model's name, favourites, the details of a feature that is off and a saved temperature do not change it. `--configuration` lists such settings as "without effect".
 
@@ -771,7 +819,7 @@ Set times need a ModelKnots that stays at work:
 uv run modelknots serve
 ```
 
-It stays until you press Ctrl+C. A run that is going on cleans up first. The examples for [Docker](#in-docker) have it in a container.
+It stays until you press Ctrl+C. A run that is going on cleans up first. With `--web`, it serves [the web app](#the-web-app) too. The examples for [Docker](#in-docker) have it in a container.
 
 - **At a set time, a run starts without asking.** It unloads every model of the provider, like any run. Saving the time is your go-ahead. A job that you start by hand asks, and no other command can do without the question.
 - **It starts as soon as the provider is idle.** While that is in use, cannot be reached or refuses the run for any other reason, the service tries again every 30 seconds. When the wait is over, the time is skipped, and `job show` says why.
@@ -791,6 +839,38 @@ error: studio is being tested by run 12 since 23:04. Nothing was started
 ```
 
 **ModelKnots knows only of runs that go into the same results.** One with a file of its own and one with the database do not see each other. That is a reason to use the [database](#results-in-postgresql) on every computer once a service starts jobs.
+
+## The web app
+
+The service can also show everything in a browser, and start runs from there:
+
+```powershell
+uv run modelknots serve --web
+```
+
+It is then at <http://127.0.0.1:8642>. Another address goes behind the option, such as `--web 0.0.0.0:8080`.
+
+| Page | What it is for |
+|---|---|
+| Status | The latest results and runs, and the next job |
+| Results | The latest result of each [series](#one-series-over-time). Each leads to its charts, which mark what changed between two tests |
+| Runs | Every run, as `show` prints it. Add a [note](#a-note-about-a-run), or tick two to compare them |
+| New run | Look at a provider, pick models and presets, a prompt and an output length. Or save all of that as a [job](#jobs) |
+| Jobs | Start or remove one, and see what became of its last times |
+| Prompts | Read those that there are, and add your own. They are stored with the results |
+
+**Nothing starts before you say yes.** "Show the plan" runs the same command as `modelknots run`. It lists the tests and what is unloaded, and then asks. While a run is going on, its page shows the output and has a button to stop it, which cleans up as Ctrl+C does. A question that nobody answers for 10 minutes counts as a no, because no job can start until then. Only one thing at a time can be started here.
+
+**Only this computer reaches it, unless you set a password.** For any other address than `127.0.0.1`, ModelKnots does not start without one:
+
+| Variable | |
+|---|---|
+| `MODELKNOTS_WEB_PASSWORD` | At least 8 characters. Whoever has it can start runs, and so unload every model of your providers. A login ends after 12 hours or when the service does |
+| `MODELKNOTS_API_TOKEN` | Optional. Lets another program read `/api/latest` with `Authorization: Bearer TOKEN`, and nothing else |
+
+Both can also come from a file, with `_FILE` at the end of the name, [as keys do](#setting-up). The web app speaks plain HTTP, so anyone who can listen in on the network can read the password. Put a proxy with HTTPS in front of it where that matters. The proxy has to pass on the `Host` header and to set `X-Forwarded-Proto`.
+
+`/api/latest` has the latest result of each series as JSON: the model with its source repository, quantization and revision, the engine, the prompt, the speeds and times, and the paths of the pages about it. It has no notes and no answers.
 
 ## Comparing results
 

@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 import pytest
 from browsing import Browser
+from fake_front_door import Entry, FakeFrontDoor
 from keeping import place
 from past import (
     GEMMA,
@@ -534,6 +535,32 @@ providers:
     away = browser.press(page, "Look at it", provider="away")
     assert away.code == 200 and "away" in away.text and "Show the plan" not in away.text
     assert "Show the plan" in browser.press(away, "Look at it", provider="one").text
+
+
+def test_models_behind_berth_are_tested_with_their_workloads(app, harbor, monkeypatch):
+    with FakeFrontDoor(models=[Entry("phi-5-q4")]).running() as door:
+        door.workloads = [Entry("coding", "phi-5-q4", options={"threads": 8})]
+        door.reaches_omlx = False
+        monkeypatch.setenv("MODELKNOTS_INFERENCE_KEY", door.inference_key)
+        monkeypatch.setenv("MODELKNOTS_ADMIN_KEY", door.admin_key)
+        browser = app(f"""
+providers:
+  - name: front-door
+    type: berth
+    address: {door.address}
+    key_env: MODELKNOTS_INFERENCE_KEY
+    admin_key_env: MODELKNOTS_ADMIN_KEY
+modelharbor:
+  address: {harbor.address}
+""")
+        page = browser.get("/new")
+        assert "Until someone can, no sample is valid" in page.text
+        assert "no model copied for a test through Berth" in page.text
+
+        browser.press(page, "Show the plan", model=["phi-5-q4:coding"])
+        browser.press(browser.wait_for("Start this run?"), "Start")
+        over = browser.wait_for("See run 1")
+        assert "phi-5-q4 coding" in browser.get(over.links["See run 1"]).text
 
 
 # Jobs and prompts

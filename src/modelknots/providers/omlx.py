@@ -43,6 +43,8 @@ OCR_TYPES = {
 
 CACHE_SWITCH = {"X-oMLX-Cache": "off"}
 """Neither reads nor writes its prompt cache."""
+KEPT_OUT_WITH = ", ".join(f"{name}: {value}" for name, value in CACHE_SWITCH.items())
+"""The same in words."""
 WHOLE_LENGTH = {"ignore_eos": True}
 """An answer does not end before it has as many tokens as asked for."""
 
@@ -255,12 +257,12 @@ class Omlx:
             output_tokens,
             extra=WHOLE_LENGTH,
             headers=CACHE_SWITCH,
-            cache_switch=", ".join(f"{name}: {value}" for name, value in CACHE_SWITCH.items()),
-            figures=_figures,
+            cache_switch=KEPT_OUT_WITH,
+            figures=figures,
         )
 
 
-def _figures(chunk: dict[str, Any]) -> dict[str, float]:
+def figures(chunk: dict[str, Any]) -> dict[str, float]:
     usage = chunk.get("usage") or {}
     return {name: float(usage[own]) for own, name in FIGURES.items() if usage.get(own) is not None}
 

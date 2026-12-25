@@ -456,6 +456,9 @@ def _what_others_did(
             reason = f"{', '.join(others)} was in memory or in use at the same time"
             return Verdict(State.INVALID, reason)
         uses = [active for active in snapshot.active if active.model == tested]
+        if not uses and snapshot.unseen:
+            names = " and ".join(snapshot.unseen)
+            return Verdict(State.UNVERIFIED, f"nobody could tell what {names} had in memory")
         if not uses:
             return VALID
         # Without a counted request, it may only be ModelKnots' own that has just ended.

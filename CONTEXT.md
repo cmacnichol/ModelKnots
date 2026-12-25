@@ -33,6 +33,10 @@ _Avoid_: task, schedule; in ModelHarbor, a job is one copy or removal
 The ModelKnots that stays at work and starts jobs at their set times. There is one for all that share the results.
 _Avoid_: daemon, server, scheduler
 
+**Web app**:
+The pages of the service, where one starts runs and looks at results with a browser. It says the same as the command line and asks the same questions.
+_Avoid_: dashboard (that is the one for Grafana), UI, frontend
+
 **Latest end**:
 The time after which a run begins no further test. The one in progress goes on to its end, so the run can end later.
 _Avoid_: deadline, timeout

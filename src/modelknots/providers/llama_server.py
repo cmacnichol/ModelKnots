@@ -23,7 +23,7 @@ from modelknots.providers.base import (
     Memory,
     Model,
     Snapshot,
-    skip_reason_by_name,
+    other_task_by_name,
 )
 
 LOADING, LOADED, ASLEEP = "loading", "loaded", "sleeping"
@@ -45,6 +45,8 @@ DRAFTS_FROM_ITSELF = {"ngram-cache", "ngram-mod"}
 
 CACHE_OFF = {"cache_prompt": False}
 """Takes nothing from its prompt cache."""
+KEPT_OUT_WITH = "cache_prompt: false"
+"""The same in words."""
 WHOLE_LENGTH = {"ignore_eos": True}
 """An answer does not end before it has as many tokens as asked for."""
 
@@ -250,8 +252,8 @@ class LlamaServer:
             output_tokens,
             extra=CACHE_OFF | WHOLE_LENGTH,
             headers={},
-            cache_switch="cache_prompt: false",
-            figures=_figures,
+            cache_switch=KEPT_OUT_WITH,
+            figures=figures,
             # It would load a model that is not loaded, and the time of that would be in the answer.
             path=f"{chat.PATH}?autoload=false",
         )
@@ -271,7 +273,7 @@ class LlamaServer:
         return bool(kinds & DRAFTS_FROM_ITSELF) or "spec-default" in arguments
 
 
-def _figures(chunk: dict[str, Any]) -> dict[str, float]:
+def figures(chunk: dict[str, Any]) -> dict[str, float]:
     timings = chunk.get("timings")
     if not timings:
         return {}
@@ -353,14 +355,23 @@ def _started_with(entry: dict[str, Any]) -> Part:
     for name, value in _arguments(entry).items():
         if name in NOT_STORED:
             continue
-        kept = inactive if name in WITHOUT_EFFECT or name.startswith("log-") else active
-        if name in FILES and isinstance(value, str):
-            kept[name] = ",".join(map(_file_name, value.split(",")))
-        elif name == "chat-template-kwargs":
-            kept[name] = _for_template(str(value))
-        else:
-            kept[name] = storable(_read(value), in_clear=name in TEXTS)
+        kept = active if matters(name) else inactive
+        kept[name] = stored(name, value if name in FILES else _read(value))
     return Part(active, inactive)
+
+
+def matters(name: str) -> bool:
+    """Whether this start argument may affect the speed."""
+    return name not in WITHOUT_EFFECT and not name.startswith("log-")
+
+
+def stored(name: str, value: Any) -> Any:
+    """What to keep of the value of a start argument."""
+    if name in FILES and isinstance(value, str):
+        return ",".join(map(_file_name, value.split(",")))
+    if name == "chat-template-kwargs":
+        return _for_template(str(value))
+    return storable(value, in_clear=name in TEXTS)
 
 
 def _for_template(text: str) -> Any:
@@ -428,21 +439,12 @@ def _model(entry: dict[str, Any], state: str) -> Model:
         id=name,
         presets=(DEFAULT,),
         can_chat=not cannot_chat,
-        skip_reason=cannot_chat or _skip_reason_by_name(name),
+        # It lists such a model like any other when its entry has no switch for it.
+        skip_reason=cannot_chat or other_task_by_name(name),
         loaded=state in (LOADED, ASLEEP),
         loading=state == LOADING,
         asleep=state == ASLEEP,
     )
-
-
-def _skip_reason_by_name(name: str) -> str | None:
-    """It lists such a model like any other when its entry has no switch for it."""
-    if re.search(r"(?i)rerank", name):
-        return "reranking model, by its name"
-    # Not "embedded" or "embers".
-    if re.search(r"(?i)embedding|(?<![a-z])embed(?![a-z])", name):
-        return "embedding model, by its name"
-    return skip_reason_by_name(name)
 
 
 def _cannot_chat(entry: dict[str, Any], state: str) -> str | None:

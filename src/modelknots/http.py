@@ -1,7 +1,7 @@
 """Talking to a service over HTTP, with errors the user can act on."""
 
 import time
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from ssl import SSLContext
 from typing import Any
@@ -93,18 +93,36 @@ class Api:
     ) -> T:
         """For a command that is answered at once. What `read` makes of the JSON answer. Only after
         a `Refused` it is certain that nothing was done."""
+        return self.ask_which(path, body, read, ok=ok, within_s=within_s)[1]
+
+    def ask_which[T](
+        self,
+        path: str,
+        body: dict[str, Any],
+        read: Callable[[Any], T],
+        *,
+        ok: tuple[int, ...],
+        within_s: float = ANSWER_S,
+    ) -> tuple[int, T]:
+        """The same for a service that tells with the status what it did: which of `ok` it was
+        comes first."""
         self._limit.begin(within_s)
         with self._reaching():
             answer = self._anew.post(path, json=body)
         self._check(answer, path, ok)
         with self.understanding(path):
-            return read(answer.json())
+            return answer.status_code, read(answer.json())
 
     @contextmanager
     def stream(
-        self, path: str, body: dict[str, Any], headers: dict[str, str]
+        self,
+        path: str,
+        body: dict[str, Any],
+        headers: dict[str, str],
+        check: Callable[[Mapping[str, str]], None] = lambda _: None,
     ) -> Iterator[Iterator[str]]:
-        """The lines of the answer as they arrive."""
+        """The lines of the answer as they arrive. `check` gets its headers first, and raises a
+        problem when they show that it is the wrong one."""
         with (
             self._working(path),
             self._anew.stream("POST", path, json=body, headers=headers) as answer,
@@ -112,6 +130,7 @@ class Api:
             if answer.status_code != 200:
                 answer.read()
             self._check(answer, path, (200,))
+            check(answer.headers)
             yield _lines(answer.iter_bytes())
 
     @contextmanager

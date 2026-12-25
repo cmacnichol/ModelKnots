@@ -328,9 +328,11 @@ class _Pages:
         if name:
             setup = settings.provider(name)
             try:
-                snapshot = providers.mark_skipped(providers.connect(setup).look(), setup)
+                provider = providers.connect(setup)
+                snapshot = providers.mark_skipped(provider.look(), setup)
                 if settings.modelharbor and not snapshot.is_fixed:
-                    library = ModelHarbor(settings.modelharbor, setup).library()
+                    revisions = providers.revisions_of(provider)
+                    library = ModelHarbor(settings.modelharbor, setup, revisions).library()
             except Problem as problem:
                 if snapshot:
                     no_library = str(problem)

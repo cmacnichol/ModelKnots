@@ -371,7 +371,7 @@ def _speeds(run: StoredRun, test: StoredTest, first: Sample) -> list[str]:
         return f"{measure.name:22} {cells[0]:>14} {cells[1]:>14} {cells[2]:>24} {cells[3]:>{last}}"
 
     heads = (f"Median of {len(test.usable)}", "Lowest to highest", f"{run.engine}'s median")
-    last = max(16, len(heads[2]))
+    last = max(16, len(heads[2]) + 1)
     return [
         f"{'':22} {'First answer':>14} {heads[0]:>14} {heads[1]:>24} {heads[2]:>{last}}",
         *(row(number, *how) for number, how in enumerate(wording.measures())),

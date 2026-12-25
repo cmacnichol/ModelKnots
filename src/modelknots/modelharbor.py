@@ -71,6 +71,9 @@ class Catalog:
     """Those with a verified copy there."""
     problem: str | None = None
     """Why it could tell nothing about any model."""
+    unknown: Mapping[str, str] = field(default_factory=dict)
+    """Why it could tell nothing about one, by the name the engine uses, if there is more to say
+    than that ModelHarbor does not know it."""
 
     def names(self, artifact: int) -> list[str]:
         """What the engine calls it."""
@@ -102,7 +105,8 @@ class Catalog:
             return Artifact(unknown_because="ModelHarbor takes it for more than one artifact")
         number = next(iter(numbers), None)
         if number is None or number not in self.artifacts:
-            return Artifact(unknown_because="ModelHarbor does not know this model")
+            why = self.unknown.get(model, "ModelHarbor does not know this model")
+            return Artifact(unknown_because=why)
         artifact = self.artifacts[number]
         # Which artifact it is comes from the last report about the engine, which may be older than
         # an update of the files.
@@ -393,14 +397,22 @@ def by_note(requests: list[Request], note: str | None) -> Request | None:
 
 
 class ModelHarbor:
-    def __init__(self, setup: ModelHarborConfig | None, provider: ProviderConfig) -> None:
-        """The user may not have a ModelHarbor."""
+    def __init__(
+        self,
+        setup: ModelHarborConfig | None,
+        provider: ProviderConfig,
+        revisions: Callable[[], Mapping[str, str | None]] | None = None,
+    ) -> None:
+        """The user may not have a ModelHarbor. `revisions` is there for a front door, which gets
+        its models from ModelHarbor and tells itself which revision each one is. ModelHarbor lists
+        only those that a front door has loaded."""
         self._setup = setup
         self._api = setup and Api(
             "ModelHarbor", setup.address, refused="asks for a login", unclear="Check its address"
         )
         self._changing: Api | None = None
         self._provider = provider
+        self._revisions = revisions
 
     @property
     def address(self) -> str:
@@ -416,6 +428,12 @@ class ModelHarbor:
             return Catalog(problem="ModelHarbor is not configured")
         try:
             # In this order, so that the state of the copies is the latest.
+            if self._revisions:
+                named = self._revisions()
+                serving = self._get("/api/tiers", _serving)
+                return self._get(
+                    "/api/catalog/artifacts", lambda answer: _by_revision(named, serving, answer)
+                )
             models = self._get("/api/engines", self._models)
             serving = self._get("/api/tiers", _serving)
             return self._get(
@@ -428,6 +446,8 @@ class ModelHarbor:
         """Raises a problem when it cannot tell."""
         if not self._api:
             raise Problem("ModelHarbor is not configured")
+        if self._revisions:
+            raise Problem("ModelKnots has no model copied for a test through Berth")
         engine_type, listed = self._get(
             "/api/engines", lambda answer: _what_it_lists(self._current_engine(answer))
         )
@@ -444,6 +464,9 @@ class ModelHarbor:
     def refresh_is_pending(self) -> bool:
         """Whether it still has to have the engine look for new models, which unloads everything.
         Never fails: without an answer nobody knows of one, and its agent gets no order for it."""
+        if self._revisions:
+            # The front door has its engines do so itself, as part of a load.
+            return False
         try:
             return self._get("/api/engines", lambda answer: _awaits_refresh(self._engine(answer)))
         except Problem:
@@ -644,6 +667,29 @@ def _catalog(
             if copy["tier"] in serving and copy["state"] == "verified"
         },
     )
+
+
+def _by_revision(
+    named: Mapping[str, str | None], serving: Collection[str], answer: Any
+) -> Catalog:
+    """`named` is what a front door calls the files of each model. ModelHarbor gave it that name:
+    the alias and the revision, which no other artifact has."""
+    numbers = {
+        f"{entry['alias']}@{entry['revision']}": entry["id"]
+        for entry in answer
+        if entry["revision"]
+    }
+    known = {model: {numbers[name]} for model, name in named.items() if name in numbers}
+    unknown = {
+        model: "Berth does not have its files from ModelHarbor"
+        if name is None
+        else "it is a local artifact in ModelHarbor, without a revision to know it by"
+        if "@lock-" in name
+        else f"ModelHarbor has no revision {name}"
+        for model, name in named.items()
+        if name not in numbers
+    }
+    return replace(_catalog(known, serving, answer), unknown=unknown)
 
 
 def _artifact(entry: Any) -> Artifact:
