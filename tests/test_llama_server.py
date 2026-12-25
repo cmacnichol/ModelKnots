@@ -9,6 +9,7 @@ from contextlib import closing
 import pytest
 from conftest import KEY_ENV
 from fake_llama_server import FakeLlamaServer, Model
+from serving import NOBODY
 
 from modelknots import http, measure
 from modelknots.providers import llama_server
@@ -408,11 +409,10 @@ def test_what_is_no_chat_model_is_skipped_with_the_reason(run, llama, config):
 
     result = run("models", "studio", config=config)
 
-    chat, skipped = result.out.split("Skipped")
-    assert [line.split()[0] for line in chat.split("Chat models")[1].split("\n") if line] == [
+    assert [line.split()[0] for line in result.section("Chat models")] == [
         QWEN, "Speaker", "Embers-7B"
     ]
-    assert [" ".join(line.split()) for line in skipped.strip().splitlines()] == [
+    assert result.section("Skipped") == [
         "Vectors embedding model",
         "Sorter reranking model",
         "Judge writes decisions and no text",
@@ -550,6 +550,16 @@ def fixed(llama):
     llama.is_router = False
     llama.models = [Model(QWEN, status="loaded")]
     return llama
+
+
+def test_no_copy_would_help_a_fixed_model(run, config, fixed):
+    listed = run("models", "studio", config=f"{config}\nmodelharbor:\n  address: {NOBODY}\n")
+
+    assert listed.code == 0
+    assert listed.line("note:") == (
+        "note: what ModelHarbor could copy is not listed: studio serves only the model it was "
+        "started with"
+    )
 
 
 def test_a_fixed_model_goes_by_the_name_of_its_file(run, fixed, config):

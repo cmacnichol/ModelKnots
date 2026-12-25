@@ -25,20 +25,40 @@ class Artifact:
     superseded: bool = False
     copies: dict[str, str] = field(default_factory=lambda: {SSD: "verified", NAS: "verified"})
     """The state of its copy on each tier that has one."""
+    bytes: int | None = 17_000_000_000
+    support: dict[str, str] = field(default_factory=lambda: {"omlx": "compatible"})
+    """Whether it works with an engine type. The others are unknown."""
+    role: str = "target"
+    model_type: str = "unknown"
+    needs: list[str] = field(default_factory=list)
+    """The labels of what is copied along, such as its draft model."""
+    removed: str | None = None
+
+    @property
+    def label(self) -> str:
+        return f"{self.alias}@{(self.revision or '?')[:8]}" if self.superseded else self.alias
 
     def listed(self) -> dict[str, Any]:
-        short = (self.revision or "?")[:8]
+        types = dict.fromkeys(("llama-server", "omlx", "splash", "lm-studio"), "unknown")
         return {
             "id": self.id,
             "alias": self.alias,
-            "label": f"{self.alias}@{short}" if self.superseded else self.alias,
+            "label": self.label,
             "superseded": self.superseded,
             "folder": f"hf/{self.repo}",
             "repo": self.repo,
             "revision": self.revision,
             "format": self.format,
             "quantization": self.quantization,
-            "total_bytes": 17_000_000_000,
+            "total_bytes": self.bytes,
+            "role": self.role,
+            "model_type": self.model_type,
+            "dependencies": self.needs,
+            "removed": self.removed,
+            "engine_support": [
+                {"type": name, "state": state, "last_seen": None, "works": False}
+                for name, state in (types | self.support).items()
+            ],
             "copies": [
                 {"tier": tier, "state": state, "path": f"/{tier}/hf/{self.repo}"}
                 for tier, state in self.copies.items()
@@ -86,7 +106,13 @@ class FakeModelHarbor:
     engines: list[Engine] = field(default_factory=list)
     artifacts: list[Artifact] = field(default_factory=list)
     roles: dict[str, str] = field(default_factory=lambda: {SSD: "serving", NAS: "ready"})
-    """The role of each tier."""
+    """The role of each tier, the fastest first."""
+    budget: int | None = 500_000_000_000
+    """Of the serving tier. ModelHarbor fills it up to `high_water`."""
+    high_water: float = 0.9
+    free: int | None = None
+    """On the disk of the serving tier, as an agent reports it."""
+    free_is_old: bool = False
     answers: tuple[int, bytes, dict[str, str]] | None = None
     """The status, body and headers it gives to every request instead of its own answers."""
     hangs: threading.Event | None = None
@@ -139,10 +165,21 @@ class FakeModelHarbor:
             },
             ("GET", "/api/catalog/artifacts"): [each.listed() for each in self.artifacts],
             ("GET", "/api/tiers"): [
-                {"id": number, "name": name, "level": number, "role": role}
+                {"id": number, "name": name, "level": number, "role": role} | self._space(name)
                 for number, (name, role) in enumerate(self.roles.items(), 1)
             ],
         }
         found = known.get((request.command, request.path))
         body = json.dumps({"detail": "Not Found"} if found is None else found).encode()
         return 404 if found is None else 200, body, {"Content-Type": "application/json"}
+
+    def _space(self, tier: str) -> dict[str, Any]:
+        used = sum(each.bytes or 0 for each in self.artifacts if tier in each.copies)
+        is_serving = self.roles[tier] == "serving"
+        return {
+            "budget_bytes": self.budget if is_serving else None,
+            "high_water": self.high_water,
+            "used_bytes": used,
+            "reported_free": self.free if is_serving else None,
+            "space_stale": self.free_is_old,
+        }

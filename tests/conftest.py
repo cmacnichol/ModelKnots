@@ -164,12 +164,21 @@ def harbor(omlx):
 
 
 @pytest.fixture
-def start_with(start, harbor, studio):
+def with_harbor(harbor, studio):
+    """The config file with this ModelHarbor, and with its first engine as the provider's."""
+
+    def with_harbor(named: str | None = "host-1/omlx") -> str:
+        name = f"    modelharbor_engine: {named}\n" if named else ""
+        return f"{studio}{name}\nmodelharbor:\n  address: {harbor.address}\n"
+
+    return with_harbor
+
+
+@pytest.fixture
+def start_with(start, with_harbor):
     """Runs a test with this ModelHarbor, and its first engine, in the config file."""
 
     def start_with(*more, named="host-1/omlx", **how):
-        name = f"    modelharbor_engine: {named}\n" if named else ""
-        config = f"{studio}{name}\nmodelharbor:\n  address: {harbor.address}\n"
-        return start(*more, config=config, **how)
+        return start(*more, config=with_harbor(named), **how)
 
     return start_with

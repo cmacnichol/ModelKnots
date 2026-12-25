@@ -12,6 +12,7 @@ import httpx
 from modelknots.config import ProviderConfig
 from modelknots.http import Api
 from modelknots.problems import Problem
+from modelknots.providers.base import skip_reason_by_name
 
 ANSWER_S = 10
 """How long it may take for one answer. A run waits for it, so this is short."""
@@ -102,6 +103,37 @@ class Catalog:
         )
 
 
+@dataclass(frozen=True)
+class Copyable:
+    """A model that ModelHarbor could copy to the serving tier for a test."""
+
+    alias: str
+    bytes: int | None
+    source: str
+    """The tier the copy would come from: the fastest one that has the model. ModelHarbor takes
+    another one when none of its agents can copy from there."""
+    brings: tuple[tuple[str, int | None], ...]
+    """What is copied along because the model needs it, such as its draft model, with the size."""
+    fits: bool | None
+    """None when a size or the room is unknown."""
+
+
+@dataclass(frozen=True)
+class Library:
+    """The models of ModelHarbor that the engine does not list."""
+
+    tier: str
+    """The serving tier."""
+    room: int | None
+    """How many bytes ModelHarbor would still put there. None when nobody can tell."""
+    copyable: tuple[Copyable, ...]
+    others: tuple[tuple[str, str], ...]
+    """Those that cannot be copied or tested, with the reason."""
+    engine_type: str
+    unsuited: int
+    """How many more are not known to work with this type of engine."""
+
+
 class ModelHarbor:
     def __init__(self, address: str | None, provider: ProviderConfig) -> None:
         """The user may not have a ModelHarbor, and then there is no address."""
@@ -124,6 +156,19 @@ class ModelHarbor:
         except Problem as problem:
             return Catalog(problem=str(problem))
 
+    def library(self) -> Library:
+        """Raises a problem when it cannot tell."""
+        if not self._api:
+            raise Problem("ModelHarbor is not configured")
+        engine_type, listed = self._get(
+            "/api/engines", lambda answer: _what_it_lists(self._current_engine(answer))
+        )
+        tiers = self._get("/api/tiers", _Tiers.read)
+        return self._get(
+            "/api/catalog/artifacts",
+            lambda answer: _library(engine_type, listed, tiers, answer),
+        )
+
     def refresh_is_pending(self) -> bool:
         """Whether it still has to have the engine look for new models, which unloads everything.
         Never fails: without an answer nobody knows of one, and its agent gets no order for it."""
@@ -137,16 +182,19 @@ class ModelHarbor:
         return self._api.get(path, read, within_s=ANSWER_S)
 
     def _models(self, answer: Any) -> dict[str, set[int | None]]:
+        models: dict[str, set[int | None]] = {}
+        for model in self._current_engine(answer)["models"]:
+            models.setdefault(model["model"], set()).add(model["artifact_id"])
+        return models
+
+    def _current_engine(self, answer: Any) -> Any:
         engine = self._engine(answer)
         # ModelHarbor may replace files that an engine uses while it takes that engine to be down.
         if engine["status"] != "reachable":
             raise Problem(
                 f"ModelHarbor has no current report about this engine ({engine['status']})"
             )
-        models: dict[str, set[int | None]] = {}
-        for model in engine["models"]:
-            models.setdefault(model["model"], set()).add(model["artifact_id"])
-        return models
+        return engine
 
     def _engine(self, answer: Any) -> Any:
         """The one behind the provider. Taking another one for it would store a wrong revision for
@@ -253,3 +301,126 @@ def _text(value: Any) -> str | None:
     if value is not None and not isinstance(value, str):
         raise TypeError
     return value or None
+
+
+def _what_it_lists(engine: Any) -> tuple[str, set[int | None]]:
+    return engine["type"], {model["artifact_id"] for model in engine["models"]}
+
+
+@dataclass(frozen=True)
+class _Tiers:
+    serving: str
+    colder: tuple[str, ...]
+    """The fastest first."""
+    room: int | None
+
+    @staticmethod
+    def read(answer: Any) -> "_Tiers":
+        tiers = sorted(answer, key=lambda tier: tier["level"])
+        serving = next((tier for tier in tiers if tier["role"] == "serving"), None)
+        if not serving:
+            raise Problem("ModelHarbor has no serving tier")
+        limits = []
+        if serving["budget_bytes"] is not None:
+            # It copies nothing there that would go beyond this share of the budget.
+            most = int(serving["budget_bytes"] * serving["high_water"])
+            limits.append(most - serving["used_bytes"])
+        if serving["reported_free"] is not None and not serving["space_stale"]:
+            limits.append(serving["reported_free"])
+        return _Tiers(
+            serving["name"],
+            tuple(tier["name"] for tier in tiers if tier is not serving),
+            min(limits, default=None),
+        )
+
+    def source(self, entry: Any) -> str | None:
+        """Where a copy of it would come from."""
+        copies = _copies(entry)
+        return next((tier for tier in self.colder if copies.get(tier) == "verified"), None)
+
+
+def _copies(entry: Any) -> dict[str, str]:
+    """The state of its copy on each tier that has one."""
+    return {copy["tier"]: copy["state"] for copy in entry["copies"]}
+
+
+def _library(
+    engine_type: str, listed: Collection[int | None], tiers: _Tiers, answer: Any
+) -> Library:
+    by_label = {entry["label"]: entry for entry in answer}
+    replaceable = {
+        (entry["alias"], entry["repo"])
+        for entry in answer
+        if entry["superseded"] and _copies(entry).get(tiers.serving, "missing") != "missing"
+    }
+    copyable, others, unsuited = [], [], 0
+    for entry in sorted(answer, key=lambda entry: entry["alias"]):
+        if entry["id"] in listed or entry["superseded"] or entry["removed"]:
+            continue
+        alias = entry["alias"]
+        support = {each["type"]: each["state"] for each in entry["engine_support"]}
+        state = support.get(engine_type)
+        if entry["role"] != "target":
+            others.append((alias, _kind(entry["role"])))
+        elif state == "incompatible":
+            others.append((alias, f"marked as incompatible with {engine_type}"))
+        elif state not in ("verified", "compatible"):
+            unsuited += 1
+        elif entry["model_type"] not in ("text", "unknown"):
+            others.append((alias, _kind(entry["model_type"])))
+        elif reason := skip_reason_by_name(alias):
+            others.append((alias, reason))
+        elif (alias, entry["repo"]) in replaceable:
+            # Then it could not be taken off again without losing that one there.
+            others.append(
+                (alias, f"an older revision is on {tiers.serving}, and a copy would replace it")
+            )
+        else:
+            try:
+                copyable.append(_copy(entry, tiers, by_label))
+            except Problem as problem:
+                others.append((alias, str(problem)))
+    return Library(
+        tiers.serving, tiers.room, tuple(copyable), tuple(others), engine_type, unsuited
+    )
+
+
+def _kind(kind: str) -> str:
+    """Of a model that does not chat."""
+    names = {"other": "not a chat model", "reranker": "reranking model"}
+    return names.get(kind) or f"{kind} model"
+
+
+def _copy(entry: Any, tiers: _Tiers, by_label: Mapping[str, Any]) -> Copyable:
+    """Raises a problem when ModelHarbor could not make it now."""
+    state = _copies(entry).get(tiers.serving)
+    if state == "verified":
+        raise Problem(f"on {tiers.serving}, but the engine does not list it")
+    if state == "transferring":
+        raise Problem(f"on its way to {tiers.serving}")
+    source = tiers.source(entry)
+    if not source:
+        raise Problem("no verified copy")
+    brings = []
+    for label in _needs(entry, by_label):
+        needed = by_label.get(label)
+        if needed and _copies(needed).get(tiers.serving) == "verified":
+            continue
+        if not needed or not tiers.source(needed):
+            raise Problem(f"it needs {label}, which has no verified copy")
+        brings.append((label, needed["total_bytes"]))
+    sizes = [entry["total_bytes"], *(size for _, size in brings)]
+    fits = None if tiers.room is None or None in sizes else sum(sizes) <= tiers.room
+    return Copyable(entry["alias"], entry["total_bytes"], source, tuple(brings), fits)
+
+
+def _needs(entry: Any, by_label: Mapping[str, Any]) -> list[str]:
+    """The labels of all that has to be there with it, also what those need."""
+    found: list[str] = []
+    ahead = list(entry["dependencies"])
+    while ahead:
+        label = ahead.pop(0)
+        if label not in (entry["label"], *found):
+            found.append(label)
+            ahead += by_label[label]["dependencies"] if label in by_label else []
+    return found

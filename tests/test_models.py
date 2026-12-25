@@ -102,7 +102,7 @@ def test_the_user_can_name_models_to_skip(run, omlx, studio):
     assert result.line("Huge-Model") == "Huge-Model named under skip in the config file"
     assert result.line("Bge-Small") == "Bge-Small embedding model"
     assert result.line("Qwen3-30B-4bit") == "Qwen3-30B-4bit default"
-    assert result.line("note:") == "note: skip names Hgue-Model, which studio does not have"
+    assert result.line("note: skip") == "note: skip names Hgue-Model, which studio does not have"
 
 
 def test_shows_what_is_loaded_whatever_kind_of_model_it_is(run, omlx, studio):

@@ -7,6 +7,7 @@ from statistics import median
 from modelknots.berth import LOADED, HostCheck, OtherModel
 from modelknots.comparing import MEASURES, Measure, values
 from modelknots.judging import Sample, State
+from modelknots.modelharbor import Copyable
 from modelknots.results import Load, StoredRun, StoredTest
 
 NOTHING = "-"
@@ -78,6 +79,22 @@ def memory(limit: int | None) -> str:
 def memory_used(used: int | None) -> str:
     """By a model. A result from before this was recorded has none either."""
     return "unknown" if used is None else _gib(used)
+
+
+def size(count: int | None) -> str:
+    """Of files, in bytes."""
+    return "size unknown" if count is None else f"{count / 1e9:,.1f} GB"
+
+
+def copying(model: Copyable) -> str:
+    """What there is to know before ModelHarbor copies it."""
+    parts = []
+    if model.brings:
+        brings = [f"{name}, {size(count)}" for name, count in model.brings]
+        parts.append(f"with {', and '.join(brings)}")
+    if model.fits is False:
+        parts.append("does not fit")
+    return ", ".join(parts)
 
 
 def _gib(size: int) -> str:

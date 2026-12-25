@@ -100,7 +100,7 @@ parallel = 1
 uv run modelknots models studio
 ```
 
-It only reads: nothing is loaded, unloaded or changed. `--config PATH` uses another config file.
+It only reads: nothing is loaded, unloaded, copied or changed. `--config PATH` uses another config file.
 
 ```text
 Provider  studio at http://ai-01.example.lan:8000
@@ -120,6 +120,24 @@ Skipped
 ```
 
 Behind each chat model are its presets. With `llama-server` that is only the default. With oMLX these are the default and the profiles exposed as models. An exposed profile that is itself called `default` is listed as `profile:default`. oMLX takes some OCR and image models for chat models, so ModelKnots also looks at the name.
+
+With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), the list goes on with the models that are not on the SSD:
+
+```text
+ModelHarbor can copy to ssd (room for 250.0 GB)
+  glm-5-4bit            132.0 GB  from nas
+  qwen3-30b-long         35.0 GB  from archive  with qwen3-30b-long-draft, 1.2 GB
+  some-huge-model-8bit  310.0 GB  from archive  does not fit
+
+ModelHarbor also has
+  bge-m3                embedding model
+  qwen3-30b-long-draft  draft model
+  12 more               not known to work with omlx
+```
+
+These are ModelHarbor's names (aliases), with the size and the tier a copy would come from. The room is what ModelHarbor would still use: up to the high-water mark of the tier's budget, and no more than the disk has free. A draft model that is copied along needs room too. **A run cannot copy them yet**: that is the next part of [step 2](HANDOFF.md#step-2-choosing-models-through-modelharbor).
+
+"ModelHarbor also has" names the models that could not be copied or tested, with the reason. When an older revision of a model is on the SSD, a copy would replace it for good, so such a model is one of them. Whether a model works with the engine is what ModelHarbor says about it.
 
 ## Testing models
 

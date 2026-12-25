@@ -24,7 +24,7 @@ from modelknots.berth import Berth, HostCheck
 from modelknots.choosing import Choice, choose
 from modelknots.comparing import Entry, is_same_request
 from modelknots.config import ProviderConfig
-from modelknots.modelharbor import Catalog, ModelHarbor
+from modelknots.modelharbor import Catalog, Library, ModelHarbor
 from modelknots.problems import Problem
 from modelknots.providers.base import Active, Snapshot, engine_name
 
@@ -177,8 +177,18 @@ def _count(text: str) -> int:
 
 
 def _models(arguments: argparse.Namespace) -> int:
-    setup = config.load(arguments.config).provider(arguments.provider)
-    _list(setup, providers.mark_skipped(providers.connect(setup).look(), setup))
+    settings = config.load(arguments.config)
+    setup = settings.provider(arguments.provider)
+    snapshot = providers.mark_skipped(providers.connect(setup).look(), setup)
+    _list(setup, snapshot)
+    try:
+        if snapshot.is_fixed:
+            raise Problem(f"{setup.name} serves only the model it was started with")
+        library = ModelHarbor(settings.modelharbor, setup).library()
+    except Problem as problem:
+        print(f"\nnote: what ModelHarbor could copy is not listed: {problem}")
+    else:
+        _list_library(library)
     return 0
 
 
@@ -347,6 +357,32 @@ def _find(store: results.Results, wanted: _TestName) -> Entry:
         raise Problem(f"no run has a test {wanted.name}")
     there = ", ".join(test.choice.names[0] for test in runs[0].tests)
     raise Problem(f"run {wanted.run} has no test {wanted.name}. It has: {there or 'none'}")
+
+
+def _list_library(library: Library) -> None:
+    if library.room is None:
+        room = "room unknown"
+    else:
+        room = f"room for {wording.size(library.room)}" if library.room > 0 else "no room"
+    print(f"\nModelHarbor can copy to {library.tier} ({room})")
+    rows = [
+        (model.alias, wording.size(model.bytes), f"from {model.source}", wording.copying(model))
+        for model in library.copyable
+    ]
+    alias, size, source = (max((len(row[at]) for row in rows), default=0) for at in range(3))
+    for row in rows:
+        print(f"  {row[0]:{alias}}  {row[1]:>{size}}  {row[2]:{source}}  {row[3]}".rstrip())
+    if not rows:
+        print("  none")
+
+    others = list(library.others)
+    if library.unsuited:
+        others.append((f"{library.unsuited} more", f"not known to work with {library.engine_type}"))
+    if others:
+        print("\nModelHarbor also has")
+        width = max(len(name) for name, _ in others)
+        for name, reason in others:
+            print(f"  {name:{width}}  {reason}")
 
 
 def _say_which_are_known(began: Catalog, choices: Sequence[Choice]) -> None:
