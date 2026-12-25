@@ -117,6 +117,18 @@ def test_a_run_does_not_start_when_they_came_during_the_question(
     assert "no results" in run("show").err
 
 
+def test_a_run_does_not_start_while_somebody_has_reserved_the_host(
+    start, omlx, run, berth, with_berth
+):
+    berth.reserved_for = "nightly-bench"
+
+    result = start(config=with_berth)
+
+    assert result.code == 1 and start.asked == 0 and omlx.chats == []
+    assert result.err.startswith("error: the host is reserved in Berth for nightly-bench until ")
+    assert "no results" in run("show").err
+
+
 def test_the_question_says_what_else_is_loaded(start, berth, with_berth):
     berth.loads = [Load(PHI), Load("gemma-3-27b-q4", measured_bytes=16_000_000_000)]
 
@@ -276,6 +288,19 @@ def test_a_first_answer_that_is_repeated_has_its_own_check(start, omlx, run, ber
     start(config=with_berth)
 
     assert run("show").under("Others") == [f"before and after: {PHI_LOADED}"]
+
+
+def test_a_host_that_is_reserved_during_the_test_is_noted(start, omlx, run, berth, with_berth):
+    def reserve(number: int) -> None:
+        berth.reserved_for = "nightly-bench"
+
+    omlx.on_chat = reserve
+
+    start(config=with_berth)
+
+    before, after, reserved = run("show").under("Others")
+    assert (before, after) == (f"before: {NOTHING}", f"after: {NOTHING}")
+    assert reserved.startswith("after: host reserved in Berth for nightly-bench until ")
 
 
 def test_an_engine_that_berth_cannot_use_is_named(start, run, berth, with_berth):

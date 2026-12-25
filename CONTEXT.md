@@ -69,6 +69,10 @@ _Avoid_: warm-up
 What Berth knew to be loaded on the provider's host, and the requests for it, right before a test loads its model for the first answer or after its last sample. It is **not checked** when Berth gave no usable answer. Without Berth there is none. It does not decide whether a sample is valid.
 _Avoid_: "host" alone for this; in a configuration that is the chip and memory
 
+**Reservation**:
+The host kept for one run: until the run ends, Berth refuses the requests of everybody else. Only a Berth that offers this can do it, for a provider of its own type. It is **lost** when it ends before the run does.
+_Avoid_: "reserved" alone, which in a host check is the memory that Berth keeps free for a model; lock, which keeps two runs of ModelKnots apart
+
 **Copy for a test**:
 A model that ModelHarbor brings to the serving tier because a run asked for it, and takes off again after its test. For that time the serving tier is the model's assigned tier, and then the one it had before is again. A model without an assigned tier is moved there once and back once instead, and still has none. A model that was on the serving tier already never is one. Tests of several presets of the model can share one copy, and a run has only one at a time.
 _Avoid_: download, temporary copy

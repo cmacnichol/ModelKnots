@@ -374,6 +374,9 @@ def _run_until(
     text = order.prompt
     provider = providers.connect(setup)
     snapshot = provider.look()
+    if snapshot.reserved_for:
+        raise Problem(f"the host is reserved for {snapshot.reserved_for}. Nothing was started")
+    reservation = providers.reservation_of(provider)
     harbor = ModelHarbor(settings.modelharbor, setup, providers.revisions_of(provider))
     store = results.Results.for_a_run(place, _say)
     if store:
@@ -430,11 +433,17 @@ def _run_until(
         meaning = "The model stays loaded, so its load and the end-to-end time are not measured."
     else:
         unloads = ", ".join(snapshot.loaded()) or "nothing, no model is loaded"
+        # Berth loads those by itself that a run has unloaded while it had the host to itself.
+        again = "Berth then loads its resident models again" if reservation else (
+            "Nothing is loaded again"
+        )
         meaning = (
-            "Everything is unloaded before each test and at the end. Nothing is loaded again.\n"
+            f"Everything is unloaded before each test and at the end. {again}.\n"
             "A model that someone else loads during the run is unloaded too, once it is idle."
         )
     print(f"Unloads   {unloads}")
+    if reservation:
+        print("Reserves  the host. Berth refuses the requests of everybody else until the run ends")
     if snapshot.unseen:
         print(f"Unseen    {_unseen(snapshot)}. Until someone can, no sample is valid")
     if host:
@@ -456,6 +465,10 @@ def _run_until(
     if not store:
         store = at_the_end.enter_context(closing(results.Results(place, create=True, say=_say)))
     store.have_to_ourselves(setup)
+    if reservation:
+        # Before it begins, or a Ctrl+C right after that would leave it.
+        at_the_end.callback(reservation.end)
+        reservation.begin(_say)
     run_id = store.start_run(
         setup, snapshot, text, order.output_tokens, order.note, order.job
     )
@@ -485,10 +498,12 @@ def _run_until(
     undone = [*plan.each_copy(), *leftovers.undone]
     run = None
     try:
-        try:
+        with ExitStack() as after_the_tests:
+            if reservation:
+                # Last, but not after the report: that may take a while.
+                after_the_tests.callback(reservation.end)
+            after_the_tests.callback(leftovers.see_to_the_rest)
             left.append(measure.carry_out(provider, store, run_id, plan, _say))
-        finally:
-            leftovers.see_to_the_rest()
         run = store.read(run_id)
     finally:
         # Also when it was interrupted to the last.
@@ -565,6 +580,10 @@ def _idle_host(berth: Berth) -> HostCheck | None:
     if host and (busy := host.busy()):
         raise Problem(
             f"Berth has requests in progress or waiting for {', '.join(busy)}. Nothing was started"
+        )
+    if host and host.reserved_for:
+        raise Problem(
+            f"the host is reserved in Berth for {host.reserved_for}. Nothing was started"
         )
     return host
 
@@ -855,6 +874,8 @@ def _list(provider: ProviderConfig, snapshot: Snapshot) -> None:
     print(f"Active    {', '.join(active) or 'no requests'}")
     if snapshot.unseen:
         print(f"Unseen    {_unseen(snapshot)}")
+    if snapshot.reserved_for:
+        print(f"Reserved  for {snapshot.reserved_for}")
 
     width = max((len(model.id) for model in snapshot.models), default=0)
     chat = [model for model in snapshot.models if not model.skip_reason]

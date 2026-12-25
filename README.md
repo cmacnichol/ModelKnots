@@ -117,7 +117,7 @@ ModelKnots needs both keys. Berth answers prompts only with an inference key, an
 | Files that are not on the SSD | With ModelHarbor's catalog, Berth would have them copied before the load. Such a model is not tested, and neither is one whose draft model is not there. When a copy begins all the same, the test fails and the load is withdrawn |
 | Load | From asking Berth for the model until Berth says that it is loaded. When Berth has not begun after 10 seconds, the test fails with what it waited for |
 | Models that Berth did not load | They may be in use in its oMLX, and nobody can tell. No run starts beside one. Berth unloads it by itself when nobody uses it |
-| Resident models | A run unloads them too, and they stay unloaded until someone asks for them or Berth starts again |
+| Resident models | A run unloads them too, and they stay unloaded until someone asks for them or Berth starts again. After a run that had [reserved the host](#a-berth-that-can-reserve-its-host), Berth loads them again |
 | Memory | What Berth measured when the model was loaded, never what it reserves. "Unknown" when it had measured nothing by then |
 | Prompt cache | Each engine gets the switch that it understands. `mlx-serve` has none, so each prompt begins with a line of its own |
 | Artifact | With ModelHarbor's address, the one whose revision Berth has loaded. That works when Berth has its models from ModelHarbor's catalog, and `modelharbor_engine` is not needed. A local artifact has no revision to know it by and is unknown |
@@ -134,6 +134,24 @@ ModelKnots needs both keys. Berth answers prompts only with an inference key, an
 | How much of the files a load has read | Nobody can tell whether a load came from memory |
 
 The models that Berth starts a `llama-server` for can have valid samples. An oMLX that Berth does not use is better tested directly.
+
+#### A Berth that can reserve its host
+
+**A run then has the host to itself: Berth refuses the requests of everybody else until it ends.** No released Berth can do this yet. ModelKnots sees whether yours can, and tests through any other as described above. The question before the run says so:
+
+```text
+Reserves  the host. Berth refuses the requests of everybody else until the run ends
+```
+
+| | |
+|---|---|
+| Begin | After you have said yes, before anything is unloaded. Requests that are in progress then go on, and the run waits for them for up to 5 minutes |
+| End | As soon as everything is unloaded, also after Ctrl+C, a stopped service or a failure. When ModelKnots itself is killed, the reservation ends within 2 minutes |
+| Others | They get status 503, so an LLM gateway can send their requests elsewhere |
+| Somebody else has reserved the host | No run starts, and ModelKnots says who has it. A [job](#jobs) that is due waits, as for a provider in use |
+| The reservation is lost | Its owner can end it on Berth's State page, Berth may start again, or ModelKnots may not reach it for 2 minutes. The output says so, and the run goes on without one. Samples count as through a Berth that cannot reserve, and a note stays with each test from then on |
+
+Samples of its oMLX stay unverified, because someone can still use that oMLX without Berth or change its settings.
 
 ### Results in PostgreSQL
 
@@ -408,7 +426,7 @@ These are ModelHarbor's names (aliases), with the size and the tier a copy would
 
 ## Testing models
 
-**A run unloads every model of the provider, before each test and at the end, and loads nothing again.** ModelKnots lists the tests in order and what it will unload, and asks first. It does not start while a request is active, in the provider or in the [Berth](#other-models-on-the-host) on its host.
+**A run unloads every model of the provider, before each test and at the end, and loads nothing again.** Only a Berth may load [its resident models](#a-berth-that-can-reserve-its-host) again by itself. ModelKnots lists the tests in order and what it will unload, and asks first. It does not start while a request is active, in the provider or in the [Berth](#other-models-on-the-host) on its host.
 
 This tests every chat model with its default preset, but none of those listed under "Skipped":
 
@@ -563,7 +581,7 @@ Models in other engines on the same host share its GPU and memory, so they can s
 
 | When | What ModelKnots does |
 |---|---|
-| Before the question whether to start, and right after it | It stops while Berth has requests in progress or waiting, and names their models |
+| Before the question whether to start, and right after it | It stops while Berth has requests in progress or waiting, and names their models. Also while somebody has [reserved the host](#a-berth-that-can-reserve-its-host) there |
 | In that question | It lists what else is loaded. Unload that in Berth if it should not be there: ModelKnots unloads only what the provider has loaded |
 | For each test, right before the load of the first answer and after the last sample | It stores what else is loaded, and how many requests there are |
 
@@ -776,7 +794,7 @@ ModelKnots looks for other models and requests before and after each sample, and
 
 A sample that someone else disturbed is repeated once, and both attempts are stored. Before that, ModelKnots waits up to 5 minutes for the other answer to end and unloads the other model. A disturbed first answer is repeated together with its load. If the model being tested was itself unloaded meanwhile, it is loaded again and answers once without being measured, because a model is slower directly after a load.
 
-The median and the range are made of the valid samples. If there are none, the unverified ones are used and the result says so. A request that begins and ends within one sample is not noticed when it goes to the model being tested.
+The median and the range are made of the valid samples. If there are none, the unverified ones are used and the result says so. A request that begins and ends within one sample is not noticed when it goes to the model being tested. While a run has [reserved the host](#a-berth-that-can-reserve-its-host), Berth lets no such request in.
 
 The result has a warning when ModelKnots' time for the generation or the whole answer is more than 2% away from the engine's own. For the time to the first token, the two must also be more than 0.1 s apart, because oMLX starts its clock only after it has made the prompt ready.
 

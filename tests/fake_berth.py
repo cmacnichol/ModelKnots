@@ -61,6 +61,9 @@ class FakeBerth:
     reaches_omlx: bool = True
     key: str = "the-admin-key-of-berth"
     api_version: int = 1
+    reserved_for: str | None = None
+    """Who has the host to themselves. An older Berth says nothing about it, as this one does
+    without."""
     answers: tuple[int, bytes, str] | None = None
     """The status, body and type it gives instead of its own answer."""
     hangs: threading.Event | None = None
@@ -129,7 +132,11 @@ class FakeBerth:
                 }
             ],
             "catalog": None,
-        }
+        } | ({"reservation": self._reservation()} if self.reserved_for else {})
+
+    def _reservation(self) -> dict[str, Any]:
+        until = "2026-12-24T21:37:05+00:00"
+        return {"for": self.reserved_for, "until": until, "seconds_left": 90}
 
 
 JSON = "application/json; charset=utf-8"

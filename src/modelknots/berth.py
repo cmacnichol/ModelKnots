@@ -4,6 +4,7 @@ API: HANDOFF.md, "Berth". Only reading requests are sent, and without an answer 
 import json
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
 from typing import Any, Literal, Self
 
 from modelknots.config import BerthConfig
@@ -64,6 +65,8 @@ class HostCheck:
     loaded."""
     problem: str | None = None
     """Why nothing could be checked."""
+    reserved_for: str | None = None
+    """Who had the host to themselves in Berth, and until when."""
 
     def busy(self) -> list[str]:
         """The models with requests."""
@@ -79,6 +82,8 @@ class HostCheck:
             tuple(OtherModel(**model) for model in stored["models"]),
             tuple(stored["unseen"]),
             stored["problem"],
+            # Not in results from before Berth could do that.
+            stored.get("reserved_for"),
         )
 
 
@@ -109,7 +114,21 @@ def _read_state(state: Any) -> HostCheck:
     return HostCheck(
         models=(*map(_load, state["loads"]), *_not_loaded_by_berth(state["engines"])),
         unseen=tuple(engine["name"] for engine in state["engines"] if not engine["answers"]),
+        reserved_for=reserved_for(state),
     )
+
+
+def reserved_for(state: Any) -> str | None:
+    """Who has the host to themselves by this state of Berth. A Berth that cannot reserve it does
+    not have the key."""
+    there = state.get("reservation")
+    return in_words(there) if there else None
+
+
+def in_words(reservation: Any) -> str:
+    # By the clock of this computer, which need not be that of Berth's.
+    until = datetime.now() + timedelta(seconds=int(reservation["seconds_left"]))
+    return f"{reservation['for']} until {until:%H:%M}, or longer if that is renewed"
 
 
 def _load(load: Any) -> OtherModel:

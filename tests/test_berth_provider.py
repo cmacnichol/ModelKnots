@@ -4,7 +4,10 @@ import _thread
 import json
 import re
 import threading
+import time
+from datetime import datetime, timedelta
 
+import httpx
 import pytest
 from conftest import KEY_ENV
 from fake_front_door import (
@@ -15,9 +18,12 @@ from fake_front_door import (
     FakeFrontDoor,
 )
 from fake_modelharbor import NAS, Artifact, FakeModelHarbor
-from keeping import everything
+from keeping import everything, place
 
+from modelknots import service, storage
 from modelknots.providers import berth as provider
+from modelknots.providers import reserving
+from modelknots.results import Results
 
 QWEN, GEMMA, PHI = "qwen3-30b-4bit", "gemma-4-12b", "phi-5-q4"
 ADMIN_KEY_ENV = "MODELKNOTS_TEST_ADMIN_KEY"
@@ -521,6 +527,323 @@ def test_an_engine_that_berth_cannot_look_into(run, run_test, door, config):
     assert result.line("Unseen").endswith("Until someone can, no sample is valid")
     assert result.code == 0 and result.line("Samples").startswith("Samples 3 unverified")
     assert "nobody could tell what omlx had in memory" in result.out
+
+
+# Having the host to itself
+
+
+RESERVED = "reserve for 120 s"
+HELD, LOST, UNCLEAR = (f"Note {note}" for note in (
+    reserving.HELD, reserving.LOST, reserving.UNCLEAR
+))
+
+
+@pytest.fixture
+def newer(door, monkeypatch):
+    """A Berth that can reserve its host. The reservation is short, so that it needs renewing."""
+    door.can_reserve = True
+
+    def lasts(seconds: float) -> None:
+        monkeypatch.setattr(reserving, "LASTS_S", seconds)
+        monkeypatch.setattr(reserving, "RENEW_S", seconds / 5)
+        monkeypatch.setattr(reserving, "AGAIN_S", seconds / 10)
+
+    door.lasts = lasts
+    return door
+
+
+def ids_sent(door) -> list[str | None]:
+    return [chat["headers"].get("X-Berth-Reservation") for chat in door.chats]
+
+
+def test_an_older_berth_is_tested_without_a_reservation(run_test, door):
+    result = run_test()
+
+    assert not [path for _, path, _ in door.received if "reservation" in path]
+    assert ids_sent(door) == [None] * 4
+    assert "Reserves" not in result.out and "reserved" not in result.out
+    assert "Nothing is loaded again." in result.out
+
+
+def test_a_run_has_the_host_to_itself_from_the_yes_to_the_end(run_test, newer, run, tmp_path):
+    newer.put(GEMMA)
+
+    result = run_test(answer=lambda: "n" if newer.log else "y")
+
+    assert newer.log == [RESERVED, f"unload {GEMMA}", *COMPLETE, "not reserved"]
+    assert ids_sent(newer) == newer.ids * 4
+    assert result.line("Reserves") == (
+        "Reserves the host. Berth refuses the requests of everybody else until the run ends"
+    )
+    assert result.line("Note") == HELD
+    assert result.line("Samples").startswith("Samples 3 valid")
+    # Whoever knows the id has the reservation.
+    [id] = newer.ids
+    assert id not in result.out + result.err + run("show", "--configuration").out
+    assert id not in everything(tmp_path) and "X-Berth" not in everything(tmp_path)
+
+
+def test_nothing_is_reserved_after_a_no(run_test, newer):
+    assert run_test(answer="n").code == 1
+    assert newer.log == [] and newer.ids == []
+
+
+def test_a_resident_model_comes_back_after_the_run(run_test, newer):
+    newer.models[1].resident = True
+    newer.put(QWEN)
+
+    result = run_test()
+
+    assert "at the end. Berth then loads its resident models again." in result.out
+    assert newer.log == [
+        RESERVED, f"unload {QWEN}", *COMPLETE, "not reserved", f"load {QWEN} with 0 in memory"
+    ]
+    assert result.line("Samples").startswith("Samples 3 valid")
+
+
+def test_the_requests_of_others_are_refused_meanwhile(run_test, newer):
+    others = []
+
+    def ask(number: int) -> None:
+        others.append(httpx.post(
+            f"{newer.address}/v1/chat/completions",
+            json={"model": GEMMA},
+            headers={"Authorization": f"Bearer {newer.inference_key}"},
+        ))
+
+    newer.on_chat = ask
+
+    result = run_test()
+
+    assert [answer.status_code for answer in others] == [503] * 4
+    assert newer.log.count("refused") == 4 and f"load {GEMMA}" not in "".join(newer.log)
+    assert result.line("Samples").startswith("Samples 3 valid")
+
+
+def test_a_reservation_makes_no_other_doubt_go_away(run_test, newer):
+    # Someone may use the oMLX without Berth, or change its settings.
+    assert run_test(QWEN).line("Samples").startswith("Samples 3 unverified")
+
+
+@pytest.mark.parametrize("since", ["before", "during the question"])
+def test_does_not_start_while_somebody_else_has_the_host(start, run_test, newer, run, since):
+    def reserve() -> str:
+        newer.reserve_for("nightly-bench", 600)
+        return "y"
+
+    if since == "before":
+        reserve()
+    newer.put(GEMMA)
+
+    result = run_test(answer=reserve)
+
+    assert result.code == 1 and start.asked == (since != "before")
+    [until] = re.fullmatch(
+        r"error: the host is reserved for nightly-bench until (\d\d:\d\d), or longer if that is "
+        r"renewed\. Nothing was started\n",
+        result.err,
+    ).groups()
+    assert until in [
+        f"{datetime.now() + timedelta(minutes=10, seconds=late):%H:%M}" for late in (0, -30)
+    ]
+    # It stays the other one's.
+    assert newer.log == [] and newer.reserved.holder == "nightly-bench" and newer.renewals == 0
+    assert "Tests " not in run("show").out
+
+
+def test_listing_says_who_has_the_host(run, newer, config):
+    assert "Reserved" not in run("models", "studio", config=config).out
+    newer.reserve_for("nightly-bench", 600)
+
+    result = run("models", "studio", config=config)
+
+    assert result.line("Reserved").startswith("Reserved for nightly-bench until ")
+
+
+def test_the_reservation_lasts_through_a_long_load_and_a_long_answer(run_test, newer):
+    newer.lasts(0.4)
+    newer.load_s = 1
+    newer.on_chat = lambda number: time.sleep(1) if number == 2 else None
+
+    result = run_test()
+
+    assert newer.log == ["reserve for 0.4 s", *COMPLETE, "not reserved"]
+    assert newer.renewals >= 8
+    assert result.line("Note") == HELD
+    asked = len(newer.received)
+    time.sleep(0.3)
+    assert len(newer.received) == asked
+
+
+def test_a_berth_that_does_not_answer_for_a_moment_loses_no_reservation(run_test, newer):
+    newer.lasts(1)
+
+    def wait(number: int) -> None:
+        if number == 2:
+            newer.renews = False
+            time.sleep(0.5)
+            newer.renews = True
+            time.sleep(1)
+
+    newer.on_chat = wait
+
+    result = run_test()
+
+    assert result.line("Note") == HELD and "note:" not in result.out
+
+
+def test_the_host_is_given_back_before_the_report(run_test, newer, monkeypatch):
+    read, reserved = Results.read, []
+
+    def slowly(self, run):
+        reserved.append(newer.reserved)
+        return read(self, run)
+
+    monkeypatch.setattr(Results, "read", slowly)
+
+    run_test()
+
+    assert reserved == [None]
+
+
+def test_a_reservation_that_is_over_when_everything_is_unloaded_is_not_missed(run_test, newer):
+    def end() -> None:
+        if newer.log[-1:] == [COMPLETE[-1]]:
+            newer.on_state = None
+            newer.end_reservation()
+
+    newer.on_state = end
+
+    result = run_test()
+
+    assert result.line("Note") == HELD and "note:" not in result.out
+
+
+def test_a_reservation_that_the_owner_ends_is_missed_and_not_taken_again(run_test, newer, run):
+    newer.lasts(0.2)
+    newer.models[1].resident = True
+    newer.put(QWEN)
+
+    def end(number: int) -> None:
+        if number == 3:
+            newer.end_reservation()
+            time.sleep(0.2)
+
+    newer.on_chat = end
+
+    result = run_test(PHI, GEMMA)
+
+    assert len(newer.ids) == 1 and newer.log.count("not reserved") == 1
+    said = "note: the host is no longer reserved for this run"
+    assert result.out.count(said) == 1
+    assert result.out.index("Sample 2 of 3") < result.out.index(said)
+    # Its resident model is there again, which others may use now.
+    assert result.line("Sample 2, attempt 1:").startswith(
+        "Sample 2, attempt 1: invalid, the engine loaded a model within it"
+    )
+    assert f"unload {QWEN}" in newer.log[newer.log.index("not reserved") :]
+    assert ids_sent(newer) == newer.ids * 3 + [None] * 6
+    # From then on it is as with a Berth that cannot reserve.
+    notes = [" ".join(line.split()) for line in result.out.splitlines() if "Note  " in line]
+    assert notes == [LOST] * 2
+    assert result.out.count("3 valid") == 2 and result.code == 0
+
+
+def test_a_reservation_that_runs_out_is_noticed_as_soon_as_berth_answers(run_test, newer):
+    newer.lasts(0.3)
+    newer.renews = False
+
+    def wait(number: int) -> None:
+        if number == 2:
+            time.sleep(0.6)
+            newer.renews = True
+
+    newer.on_chat = wait
+
+    result = run_test()
+
+    assert "the host is no longer reserved for this run" in result.out
+    assert result.line("Note") == LOST and newer.ids[1:] == []
+
+
+def test_a_berth_that_answers_no_renewal_leaves_a_doubt(run_test, newer):
+    newer.renews = False
+
+    result = run_test()
+
+    assert result.line("Note") == UNCLEAR
+    assert "It ends by itself within 2 minutes" in result.line("note:")
+    assert newer.ids[0] not in result.out + result.err
+    # It may still be there.
+    assert ids_sent(newer) == newer.ids * 4
+
+
+def test_others_who_reserve_the_host_after_a_loss_are_named(run_test, newer):
+    def give_away(number: int) -> None:
+        if number == 2:
+            newer.end_reservation()
+            newer.reserve_for("nightly-bench")
+
+    newer.on_chat = give_away
+
+    result = run_test()
+
+    assert "The host is reserved for nightly-bench." in result.line("Failed: ")
+    assert newer.reserved.holder == "nightly-bench" and newer.log[-1] == f"unload {PHI}"
+
+
+@pytest.mark.parametrize("times", [1, 2])
+def test_ctrl_c_ends_the_reservation_too(run_test, newer, times):
+    newer.exit_s = 0.3
+
+    def again() -> None:
+        if newer.log[-1] == f"unload {PHI}":
+            newer.on_state = None
+            _thread.interrupt_main()
+
+    def interrupt(number: int) -> None:
+        if number == 2:
+            newer.on_state = again if times == 2 else None
+            _thread.interrupt_main()
+
+    newer.on_chat = interrupt
+
+    result = run_test()
+
+    assert result.code == 1
+    assert newer.log == [RESERVED, COMPLETE[0], *[f"chat {PHI}"] * 2, COMPLETE[-1], "not reserved"]
+
+
+def test_a_run_that_cannot_be_stored_gives_the_host_back(run_test, newer, monkeypatch):
+    def fail(*_: object) -> None:
+        raise storage.StorageFailed("the results file", "it is full")
+
+    monkeypatch.setattr(Results, "start_run", fail)
+
+    result = run_test()
+
+    assert result.code == 1 and "it is full" in result.err
+    assert newer.log == [RESERVED, "not reserved"]
+
+
+def test_a_run_that_the_service_or_the_web_app_stops_gives_the_host_back(newer, run, config):
+    run("models", "studio", config=config)
+    is_under_way = threading.Event()
+    newer.on_chat = lambda number: (is_under_way.set(), time.sleep(1))
+    at_work = service.Service(place(), [], print)
+    command = at_work.begin(["run", "--prompt=three-men-in-a-boat"], ["studio", PHI])
+    try:
+        deadline = time.monotonic() + 30
+        while not command.question and time.monotonic() < deadline:
+            time.sleep(0.02)
+        command.answer(True)
+        assert is_under_way.wait(30)
+        command.stop()
+        assert command.wait(60)
+    finally:
+        command.stop()
+
+    assert newer.log == [RESERVED, COMPLETE[0], COMPLETE[1], COMPLETE[-1], "not reserved"]
 
 
 # What is stored with it

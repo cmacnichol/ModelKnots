@@ -563,6 +563,25 @@ modelharbor:
         assert "phi-5-q4 coding" in browser.get(over.links["See run 1"]).text
 
 
+def test_a_host_that_somebody_has_reserved_is_marked(app, monkeypatch):
+    with FakeFrontDoor(models=[Entry("phi-5-q4")], can_reserve=True).running() as door:
+        monkeypatch.setenv("MODELKNOTS_INFERENCE_KEY", door.inference_key)
+        monkeypatch.setenv("MODELKNOTS_ADMIN_KEY", door.admin_key)
+        browser = app(f"""
+providers:
+  - name: front-door
+    type: berth
+    address: {door.address}
+    key_env: MODELKNOTS_INFERENCE_KEY
+    admin_key_env: MODELKNOTS_ADMIN_KEY
+""")
+        assert "Idle" in browser.get("/new").text
+
+        door.reserve_for("nightly-bench")
+        page = browser.get("/new")
+        assert "Reserved for nightly-bench until " in page.text and "Idle" not in page.text
+
+
 # Jobs and prompts
 
 

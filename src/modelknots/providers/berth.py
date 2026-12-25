@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property, partial
 from typing import Any
 
+from modelknots.berth import reserved_for
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration, Part, storable
 from modelknots.http import WORK_S, Api
@@ -23,6 +24,7 @@ from modelknots.providers.base import (
     Snapshot,
     other_task_by_name,
 )
+from modelknots.providers.reserving import Reservation
 
 API_VERSION = 1
 HOST, STATE, ENTRIES, LOADS = (
@@ -130,6 +132,9 @@ class _State:
     rejected: Mapping[str, list[str]]
     failed: Mapping[str, str]
     budget: int
+    can_reserve: bool
+    """Whether this Berth can keep the host for one client."""
+    reserved_for: str | None
 
     def find(self, id: str) -> _Load | None:
         return next((load for load in self.loads if load.id == id), None)
@@ -137,26 +142,28 @@ class _State:
 
 class BerthProvider:
     def __init__(self, config: ProviderConfig) -> None:
-        unclear = f"It knows version {API_VERSION} of Berth's API"
-        self._admin, self._inference = (
-            Api(
+        self._connect_admin, connect_inference = (
+            partial(
+                Api,
                 config.name,
                 config.address,
                 key=key,
                 refused=f"refused the key in {env}. It has to be {kind} key of Berth",
-                unclear=unclear,
+                unclear=f"It knows version {API_VERSION} of Berth's API",
             )
             for key, env, kind in (
                 (config.admin_key(), config.admin_key_env, "an admin"),
                 (config.key(), config.key_env, "an inference"),
             )
         )
+        self._admin, self._inference = self._connect_admin(), connect_inference()
         self._names: dict[tuple[str, str], _Name] = {}
         """By the alias and the preset, as they were at the last look."""
         self._seen: set[str] = set()
         """The loads that were in memory at any time so far."""
         self._tested: _Load | None = None
         """The latest load that ModelKnots asked for, as it was when it was loaded."""
+        self._reservation: Reservation | None = None
 
     def look(self) -> Snapshot:
         version, _ = self._host
@@ -176,6 +183,7 @@ class BerthProvider:
             # A request loads its model when that is gone. Then the load has another number.
             loads=len(self._seen),
             unseen=tuple(engine.name for engine in state.engines if not engine.answers),
+            reserved_for=state.reserved_for,
         )
 
     @cached_property
@@ -246,12 +254,16 @@ class BerthProvider:
         )
 
     def _notes(self) -> tuple[str, ...]:
-        """What to know about the load that is tested, once it is there."""
+        """What to know about the load that is tested, once it is there, and about who else could
+        use the host."""
+        notes: list[str] = []
         with suppress(Problem):
             load = self._tested and self._state().find(self._tested.id)
             if load:
-                return tuple(_notes(load))
-        return ()
+                notes += _notes(load)
+        if self._reservation and (note := self._reservation.note()):
+            notes.append(note)
+        return tuple(notes)
 
     @cached_property
     def _kinds(self) -> dict[str, _Kind]:
@@ -332,7 +344,7 @@ class BerthProvider:
             prompt,
             output_tokens,
             extra=dict(kind.body),
-            headers=dict(kind.headers),
+            headers={**kind.headers, **(self._reservation.headers if self._reservation else {})},
             cache_switch=kind.cache_switch,
             figures=kind.figures,
             check=partial(_check_alias, model),
@@ -343,6 +355,13 @@ class BerthProvider:
             bool(answer.engine_figures.get("drafted_tokens")) and not tested.draft
         )
         return replace(answer, may_repeat=is_unclear)
+
+    def reservation(self) -> Reservation | None:
+        """The one that this provider's answers come under once it has begun. None for a Berth that
+        cannot reserve its host."""
+        if self._state().can_reserve and not self._reservation:
+            self._reservation = Reservation(self._connect_admin)
+        return self._reservation
 
     def revisions(self) -> dict[str, str | None]:
         """What Berth's catalog calls the exact files of each model: those that are loaded, or else
@@ -396,6 +415,8 @@ def _read_state(state: Any) -> _State:
         failed=state["failed"],
         # The room outside the pools of single engines is one of these.
         budget=sum(int(room["capacity_bytes"]) for room in state["memory"]),
+        can_reserve="reservation" in state,
+        reserved_for=reserved_for(state),
     )
 
 

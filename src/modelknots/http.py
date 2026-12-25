@@ -82,6 +82,12 @@ class Api:
         self._check(answer, path, ok)
         return _message(answer)
 
+    def delete(self, path: str, *, ok: tuple[int, ...], within_s: float = ANSWER_S) -> None:
+        self._limit.begin(within_s)
+        with self._reaching():
+            answer = self._anew.delete(path)
+        self._check(answer, path, ok)
+
     def ask[T](
         self,
         path: str,

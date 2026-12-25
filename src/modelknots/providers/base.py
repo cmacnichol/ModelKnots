@@ -54,6 +54,9 @@ class Snapshot:
     unseen: tuple[str, ...] = ()
     """The engines behind the provider that it cannot look into at this moment. Nobody can tell what
     they have in memory."""
+    reserved_for: str | None = None
+    """Who has the host to themselves, and until when. The provider refuses the requests of
+    everybody else meanwhile."""
 
     def busy(self) -> list[str]:
         """The models that answer a request, or that are loading and so may have one waiting."""

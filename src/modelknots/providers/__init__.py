@@ -9,6 +9,7 @@ from modelknots.providers.base import Provider, Snapshot
 from modelknots.providers.berth import BerthProvider
 from modelknots.providers.llama_server import LlamaServer
 from modelknots.providers.omlx import Omlx
+from modelknots.providers.reserving import Reservation
 
 TYPES: dict[str, Callable[[ProviderConfig], Provider]] = {
     "omlx": Omlx,
@@ -31,6 +32,12 @@ def revisions_of(provider: Provider) -> Callable[[], Mapping[str, str | None]] |
     """How to ask it for the exact revision of each model, in ModelHarbor's words. None for a
     provider that does not know where its models are from."""
     return provider.revisions if isinstance(provider, BerthProvider) else None
+
+
+def reservation_of(provider: Provider) -> Reservation | None:
+    """What keeps the requests of everybody else away for a run. None for a provider that cannot do
+    that."""
+    return provider.reservation() if isinstance(provider, BerthProvider) else None
 
 
 def mark_skipped(

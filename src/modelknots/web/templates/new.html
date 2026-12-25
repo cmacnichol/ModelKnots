@@ -13,7 +13,7 @@
     <button class="plain">Look at it</button>
     {% if snapshot %}
     <span class="quiet">{{ snapshot.engine }} {{ snapshot.version or "" }}, {{ snapshot.loaded()|join(", ") ~ " loaded" if snapshot.loaded() else "nothing loaded" }}</span>
-    {% if snapshot.busy() %}<span class="badge warn">In use: {{ snapshot.busy()|join(", ") }}</span>{% else %}<span class="badge good">Idle</span>{% endif %}
+    {% if snapshot.reserved_for %}<span class="badge warn">Reserved for {{ snapshot.reserved_for }}</span>{% elif snapshot.busy() %}<span class="badge warn">In use: {{ snapshot.busy()|join(", ") }}</span>{% else %}<span class="badge good">Idle</span>{% endif %}
     {% endif %}
   </form>
 </section>

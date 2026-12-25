@@ -275,7 +275,10 @@ def host_check(check: HostCheck) -> list[str]:
     if check.problem:
         return [f"not checked, because {check.problem}"]
     unseen = [f"what {engine} has loaded is unknown to Berth" for engine in check.unseen]
-    return [_other_model(model) for model in check.models] + unseen or ["nothing else loaded"]
+    found = [_other_model(model) for model in check.models] + unseen or ["nothing else loaded"]
+    if check.reserved_for:
+        found.append(f"host reserved in Berth for {check.reserved_for}")
+    return found
 
 
 def _other_model(model: OtherModel) -> str:

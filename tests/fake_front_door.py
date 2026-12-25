@@ -1,7 +1,9 @@
 """A Berth as a provider, with engines that are part of it: the endpoints ModelKnots uses, answering
-as a real Berth of a733aca was seen to do. Tests change what it holds and how it behaves."""
+as a real Berth of a733aca was seen to do. With `can_reserve` it is a newer one, which can reserve
+its host. Tests change what it holds and how it behaves."""
 
 import json
+import secrets
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -138,6 +140,18 @@ class Load:
 
 
 @dataclass
+class Reserved:
+    holder: str
+    until: float
+    id: str = field(default_factory=lambda: secrets.token_urlsafe(24))
+
+    def listed(self) -> dict[str, Any]:
+        # The time of day is that of a clock that is wrong.
+        left = max(0, round(self.until - time.monotonic()))
+        return {"for": self.holder, "until": "2001-01-01T00:00:00+00:00", "seconds_left": left}
+
+
+@dataclass
 class FakeFrontDoor:
     admin_key: str = "the-admin-key-of-berth"
     inference_key: str = "an-inference-key-of-berth"
@@ -170,6 +184,16 @@ class FakeFrontDoor:
     """How many tokens of an answer its `llama-server` has drafted."""
     says_alias: str | None = None
     """What its answers have as `Berth-Alias` instead. Nothing when it is empty."""
+    can_reserve: bool = False
+    """An older one cannot, and then its state says nothing about it."""
+    reserved: Reserved | None = None
+    ids: list[str] = field(default_factory=list)
+    """Of every reservation there was. Nobody else may see them."""
+    renewals: int = 0
+    renews: bool = True
+    """Else it does not answer a renewal."""
+    to_come_back: list[str] = field(default_factory=list)
+    """The resident models that were unloaded while its host was reserved."""
     on_state: Callable[[], None] | None = None
     """Called before it tells its state."""
     on_command: Callable[[], None] | None = None
@@ -207,6 +231,23 @@ class FakeFrontDoor:
         """Someone else unloads it, or it was not needed for a while."""
         self.loads = [load for load in self.loads if load.alias != name]
 
+    def reserve_for(self, holder: str, seconds: float = 60) -> None:
+        self.reserved = Reserved(holder, time.monotonic() + seconds)
+        self.ids.append(self.reserved.id)
+
+    def end_reservation(self) -> None:
+        """Its owner does that, or its time is up. Then it loads the resident models again."""
+        self.reserved = None
+        self.log.append("not reserved")
+        for name in self.to_come_back:
+            self._load(name, by_command=True)
+        self.to_come_back = []
+
+    def _is_reserved(self) -> Reserved | None:
+        if self.reserved and time.monotonic() >= self.reserved.until:
+            self.end_reservation()
+        return self.reserved
+
     def someone_asks(self, load: Load, after_s: float, answer_s: float) -> None:
         def go() -> None:
             time.sleep(after_s)
@@ -229,6 +270,11 @@ class FakeFrontDoor:
             said = "A valid key is needed: Authorization: Bearer <key>."
             return _send(request, *_error(401, said, "invalid_api_key"))
         if path == "/v1/chat/completions":
+            there = self._is_reserved()
+            if there and request.headers.get("X-Berth-Reservation") != there.id:
+                self.log.append("refused")
+                said = f"The host is reserved for {there.holder}."
+                return _send(request, *_error(503, said, "host_reserved"))
             return self._chat(request, sent)
         return _send(request, *self._respond(request.command, path, sent))
 
@@ -257,7 +303,29 @@ class FakeFrontDoor:
                 return self._load(sent["model"], by_command=True)
             case "POST", ["loads", id, action]:
                 return self._by_hand(id, action)
+            case _, ["reservation", *id] if self.can_reserve:
+                return self._reservation(method, id, sent)
         return _error(404, "There is no such endpoint.")
+
+    def _reservation(self, method: str, id: list[str], sent: dict[str, Any]) -> tuple[int, Any]:
+        there = self._is_reserved()
+        if method == "POST" and not id:
+            if there:
+                status, answer = _error(409, "The host is reserved already.", "host_reserved")
+                return status, answer | {"reservation": there.listed()}
+            self.reserve_for(sent["for"], sent["seconds"])
+            self.log.append(f"reserve for {sent['seconds']} s")
+            return 201, {"id": self.ids[-1]} | self.reserved.listed()
+        if not self.renews:
+            return _error(500, "Something went wrong.")
+        if not there or id != [there.id]:
+            return _error(404, "There is no such reservation of the host.", "reservation_not_found")
+        if method == "DELETE":
+            self.end_reservation()
+        else:
+            self.renewals += 1
+            there.until = time.monotonic() + sent["seconds"]
+        return 200, there.listed()
 
     def _host(self) -> dict[str, Any]:
         return {
@@ -277,6 +345,7 @@ class FakeFrontDoor:
 
     def _state(self) -> dict[str, Any]:
         rooms = {None: 70_000_000_000, OMLX: 40_000_000_000}
+        there = self._is_reserved()
         return {
             "host": "ai-01",
             "api_version": self.api_version,
@@ -303,7 +372,7 @@ class FakeFrontDoor:
                 }
             ],
             "catalog": None,
-        }
+        } | ({"reservation": there and there.listed()} if self.can_reserve else {})
 
     def _load(self, name: str, *, by_command: bool) -> tuple[int, Any]:
         entry = self._entry(name)
@@ -362,6 +431,8 @@ class FakeFrontDoor:
             busy = " while it answers" if load.in_flight else ""
             self.log.append(f"unload {load.entry.name}{busy}")
             load.phase = "unloading"
+            if load.entry.resident and self._is_reserved():
+                self.to_come_back.append(load.entry.name)
 
             def go() -> None:
                 time.sleep(self.exit_s)
