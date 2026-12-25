@@ -152,12 +152,12 @@ Everything comes over: the tests with their samples and configurations, the note
 - **All of it comes over or nothing.** When it breaks off, the database is as it was before.
 - **While a run is still going on in the file, it is refused.** Wait until the run has ended. ModelKnots cannot see that of a run by an older version, or in a copy of the file. Such a run comes over as far as it got, and the next time you are told that the rest is only in the file.
 
-#### A temporary server
+#### Temporary servers
 
-Without a PostgreSQL server of your own, [docker/temporary-database.yml](docker/temporary-database.yml) starts one in Docker, with the user and the database already made:
+Without servers of your own, [docker/temporary-servers.yml](docker/temporary-servers.yml) starts two in Docker: PostgreSQL, with the user and the database already made, and Grafana with [the dashboard](#the-dashboard-for-grafana).
 
 ```powershell
-docker compose -f docker/temporary-database.yml up -d --wait
+docker compose -f docker/temporary-servers.yml up -d --wait
 ```
 
 ```yaml
@@ -172,28 +172,32 @@ postgresql:
 $env:MODELKNOTS_DB_PASSWORD = "temporary"
 ```
 
-**Everyone can read its passwords in this repository.** So the server answers only on the computer it runs on. Leave it that way, and use these passwords nowhere else.
-
-It starts again with Docker. The results are in the volume `modelknots-temporary_results` and stay there when you stop the server with `down` in place of `up -d --wait`. **`down -v` deletes them.** To make the [login for charts](#a-login-for-charts), open `psql` as the administrator:
+Once the database has its first results, from a run or from a file, make the [login for charts](#a-login-for-charts). Do this once:
 
 ```powershell
-docker compose -f docker/temporary-database.yml exec db psql -U postgres modelknots
+docker compose -f docker/temporary-servers.yml exec db psql -U postgres -1 -f /login-for-charts.sql modelknots
 ```
+
+The dashboard is then at <http://127.0.0.1:13000/d/modelknots>. Looking at it needs no login. After a change of `grafana/modelknots.json`, `restart grafana` in place of `up -d --wait` shows the new one.
+
+**Everyone can read the passwords in this repository.** So both servers answer only on the computer they run on. Leave it that way, and use these passwords nowhere else.
+
+Both start again with Docker. The results are in the volume `modelknots-temporary_results` and stay there when you stop the servers with `down` in place of `up -d --wait`. **`down -v` deletes them.**
 
 **To move the results to another server**, make the user and an empty database there, as shown above. While no run is going on, write everything into one file and restore it there. The second command asks for the password of the other server:
 
 ```powershell
-docker compose -f docker/temporary-database.yml exec db pg_dump -U modelknots -n modelknots --no-owner --no-acl -Fc -f /tmp/modelknots.dump modelknots
+docker compose -f docker/temporary-servers.yml exec db pg_dump -U modelknots -n modelknots --no-owner --no-acl -Fc -f /tmp/modelknots.dump modelknots
 ```
 
 ```powershell
-docker compose -f docker/temporary-database.yml exec db pg_restore -h db-01.example.lan -U modelknots -d modelknots --no-owner --single-transaction /tmp/modelknots.dump
+docker compose -f docker/temporary-servers.yml exec db pg_restore -h db-01.example.lan -U modelknots -d modelknots --no-owner --single-transaction /tmp/modelknots.dump
 ```
 
 All of it is restored or nothing. The runs keep their numbers. Then change the address in the config file, and make the login for charts there. The file is also a backup, once you have copied it out of the container:
 
 ```powershell
-docker compose -f docker/temporary-database.yml cp db:/tmp/modelknots.dump data/modelknots.dump
+docker compose -f docker/temporary-servers.yml cp db:/tmp/modelknots.dump data/modelknots.dump
 ```
 
 ## Listing a provider's models
@@ -755,7 +759,7 @@ SELECT DISTINCT ON (series) * FROM modelknots.figures ORDER BY series, started D
 
 ### The dashboard for Grafana
 
-[grafana/modelknots.json](grafana/modelknots.json) is a dashboard that draws these figures. It needs the results [in PostgreSQL](#results-in-postgresql) and the [login for charts](#a-login-for-charts):
+[grafana/modelknots.json](grafana/modelknots.json) is a dashboard that draws these figures. It needs the results [in PostgreSQL](#results-in-postgresql) and the [login for charts](#a-login-for-charts). The Grafana of the [temporary servers](#temporary-servers) has it already. In another one:
 
 1. In Grafana, add a data source of the type PostgreSQL under "Connections", "Data sources". Give it the address of the database as "Host URL", such as `db-01.example.lan:5432`, the name of the database, and the login for charts with its password. Set "TLS/SSL Mode" to what your server offers. "Save & test" tries it.
 2. Under "Dashboards", "New", "Import", upload the file. At "ModelKnots" choose the data source, then import it. A later version of the file overwrites the dashboard in the same way.
