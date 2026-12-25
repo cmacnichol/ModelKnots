@@ -17,6 +17,12 @@ class Choice:
     def __str__(self) -> str:
         return f"{self.model}, {self.preset} preset"
 
+    @property
+    def names(self) -> tuple[str, ...]:
+        """What the user may call it, the shortest first."""
+        whole = f"{self.model}:{self.preset}"
+        return (self.model, whole) if self.preset == DEFAULT else (whole,)
+
 
 def choose(snapshot: Snapshot, names: Sequence[str], provider: str) -> tuple[Choice, ...]:
     """What the user named, in that order. Without a name, every chat model with its default

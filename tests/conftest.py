@@ -54,6 +54,17 @@ class Result:
         assert len(found) == 1, f"{len(found)} lines begin with {start!r} in:\n{self.out}{self.err}"
         return found[0]
 
+    def under(self, head: str) -> list[str]:
+        """What is behind this head and in the lines below it that have none."""
+        lines = self.out.splitlines()
+        [at] = [number for number, line in enumerate(lines) if line.startswith(f"{head}  ")]
+        found = [lines[at].removeprefix(head).strip()]
+        for line in lines[at + 1 :]:
+            if not line.startswith(" " * 10):
+                break
+            found.append(line.strip())
+        return found
+
 
 @pytest.fixture
 def omlx(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeOmlx]:

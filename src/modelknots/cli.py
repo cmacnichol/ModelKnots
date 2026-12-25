@@ -6,10 +6,21 @@ import sqlite3
 import sys
 from collections.abc import Sequence
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 
-from modelknots import __version__, config, measure, prompt, providers, report, results
+from modelknots import (
+    __version__,
+    config,
+    measure,
+    prompt,
+    providers,
+    report,
+    report_comparison,
+    results,
+)
 from modelknots.choosing import Choice, choose
+from modelknots.comparing import Entry, is_same_request
 from modelknots.config import ProviderConfig
 from modelknots.modelharbor import Catalog, ModelHarbor
 from modelknots.problems import Problem
@@ -23,7 +34,8 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(errors="backslashreplace")
 
-    commands = {"models": _models, "run": _run, "show": _show}
+    commands = {"models": _models, "run": _run, "show": _show, "compare": _compare,
+                "series": _series}
     try:
         return commands[arguments.command](arguments)
     except Problem as problem:
@@ -82,7 +94,24 @@ def _parser() -> argparse.ArgumentParser:
         "--configuration", action="store_true", help="also show what the model was tested with"
     )
     show.add_argument("--answers", action="store_true", help="also show what the model wrote")
-    for command in (run, show):
+    description = "compare two stored runs or two stored tests"
+    compare = commands.add_parser("compare", help=description, description=description)
+    for which in ("first", "second"):
+        compare.add_argument(
+            which,
+            type=_run_or_test,
+            help="the number of a run, or a test as RUN/NAME or RUN/NAME:PRESET. Without RUN, it "
+            "is the latest test of that name",
+        )
+    description = "show how a model did over time, and what was changed in between"
+    series = commands.add_parser("series", help=description, description=description)
+    series.add_argument(
+        "test",
+        type=_run_or_test,
+        help="a test as NAME or NAME:PRESET. The series is the one that the latest test of that "
+        "name is part of. RUN/NAME is that of a certain run",
+    )
+    for command in (run, show, compare, series):
         command.add_argument(
             "--results",
             type=Path,
@@ -97,6 +126,26 @@ def _number(text: str) -> int:
     if not text.isdecimal() or not 0 < int(text[:20]) < 10**9:
         raise argparse.ArgumentTypeError(f"{text!r} is no number from 1 to 999,999,999")
     return int(text)
+
+
+@dataclass(frozen=True)
+class _TestName:
+    name: str
+    """NAME or NAME:PRESET."""
+    run: int | None
+    """None for the latest run that has it."""
+
+
+def _run_or_test(text: str) -> int | _TestName:
+    if text.isdecimal():
+        return _number(text)
+    # A model's name may hold a slash too.
+    before, slash, name = text.partition("/")
+    has_run = slash and before.isdecimal()
+    found = _TestName(name, _number(before)) if has_run else _TestName(text, None)
+    if not found.name:
+        raise argparse.ArgumentTypeError(f"{text!r} names no run and no test")
+    return found
 
 
 def _count(text: str) -> int:
@@ -164,6 +213,60 @@ def _show(arguments: argparse.Namespace) -> int:
             run, configuration=arguments.configuration, answers=arguments.answers
         ))
     return 0
+
+
+def _compare(arguments: argparse.Namespace) -> int:
+    with closing(results.Results(arguments.results, create=False)) as store:
+        match arguments.first, arguments.second:
+            case int(first), int(second):
+                print(_compare_runs(store, first, second))
+            case _TestName() as one, _TestName() as other:
+                print(_compare_tests(store, one, other))
+            case _:
+                raise Problem("name two runs or two tests, not one of each")
+    return 0
+
+
+def _compare_runs(store: results.Results, first: int, second: int) -> str:
+    if first == second:
+        raise Problem(f"both are the same run {first}")
+    return report_comparison.compare_runs(store.read(first), store.read(second))
+
+
+def _compare_tests(store: results.Results, first: _TestName, second: _TestName) -> str:
+    one, other = _find(store, first), _find(store, second)
+    if one == other:
+        raise Problem(f"both are the same test {one.test.choice.names[0]} of run {one.run.id}")
+    if not is_same_request(one.run, other.run):
+        raise Problem(
+            f"these tests cannot be compared: run {one.run.id} and run {other.run.id} had "
+            "another prompt or output length"
+        )
+    return report_comparison.compare_tests(one, other)
+
+
+def _series(arguments: argparse.Namespace) -> int:
+    wanted = arguments.test
+    if isinstance(wanted, int):
+        raise Problem(f"name a test, such as {wanted}/NAME or {wanted}/NAME:PRESET")
+    with closing(results.Results(arguments.results, create=False)) as store:
+        chosen = _find(store, wanted)
+        entries = [Entry(run, test) for run in store.read_all() for test in run.tests]
+        print(report_comparison.follow(chosen, entries))
+    return 0
+
+
+def _find(store: results.Results, wanted: _TestName) -> Entry:
+    """A whole name counts before a name with a preset."""
+    runs = [store.read(wanted.run)] if wanted.run else store.read_all()[::-1]
+    for run in runs:
+        for test in sorted(run.tests, key=lambda test: test.choice.model != wanted.name):
+            if wanted.name in test.choice.names:
+                return Entry(run, test)
+    if wanted.run is None:
+        raise Problem(f"no run has a test {wanted.name}")
+    there = ", ".join(test.choice.names[0] for test in runs[0].tests)
+    raise Problem(f"run {wanted.run} has no test {wanted.name}. It has: {there or 'none'}")
 
 
 def _say_which_are_known(began: Catalog, choices: Sequence[Choice]) -> None:

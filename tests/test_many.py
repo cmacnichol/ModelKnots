@@ -310,7 +310,7 @@ def test_a_model_that_fails_does_not_stop_the_run(start, omlx, run):
     assert of(shown, PHI).line("Samples") == "Samples 3 valid"
     first, qwen, gemma, phi = summary(shown)
     assert first == "Summary 2 tested, 1 failed"
-    assert re.fullmatch(rf"{QWEN}, default preset [\d.,]+ s [\d.,]+ [\d.,]+ 3 valid", qwen)
+    assert re.fullmatch(rf"{QWEN}, default preset [\d.,]+ s 1,000 [\d.,]+ [\d.,]+ 3 valid", qwen)
     assert gemma.startswith(f"{GEMMA}, default preset failed: studio at")
     assert phi.endswith("3 valid")
 
@@ -323,7 +323,7 @@ def test_the_summary_says_when_a_speed_is_not_certain(start, omlx, run):
     start(models=[QWEN, GEMMA])
 
     assert summary(run("show", "1"))[1].endswith("3 unverified")
-    assert re.search(r"preset [\d.]+ s - - 3 invalid$", summary(run("show"))[1])
+    assert re.search(r"preset [\d.]+ s - - - 3 invalid$", summary(run("show"))[1])
 
 
 def test_a_load_that_takes_too_long_is_stopped_and_the_run_goes_on(start, omlx, run, monkeypatch):

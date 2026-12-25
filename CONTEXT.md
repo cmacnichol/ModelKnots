@@ -47,10 +47,10 @@ _Avoid_: warm-up
 All tests with the same provider, model, preset, prompt and output length, in order of time. What the user chooses defines the series.
 
 **Change**:
-Something that differs between two tests of a series without having been chosen: the engine version, the model's revision or an edited setting. It is marked in the series and does not start a new one.
+Something that differs between two tests of a series without having been chosen: the engine or its version, the provider's address, the host, the model's revision or its name in the engine, or an edited setting. It is marked in the series and does not start a new one.
 
 **Model**:
-What a series follows through time: one source repository in one quantization. When either is unknown, it is the name the engine uses.
+What a series follows through time: one source repository in one quantization. When either is unknown for one of two tests, both go by the name the engine uses. A series also holds such tests under any other name its model has had in the same provider.
 _Avoid_: "artifact" for this; an artifact is one exact revision
 
 ## Results

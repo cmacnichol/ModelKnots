@@ -1,0 +1,309 @@
+"""What sets two tests apart, and which tests belong together."""
+
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+
+from modelknots.configuration import Part, in_words, unlike
+from modelknots.measure import SAMPLES
+from modelknots.modelharbor import Artifact
+from modelknots.providers.base import Answer
+from modelknots.results import StoredRun, StoredTest
+
+
+@dataclass(frozen=True)
+class Entry:
+    """A test with the run it belongs to."""
+
+    run: StoredRun
+    test: StoredTest
+
+    @property
+    def model(self) -> str | None:
+        """None when it can only be recognised by its name in the engine."""
+        return self.test.artifact.model if self.test.artifact else None
+
+    @property
+    def notes(self) -> tuple[str, ...]:
+        return self.test.configuration.notes if self.test.configuration else ()
+
+
+# Which tests belong together
+
+
+def is_same_request(first: StoredRun, second: StoredRun) -> bool:
+    return (first.prompt_fingerprint, first.output_tokens) == (
+        second.prompt_fingerprint,
+        second.output_tokens,
+    )
+
+
+def _is_same_model(first: Entry, second: Entry) -> bool:
+    """Results from before ModelHarbor was configured know only the name in the engine, and have to
+    stay comparable. So that decides unless the source of both is known."""
+    if first.model and second.model:
+        return first.model == second.model
+    return _has_same_name(first, second)
+
+
+def _has_same_name(first: Entry, second: Entry) -> bool:
+    return first.test.choice.model == second.test.choice.model
+
+
+def _has_same_preset(first: Entry, second: Entry) -> bool:
+    return first.test.choice.preset == second.test.choice.preset
+
+
+@dataclass(frozen=True)
+class Pairs:
+    pairs: list[tuple[Entry, Entry]]
+    only_first: list[Entry]
+    only_second: list[Entry]
+
+
+def pair(first: StoredRun, second: StoredRun) -> Pairs:
+    """In the order of the first run."""
+    left = [Entry(first, test) for test in first.tests]
+    right = [Entry(second, test) for test in second.tests]
+    if not is_same_request(first, second):
+        return Pairs([], left, right)
+
+    partners: dict[int, Entry] = {}
+    # A run can hold one model under two names, so an equal name goes first.
+    for same in (_has_same_name, _is_same_model):
+        for number, one in enumerate(left):
+            if number in partners:
+                continue
+            for other in right:
+                if same(one, other) and _is_same_model(one, other) and _has_same_preset(one, other):
+                    partners[number] = other
+                    right.remove(other)
+                    break
+    return Pairs(
+        [(left[number], partners[number]) for number in sorted(partners)],
+        [one for number, one in enumerate(left) if number not in partners],
+        right,
+    )
+
+
+@dataclass(frozen=True)
+class Series:
+    model: str | None
+    """None when its source was never known, so that it goes by its name in the engine."""
+    tests: list[Entry]
+    elsewhere: list[Entry]
+    """Of the same model and preset, but not in this series."""
+    of_other_models: list[Entry]
+    """Those that had the name of this one."""
+
+
+def series(chosen: Entry, entries: Sequence[Entry]) -> Series:
+    """The one that this test is part of."""
+    def is_here(entry: Entry) -> bool:
+        return entry.run.provider == chosen.run.provider
+
+    here = [entry for entry in entries if is_here(entry)]
+    model = chosen.model or _model_by_name(chosen, here)
+    names = {chosen.test.choice.model} | {
+        entry.test.choice.model for entry in here if model and entry.model == model
+    }
+
+    def is_same(entry: Entry) -> bool:
+        if entry.model and model:
+            return entry.model == model
+        return entry.test.choice.model in names
+
+    of_preset = [entry for entry in entries if _has_same_preset(entry, chosen)]
+    alike = [entry for entry in of_preset if is_same(entry)]
+    # A run can hold the model under two names. They are two choices, and none is a change.
+    of_run: dict[int, Entry] = {}
+    elsewhere = []
+    for entry in alike:
+        if not is_here(entry) or not is_same_request(entry.run, chosen.run):
+            elsewhere.append(entry)
+        elif entry.run.id not in of_run:
+            of_run[entry.run.id] = entry
+        elif _has_same_name(entry, chosen):
+            elsewhere.append(of_run[entry.run.id])
+            of_run[entry.run.id] = entry
+        else:
+            elsewhere.append(entry)
+    return Series(
+        model,
+        list(of_run.values()),
+        elsewhere,
+        of_other_models=[
+            entry
+            for entry in of_preset
+            if is_here(entry) and _has_same_name(entry, chosen) and not is_same(entry)
+        ],
+    )
+
+
+def _model_by_name(unknown: Entry, entries: Sequence[Entry]) -> str | None:
+    """What had this name in the run closest to it, as far as that is known."""
+    known = [entry for entry in entries if entry.model and _has_same_name(entry, unknown)]
+    closest = min(known, key=lambda entry: abs(entry.run.id - unknown.run.id), default=None)
+    return closest.model if closest else None
+
+
+# Faster or slower
+
+
+@dataclass(frozen=True)
+class Measure:
+    """One of the figures that tests are judged by."""
+
+    name: str
+    value: Callable[[Answer], float | None]
+    more_is_faster: bool = True
+
+
+MEASURES = (
+    Measure("Prompt tokens/s", lambda answer: answer.prompt_tokens_per_s),
+    Measure("Generation tokens/s", lambda answer: answer.generation_tokens_per_s),
+    Measure("Time to first token", lambda answer: answer.reading_s, more_is_faster=False),
+)
+
+
+def values(test: StoredTest, measure: Measure) -> list[float]:
+    """Of the samples that count."""
+    found = [measure.value(sample.answer) for sample in test.usable]
+    return [value for value in found if value is not None]
+
+
+def is_faster(measure: Measure, first: Sequence[float], second: Sequence[float]) -> bool | None:
+    """Whether the second one is. None when there is no clear difference: only samples that do not
+    overlap show one, and only when there are as many as a test takes."""
+    if min(len(first), len(second)) < SAMPLES:
+        return None
+    if min(second) > max(first):
+        return measure.more_is_faster
+    if max(second) < min(first):
+        return not measure.more_is_faster
+    return None
+
+
+# What was different
+
+
+@dataclass(frozen=True)
+class Difference:
+    name: str
+    first: str
+    second: str
+
+    def __str__(self) -> str:
+        return f"{self.name} from {self.first} to {self.second}"
+
+
+ARTIFACT = ("source repository", "quantization", "revision")
+CONFIGURATION = (
+    "settings of the model",
+    "decisions of the engine",
+    "engine-wide settings",
+    "request",
+    "host",
+)
+WITH_NOTES = ("settings of the model", "decisions of the engine")
+"""Without these, nobody can tell whether a note still holds."""
+type Conditions = dict[str, Part | None]
+"""Whatever a test was carried out with that may affect its speed. What is unknown is None."""
+
+
+def conditions(entry: Entry) -> Conditions:
+    run, test = entry.run, entry.test
+    single = {
+        "provider": run.provider,
+        "provider type": run.provider_type,
+        "address": run.address,
+        "engine": run.engine,
+        "engine version": run.engine_version,
+        "name in the engine": test.choice.model,
+        "preset": test.choice.preset,
+    }
+    artifact = test.artifact or Artifact()
+    revision = artifact.revision and artifact.revision[:12]
+    of_artifact = (artifact.repository, artifact.quantization, revision)
+    single |= dict(zip(ARTIFACT, of_artifact, strict=True))
+    found: Conditions = {
+        name: None if value is None else Part({name: value}) for name, value in single.items()
+    }
+    stored = test.configuration
+    # Some decisions of the engine are known only while the model is loaded. When a test fails,
+    # nobody can tell whether it still was when they were read.
+    decided = stored.decided if stored and not test.error else None
+    parts = (
+        (stored.model, decided, stored.engine_wide, stored.request, stored.host)
+        if stored
+        else (None,) * len(CONFIGURATION)
+    )
+    for name, part in zip(CONFIGURATION, parts, strict=True):
+        found[name] = None if part is None or part.problem else part
+    return found
+
+
+def differences(first: Conditions, second: Conditions) -> list[Difference]:
+    """As far as both are known."""
+    return [
+        Difference(setting, in_words(old), in_words(new))
+        for name, before in first.items()
+        if before and (after := second[name])
+        for setting, old, new in unlike(before, after)
+    ]
+
+
+def unknown(found: Conditions) -> list[str]:
+    names = [name for name, part in found.items() if part is None]
+    for whole, parts in (("artifact", ARTIFACT), ("configuration", CONFIGURATION)):
+        if set(parts) <= set(names):
+            at = names.index(parts[0])
+            names[at : at + len(parts)] = [whole]
+    return names
+
+
+@dataclass(frozen=True)
+class Step:
+    """One test of a series."""
+
+    entry: Entry
+    changes: list[Difference]
+    """From what was last known before it."""
+    notes: list[str]
+    """Those that were not known to hold before it."""
+    ended_notes: list[str]
+    """Those that held before it and are known to hold no longer."""
+    unknown: list[str]
+
+
+def follow(entries: Iterable[Entry]) -> list[Step]:
+    steps = []
+    last_known: Conditions = {}
+    notes: list[str] = []
+    for entry in entries:
+        if entry.test.skip_reason:
+            # It was never carried out, so a change shows at the next one.
+            steps.append(Step(entry, [], [], [], []))
+            continue
+        now = conditions(entry)
+        new = [note for note in entry.notes if note not in notes]
+        gone = [note for note in notes if note not in entry.notes]
+        if not all(now[name] for name in WITH_NOTES):
+            gone = []
+        steps.append(
+            Step(
+                entry,
+                changes=differences(last_known, now),
+                notes=new,
+                ended_notes=gone,
+                unknown=unknown(now),
+            )
+        )
+        last_known |= {name: part for name, part in now.items() if part or name not in last_known}
+        notes = [note for note in notes if note not in gone] + new
+    return steps
+
+
+def in_all[T](lists: Iterable[Sequence[T]]) -> list[T]:
+    """What every one of them holds."""
+    first, *others = lists
+    return [one for one in first if all(one in other for other in others)]

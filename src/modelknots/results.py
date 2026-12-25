@@ -13,7 +13,7 @@ from modelknots import __version__
 from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration
-from modelknots.judging import Sample, State, Verdict, together
+from modelknots.judging import Sample, State, Verdict, for_median, together
 from modelknots.modelharbor import Artifact, Origin
 from modelknots.problems import Problem
 from modelknots.prompt import Prompt
@@ -201,6 +201,15 @@ class StoredTest:
     def measured(self) -> list[Sample]:
         return [sample for sample in self.samples if not sample.is_first_answer]
 
+    @property
+    def usable(self) -> list[Sample]:
+        """Those of the measured ones that its speeds are made of."""
+        return for_median(self.measured)
+
+    @property
+    def is_unverified(self) -> bool:
+        return any(sample.verdict.state == State.UNVERIFIED for sample in self.usable)
+
 
 @dataclass(frozen=True)
 class StoredRun:
@@ -208,6 +217,8 @@ class StoredRun:
     started: datetime
     ended: bool
     provider: str
+    provider_type: str
+    address: str
     engine: str
     engine_version: str | None
     prompt_name: str
@@ -373,12 +384,22 @@ class Results:
         ).fetchone()
         if run is None:
             raise Problem("there is no run yet" if number is None else f"there is no run {number}")
+        return self._run(run)
+
+    def read_all(self) -> list[StoredRun]:
+        """In order of time."""
+        runs = self._db.execute("SELECT * FROM run ORDER BY id").fetchall()
+        return [self._run(run) for run in runs]
+
+    def _run(self, run: sqlite3.Row) -> StoredRun:
         tests = self._db.execute("SELECT * FROM test WHERE run_id = ? ORDER BY id", (run["id"],))
         return StoredRun(
             id=run["id"],
             started=datetime.fromisoformat(run["started"]),
             ended=run["ended"] is not None,
             provider=run["provider"],
+            provider_type=run["provider_type"],
+            address=run["address"],
             engine=run["engine"],
             engine_version=run["engine_version"],
             prompt_name=run["prompt_name"],

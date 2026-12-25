@@ -1,0 +1,80 @@
+"""How the parts of a result are put into words, wherever they are shown."""
+
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
+from statistics import median
+
+from modelknots.comparing import MEASURES, Measure, values
+from modelknots.judging import State
+from modelknots.results import StoredRun, StoredTest
+
+NOTHING = "-"
+"""For a part the test did not get to."""
+NOT_MEASURED = "not measured"
+"""For a part that was there, but that the provider gave no way to measure."""
+
+
+def headed(head: str, values: Sequence[str], width: int = 10) -> str:
+    """The values below each other, behind the head."""
+    return "\n".join(
+        f"{'' if number else head:{width}}{value}" for number, value in enumerate(values)
+    )
+
+
+def prompt(run: StoredRun) -> str:
+    return (
+        f"Prompt    {run.prompt_name}, {run.output_tokens:,} tokens out, "
+        f"sha256 {run.prompt_fingerprint[:12]}"
+    )
+
+
+def when(run: StoredRun) -> str:
+    return f"{run.started.astimezone():%Y-%m-%d %H:%M}"
+
+
+def trouble(test: StoredTest) -> str | None:
+    """What went wrong with it, if anything."""
+    why = test.skip_reason or test.error
+    return f"{test.outcome}: {why}" if why else None
+
+
+def states(test: StoredTest) -> str:
+    counted = Counter(sample.verdict.state for sample in test.measured)
+    return ", ".join(f"{counted[state]} {state}" for state in State if counted[state])
+
+
+def tokens_in(test: StoredTest) -> str:
+    """The same text is another number of tokens in each model family, so a speed needs this beside
+    it."""
+    if not test.usable:
+        return NOTHING
+    tokens = test.usable[0].answer.prompt_tokens
+    return NOT_MEASURED if tokens is None else f"{tokens:,}"
+
+
+def medians(test: StoredTest) -> list[str]:
+    """Of each of the `MEASURES`."""
+    none = NOT_MEASURED if test.usable else NOTHING
+    found = [(values(test, measure), show) for measure, show in measures()]
+    return [show(median(of_test)) if of_test else none for of_test, show in found]
+
+
+def measures() -> Iterator[tuple[Measure, Callable[[float], str]]]:
+    """With what shows them."""
+    return zip(MEASURES, (speed, speed, seconds), strict=True)
+
+
+def memory(limit: int | None) -> str:
+    return "not reported" if limit is None else f"{limit / 1024**3:,.1f} GiB"
+
+
+def count(value: int | None) -> str:
+    return "an unknown number" if value is None else f"{value:,}"
+
+
+def seconds(value: float | None) -> str:
+    return NOTHING if value is None else f"{value:,.2f} s"
+
+
+def speed(value: float) -> str:
+    return f"{value:,.1f}"

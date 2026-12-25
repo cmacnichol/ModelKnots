@@ -2,11 +2,11 @@
 
 # ModelKnots
 
-ModelKnots records the end-to-end performance of local models. It stores the configuration each was tested with, and will compare results over time. The name comes from knots, the measure of a ship's speed.
+ModelKnots records the end-to-end performance of local models. It stores the configuration each was tested with and compares results over time. The name comes from knots, the measure of a ship's speed.
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model. It does not compare results yet, and it has been tried with one model on a real oMLX (0.8.9). Looking models up has been tried on a real ModelHarbor, outside of a run. Everything else, runs over several models and presets included, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model. It compares two runs and follows one model over time. It has been tried with one model on a real oMLX (0.8.9). Looking models up has been tried on a real ModelHarbor, outside of a run. Everything else, runs over several models and presets included, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -142,10 +142,10 @@ A run with several tests ends with a summary:
 
 ```text
 Summary   3 tested, 1 failed
-                                           End to end  Prompt tokens/s  Generation tokens/s  Samples
-  Qwen3-30B-4bit, default preset               1.04 s         77,567.6              1,514.1  3 valid
-  Qwen3-30B-4bit, fast preset                  1.04 s         77,513.5              1,523.1  3 valid
-  Gemma-4-26B-8bit, default preset             1.05 s         77,695.2              1,520.7  3 valid
+                                           End to end  Prompt tokens  Prompt tokens/s  Generation tokens/s  Samples
+  Qwen3-30B-4bit, default preset               1.04 s         15,760         77,567.6              1,514.1  3 valid
+  Qwen3-30B-4bit, fast preset                  1.04 s         15,760         77,513.5              1,523.1  3 valid
+  Gemma-4-26B-8bit, default preset             1.05 s         15,760         77,695.2              1,520.7  3 valid
   Some-Large-Model-8bit, default preset  failed: studio at http://ai-01.example.lan:8000 answered /v1/models/Some-Large-Model-8bit/load with an error: Not enough memory to load the model (status 507)
 ```
 
@@ -174,7 +174,7 @@ What ModelHarbor cannot tell is stored as unknown with the reason, and the run g
 
 **What is unknown during a run cannot be added later.** So with ModelHarbor in the config file, `modelknots run` says what it cannot tell, and why, before it asks whether to start.
 
-Later, results are to be compared by model. A model is recognised by its source repository and quantization when both are known, and otherwise by the name the engine uses. `modelknots show` says when that is the case.
+A model without a known source repository or quantization goes by the name the engine uses, and `modelknots show` says so. That matters when results are [compared](#which-tests-belong-together).
 
 ### The configuration
 
@@ -212,6 +212,104 @@ A sample that someone else disturbed is repeated once, and both attempts are sto
 The median and the range are made of the valid samples. If there are none, the unverified ones are used and the result says so. A request that begins and ends within one sample is not noticed when it goes to the model being tested.
 
 The result has a warning when ModelKnots' time for the generation or the whole answer is more than 2% away from the engine's own. For the time to the first token, the two must also be more than 0.1 s apart, because oMLX starts its clock only after it has made the prompt ready.
+
+## Comparing results
+
+### Two runs
+
+Name two runs by their numbers. The second is compared with the first:
+
+```powershell
+uv run modelknots compare 1 2
+```
+
+```text
+First     run 1, 2026-12-24 20:42, oMLX 0.8.9 through studio
+Second    run 2, 2026-12-24 20:42, oMLX 0.9.0 through studio
+Prompt    three-men-in-a-boat.txt, 512 tokens out, sha256 816cce51175c
+Differs   engine version from 0.8.9 to 0.9.0
+
+Model     Qwen3-30B-4bit, default preset
+Differs   revision from 3f1c9a7e5b2d to 9d24be069d24
+
+                                       First                  Second
+Prompt tokens                         15,760                  15,760
+Prompt tokens/s                     26,188.2                31,376.0  19.8% faster
+                        26,173.6 to 26,191.3    31,362.2 to 31,399.0
+Generation tokens/s                    549.7                   549.7  no clear difference
+                              549.6 to 550.3          549.7 to 550.4
+Time to first token                   0.60 s                  0.50 s  16.5% faster
+                            0.60 s to 0.60 s        0.50 s to 0.50 s
+Load                                  1.50 s                  1.50 s
+End to end                            3.04 s                  2.93 s
+Memory limit                        96.0 GiB                96.0 GiB
+Samples                              3 valid                 3 valid
+First answer                           valid                   valid
+
+(the same for Gemma-4-26B-8bit)
+
+Summary   2 compared
+                                    Prompt tokens/s       Generation tokens/s   Time to first token   Samples
+  Qwen3-30B-4bit, default preset    19.8% faster          no clear difference   16.5% faster          valid
+  Gemma-4-26B-8bit, default preset  19.9% faster          no clear difference   16.6% faster          valid
+```
+
+These numbers come from the simulated services. Below each median is the range of its samples. What sets every pair apart is at the top, and what sets one pair apart is with that pair.
+
+| | |
+|---|---|
+| Faster or slower | Every sample of one test is beyond every sample of the other, and each test has three that count. The share is that of the medians |
+| No clear difference | The samples overlap, or one of the tests has fewer than three that count ("too few") |
+| No verdict | Load and end-to-end times. Each test has only one of them, and a load may be faster because the files were still in the memory of the operating system. ModelKnots cannot tell that yet |
+| Unverified | One of the tests is made of unverified samples. It is compared all the same |
+| Not compared | A test failed or was skipped, or all its samples are invalid |
+
+**Look at the size of a difference, and compare again when it is small.** With three samples each, about 1 in 10 comparisons of equally fast tests shows a difference by chance.
+
+"Differs" names whatever is not the same and may affect the speed, with both values: the provider and its address, the engine and its version, the model's name in it, the preset, the artifact, every setting and the host. "Unknown" names what could differ without ModelKnots being able to tell. "Notes" repeats a note that only one of the two results has.
+
+### Two tests
+
+To compare two presets, or anything else within one run or across two, name two tests as `RUN/NAME` or `RUN/NAME:PRESET`:
+
+```powershell
+uv run modelknots compare 1/Qwen3-30B-4bit 1/Qwen3-30B-4bit:fast
+```
+
+Without the run, it is the latest test of that name. Both must have had the same prompt and output length.
+
+### One series over time
+
+A series is all tests with the same provider, model, preset, prompt and output length:
+
+```powershell
+uv run modelknots series Qwen3-30B-4bit
+```
+
+```text
+Series    Qwen3-30B-4bit, default preset, through studio
+Prompt    three-men-in-a-boat.txt, 512 tokens out, sha256 816cce51175c
+Model     mlx-community/Qwen3-30B-4bit, 4bit
+
+                               Prompt        Prompt    Generation       Time to
+  Run  Started                 tokens      tokens/s      tokens/s   first token            Load  End to end  Samples
+    1  2026-12-24 20:42        15,760      26,188.2         549.7        0.60 s          1.50 s      3.04 s  3 valid
+       Change: engine version from 0.8.9 to 0.9.0
+       Change: revision from 3f1c9a7e5b2d to 9d24be069d24
+    2  2026-12-24 20:42        15,760      31,376.0         549.7        0.50 s          1.50 s      2.93 s  3 valid
+       Change: max_context_window from 65536 to 131072
+    3  2026-12-24 20:42        15,760      26,181.0         550.2        0.60 s          1.50 s      3.03 s  3 valid
+```
+
+Each change is marked above the first test that was carried out with it, and so is a note that begins ("Note") or ends ("No longer"). It does not start a new series. When something was unknown for a test, the next one for which it is known is compared with the last one before.
+
+The series is the one that the latest test of that name is part of. `RUN/NAME` shows that of an older test, for example with another prompt. "Left out" counts the tests of the same model and preset that belong to another series, and those of another model that had the same name. When a run tested one model under two names, only one of the two is in the series.
+
+### Which tests belong together
+
+Two runs are paired by model, preset, prompt and output length, whatever the provider. Tests without a partner are listed.
+
+When the source repository and the quantization of both tests are known, these decide whether it is the same model, even if its name has changed. Otherwise its name in the engine decides. So results from before you used ModelHarbor can still be compared, and "Unknown" then names the artifact. A series also holds tests of unknown source under any other name that its model has had in this provider.
 
 ## Development
 

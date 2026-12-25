@@ -6,25 +6,21 @@ from statistics import median
 from textwrap import wrap
 from typing import Any
 
+from modelknots import wording
+from modelknots.comparing import Measure, values
 from modelknots.configuration import Configuration, Part, in_words
-from modelknots.judging import Sample, State, differences, for_median
+from modelknots.judging import Sample, State, differences
 from modelknots.modelharbor import Artifact
 from modelknots.providers.base import DEFAULT, Answer, engine_name
 from modelknots.results import OUTCOMES, StoredRun, StoredTest
 
-NOTHING = "-"
-"""For a part the test did not get to."""
-NOT_MEASURED = "not measured"
-"""For a part that was there, but that the provider gave no way to measure."""
-
 
 def show(run: StoredRun, *, configuration: bool = False, answers: bool = False) -> str:
     lines = [
-        f"Run       {run.id}, {run.started.astimezone():%Y-%m-%d %H:%M}"
+        f"Run       {run.id}, {wording.when(run)}"
         f"{'' if run.ended else ', not ended'}",
         f"Engine    {engine_name(run.engine, run.engine_version)}, through {run.provider}",
-        f"Prompt    {run.prompt_name}, {run.output_tokens:,} tokens out, "
-        f"sha256 {run.prompt_fingerprint[:12]}",
+        wording.prompt(run),
     ]
     for test in run.tests:
         lines += ["", *_test(run, test)]
@@ -43,33 +39,20 @@ def _summary(tests: Sequence[StoredTest]) -> list[str]:
     width = max(len(str(test.choice)) for test in tests)
     return [
         f"Summary   {', '.join(counted)}",
-        f"  {'':{width}}  {'End to end':>12} {'Prompt tokens/s':>16} "
+        f"  {'':{width}}  {'End to end':>12} {'Prompt tokens':>14} {'Prompt tokens/s':>16} "
         f"{'Generation tokens/s':>20}  Samples",
         *(f"  {str(test.choice):{width}}  {_in_short(test)}" for test in tests),
     ]
 
 
 def _in_short(test: StoredTest) -> str:
-    if why := test.skip_reason or test.error:
-        return f"{test.outcome}: {why}"
+    if why := wording.trouble(test):
+        return why
     first = test.first_answer
-    answers = [sample.answer for sample in for_median(test.measured)]
-
-    def in_the_middle(value: Callable[[Answer], float | None]) -> str:
-        if found := _measured(answers, value):
-            return _speed(median(found))
-        return NOT_MEASURED if answers else NOTHING
-
-    total = _seconds(first.end_to_end_s if first else None)
-    reading = in_the_middle(lambda answer: answer.prompt_tokens_per_s)
-    generating = in_the_middle(lambda answer: answer.generation_tokens_per_s)
-    return f"{total:>12} {reading:>16} {generating:>20}  {_states(test)}"
-
-
-def _measured(
-    answers: Sequence[Answer], value: Callable[[Answer], float | None]
-) -> list[float]:
-    return [found for answer in answers if (found := value(answer)) is not None]
+    total = wording.seconds(first.end_to_end_s if first else None)
+    reading, generating, _ = wording.medians(test)
+    tokens, states = wording.tokens_in(test), wording.states(test)
+    return f"{total:>12} {tokens:>14} {reading:>16} {generating:>20}  {states}"
 
 
 def _test(run: StoredRun, test: StoredTest) -> list[str]:
@@ -82,8 +65,8 @@ def _test(run: StoredRun, test: StoredTest) -> list[str]:
     lines += _settings(test.configuration)
     if test.first_answer:
         answer = test.first_answer.answer
-        lines.append(f"Tokens    {_count(answer.prompt_tokens)} in, "
-                     f"{_count(answer.output_tokens)} out")
+        lines.append(f"Tokens    {wording.count(answer.prompt_tokens)} in, "
+                     f"{wording.count(answer.output_tokens)} out")
         lines.append(f"Cache     {_cache(answer)}")
     lines += [*_verdicts(test), *_warnings(run, test)]
     lines += ["", *_end_to_end(run, test)]
@@ -155,12 +138,8 @@ def _configuration(
     )
     for title, part in parts:
         lines += [title, *_part(part)]
-    limit = (
-        "not reported"
-        if memory_limit is None
-        else f"{memory_limit / 1024**3:,.1f} GiB before the test"
-    )
-    return [*lines, f"Memory limit  {limit}"]
+    before = "" if memory_limit is None else " before the test"
+    return [*lines, f"Memory limit  {wording.memory(memory_limit)}{before}"]
 
 
 def _part(part: Part) -> list[str]:
@@ -189,12 +168,12 @@ def _cache(answer: Answer) -> str:
 def _verdicts(test: StoredTest) -> list[str]:
     lines = []
     if test.measured:
-        used = {sample.verdict.state for sample in for_median(test.measured)}
+        used = {sample.verdict.state for sample in test.usable}
         why = {
             State.VALID: "",
             State.UNVERIFIED: ", used because none is valid",
         }.get(used.pop() if used else State.INVALID, ", so there is no median")
-        lines.append(f"Samples   {_states(test)}{why}")
+        lines.append(f"Samples   {wording.states(test)}{why}")
     verdicts = {sample.verdict for sample in test.samples}
     if len(verdicts) == 1 < len(test.samples):
         named = [("All", test.samples[0])]
@@ -207,19 +186,14 @@ def _verdicts(test: StoredTest) -> list[str]:
     ]
 
 
-def _states(test: StoredTest) -> str:
-    counted = Counter(sample.verdict.state for sample in test.measured)
-    return ", ".join(f"{counted[state]} {state}" for state in State if counted[state])
-
-
 def _warnings(run: StoredRun, test: StoredTest) -> list[str]:
     first = test.first_answer
     shown = [first] if first and first.verdict.state != State.INVALID else []
     return [
         f"Warning   {found.part} differs from {run.engine}'s own by up to {found.share:.0%}: "
-        f"{_seconds(found.measured_s)} here, {_seconds(found.engine_s)} there "
+        f"{wording.seconds(found.measured_s)} here, {wording.seconds(found.engine_s)} there "
         f"({_name(test, found.sample)})"
-        for found in differences([*shown, *for_median(test.measured)])
+        for found in differences([*shown, *test.usable])
     ]
 
 
@@ -250,46 +224,42 @@ def _end_to_end(run: StoredRun, test: StoredTest) -> list[str]:
     total = first.end_to_end_s if first else None
     doubt = f"  {first.verdict.state}" if first and first.verdict.state != State.VALID else ""
     longest = max((seconds for _, seconds in parts if seconds is not None), default=None)
-    lines = [f"End to end             {_seconds(total)}{doubt}"]
+    lines = [f"End to end             {wording.seconds(total)}{doubt}"]
     for name, seconds in parts:
-        shown = NOT_MEASURED if first and seconds is None else _seconds(seconds)
+        shown = wording.NOT_MEASURED if first and seconds is None else wording.seconds(seconds)
         marks = ["longest"] if total and seconds == longest else []
         marks += [notes[name]] if name in notes else []
         lines.append(f"  {name:19}  {'  '.join(filter(None, (shown, ', '.join(marks))))}")
     return lines
 
 
+FIGURES = ("prompt_tokens_per_s", "generation_tokens_per_s", "first_token_s")
+"""What the engine calls each of the `MEASURES`."""
+
+
 def _speeds(run: StoredRun, test: StoredTest, first: Sample) -> list[str]:
-    answers = [sample.answer for sample in for_median(test.measured)]
+    of_median = wording.medians(test)
 
-    def row(
-        name: str, value: Callable[[Answer], float | None], figure: str, show: Callable[..., str]
-    ) -> str:
-        measured = _measured(answers, value)
+    def row(number: int, measure: Measure, show: Callable[[float], str]) -> str:
+        measured = values(test, measure)
         own = [
-            answer.engine_figures[figure] for answer in answers if figure in answer.engine_figures
+            figure
+            for sample in test.usable
+            if (figure := sample.answer.engine_figures.get(FIGURES[number])) is not None
         ]
-        none = NOT_MEASURED if answers else NOTHING
-        of_first = value(first.answer)
+        of_first = measure.value(first.answer)
         cells = [
-            NOT_MEASURED if of_first is None else show(of_first),
-            show(median(measured)) if measured else none,
-            f"{show(min(measured))} to {show(max(measured))}" if measured else none,
-            show(median(own)) if own else NOTHING,
+            wording.NOT_MEASURED if of_first is None else show(of_first),
+            of_median[number],
+            f"{show(min(measured))} to {show(max(measured))}" if measured else of_median[number],
+            show(median(own)) if own else wording.NOTHING,
         ]
-        return f"{name:22} {cells[0]:>14} {cells[1]:>14} {cells[2]:>24} {cells[3]:>16}"
+        return f"{measure.name:22} {cells[0]:>14} {cells[1]:>14} {cells[2]:>24} {cells[3]:>16}"
 
-    heads = (f"Median of {len(answers)}", "Lowest to highest", f"{run.engine}'s median")
+    heads = (f"Median of {len(test.usable)}", "Lowest to highest", f"{run.engine}'s median")
     return [
         f"{'':22} {'First answer':>14} {heads[0]:>14} {heads[1]:>24} {heads[2]:>16}",
-        row("Prompt tokens/s", lambda a: a.prompt_tokens_per_s, "prompt_tokens_per_s", _speed),
-        row(
-            "Generation tokens/s",
-            lambda a: a.generation_tokens_per_s,
-            "generation_tokens_per_s",
-            _speed,
-        ),
-        row("Time to first token", lambda a: a.reading_s, "first_token_s", _seconds),
+        *(row(number, *how) for number, how in enumerate(wording.measures())),
     ]
 
 
@@ -301,15 +271,3 @@ def _answers(test: StoredTest) -> list[str]:
             lines += ["", f"--- {name}, reasoning", sample.answer.reasoning]
         lines += ["", f"--- {name}, answer", sample.answer.text]
     return lines
-
-
-def _count(value: int | None) -> str:
-    return "an unknown number" if value is None else f"{value:,}"
-
-
-def _seconds(value: float | None) -> str:
-    return NOTHING if value is None else f"{value:,.2f} s"
-
-
-def _speed(value: float) -> str:
-    return f"{value:,.1f}"

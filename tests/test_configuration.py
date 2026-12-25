@@ -414,6 +414,31 @@ def test_samples_are_unverified_when_the_settings_cannot_be_read_again(start, om
     assert shown.line("scheduler.prefill_priority") == "scheduler.prefill_priority context"
 
 
+def test_what_the_engine_decided_before_the_load_is_no_substitute(start, omlx, run):
+    # It cannot say yet that the draft model failed.
+    omlx.models[0].drafter_error = "DFlash is off because its draft model failed to load: why"
+    models, looked = "/admin/api/models", []
+
+    def fail_second_reading(path: str) -> None:
+        if len(omlx.chats) == 4:
+            if path == models and "/admin/api/activity" in looked:
+                omlx.answers[models] = (500, b"")
+            elif path == "/admin/api/global-settings":
+                omlx.answers.pop(models, None)
+                omlx.on_request = None
+            looked.append(path)
+
+    omlx.on_request = fail_second_reading
+
+    assert start().code == 0
+
+    shown = run("show", "--configuration")
+    assert shown.line("could not be read:").endswith("/admin/api/models with status 500")
+    assert shown.line("Settings") == "Settings nothing saved for this model"
+    assert shown.line("Config").startswith("Config no fingerprint")
+    assert shown.line("Samples") == "Samples 3 unverified, used because none is valid"
+
+
 # The temperature
 
 

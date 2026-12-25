@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, Self
 
@@ -57,11 +57,12 @@ class Configuration:
         return hashlib.sha256(text.encode()).hexdigest()
 
     def completed_by(self, later: Self) -> Self:
-        """The settings as they are here, with what the engine has decided since. Whatever could be
+        """The settings as they are here, with what the engine has decided since. What it had
+        decided before the load would lack a part, so it is no substitute. All else that could be
         read only one of the two times is taken from there."""
         return type(self)(
             model=_readable(self.model, later.model),
-            decided=_readable(later.decided, self.decided),
+            decided=later.decided,
             engine_wide=_readable(self.engine_wide, later.engine_wide),
             request=self.request,
             host=_readable(self.host, later.host),
@@ -86,12 +87,18 @@ def edits(before: Configuration, after: Configuration) -> list[str]:
     """Each setting that may affect the speed and that someone changed, in words, as far as both
     could be read."""
     return [
-        f"{name} changed from {in_words(old.get(name))} to {in_words(new.get(name))}"
-        for old, new in zip(before.settings, after.settings, strict=True)
-        if not old.problem and not new.problem
-        for name in dict.fromkeys([*old.active, *new.active])
-        if old.get(name) != new.get(name)
+        f"{name} changed from {in_words(old)} to {in_words(new)}"
+        for one, other in zip(before.settings, after.settings, strict=True)
+        if not one.problem and not other.problem
+        for name, old, new in unlike(one, other)
     ]
+
+
+def unlike(first: Part, second: Part) -> Iterator[tuple[str, Any, Any]]:
+    """Each setting that may affect the speed and has another value in the second, with both."""
+    for name in dict.fromkeys([*first.active, *second.active]):
+        if first.get(name) != second.get(name):
+            yield name, first.get(name), second.get(name)
 
 
 def in_words(value: Any) -> str:
