@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import batched
 from pathlib import Path
 from typing import Any
@@ -48,7 +48,7 @@ DEFAULT_PATH = Path("data/modelknots.db")
 Place = Path | PostgresConfig
 """Where results are: in a file, or in a database on a server."""
 
-TESTED, FAILED, SKIPPED = OUTCOMES = ("tested", "failed", "skipped")
+TESTED, FAILED, SKIPPED, GOING_ON = OUTCOMES = ("tested", "failed", "skipped", "going on")
 """What can become of a test."""
 HAS_ENDED = "(test.ended IS NOT NULL OR run.ended IS NOT NULL)"
 WAS_STOPPED = (
@@ -91,7 +91,8 @@ class StoredTest:
     load_s: float | None
     """Of a load after which the first answer never came."""
     error: str | None
-    """Why it failed, if it did."""
+    """Why it failed, if it did, or that it has not ended yet."""
+    is_going_on: bool
     skip_reason: str | None
     """Why it was not carried out, if it was not."""
     configuration: Configuration | None
@@ -146,6 +147,8 @@ class StoredTest:
 
     @property
     def outcome(self) -> str:
+        if self.is_going_on:
+            return GOING_ON
         return SKIPPED if self.skip_reason else FAILED if self.error else TESTED
 
     @property
@@ -202,6 +205,8 @@ class StoredRun:
     id: int
     started: datetime
     ended: bool
+    is_going_on: bool
+    """When neither is true, it broke off."""
     provider: str
     provider_type: str
     address: str
@@ -217,6 +222,21 @@ class StoredRun:
     job: str | None
     """The one it was started for, if it was."""
     tests: tuple[StoredTest, ...]
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What one test has asked of its model. For whoever counts how much a model is used."""
+
+    model: str
+    alias: str | None
+    repository: str | None
+    revision: str | None
+    started: datetime
+    ended: datetime | None
+    """None while it is going on. About right when its run broke off."""
+    requests: int
+    """Those that were answered in full, also of samples that do not count."""
 
 
 class Results:
@@ -568,14 +588,14 @@ class Results:
         if chosen is None:
             latest = self._storage.read("SELECT id FROM run ORDER BY started DESC, id DESC LIMIT 1")
             chosen = latest[0]["id"] if latest else None
-        runs = _runs(self._storage.read, "run.id = ?", (chosen,))
+        runs = self._read_runs("run.id = ?", (chosen,))
         if not runs:
             raise Problem("there is no run yet" if number is None else f"there is no run {number}")
         return runs[0]
 
     def read_all(self) -> list[StoredRun]:
         """In order of time."""
-        return _runs(self._storage.read)
+        return self._read_runs()
 
     def latest(self, limit: int) -> list[StoredRun]:
         """The last one first."""
@@ -584,12 +604,19 @@ class Results:
         )
         marks = ", ".join("?" * len(rows))
         found = [row["id"] for row in rows]
-        return _runs(self._storage.read, f"run.id IN ({marks})", found)[::-1] if rows else []
+        return self._read_runs(f"run.id IN ({marks})", found)[::-1] if rows else []
+
+    def _read_runs(self, which: str = "1 = 1", values: Sequence[object] = ()) -> list[StoredRun]:
+        return _runs(self._storage.read, self._storage.is_at_work_elsewhere, which, values)
 
     def figures(self) -> list[dict[str, Any]]:
         """Of every test that has some, in order of time."""
         rows = self._storage.read("SELECT * FROM figures ORDER BY started, test_id")
         return [dict(row) for row in rows]
+
+    def asked(self, since: datetime) -> list[Asked]:
+        """Of each test since then that was not skipped, in order of time."""
+        return self._storage.once(lambda storage: _asked(storage, since))
 
     def lacks_figures(self) -> bool:
         """Whether a test that is over has none yet."""
@@ -615,6 +642,44 @@ def _over(storage: Storage, which: str = "1 = 1") -> list[int]:
     return [row["id"] for row in rows if row["has_ended"] or row["run_id"] not in going_on]
 
 
+def _asked(storage: Storage, since: datetime) -> list[Asked]:
+    rows = storage.execute(
+        "SELECT test.id, test.run_id, test.model, test.alias, test.source_repository, "
+        "test.revision, test.started, COALESCE(test.ended, run.ended) AS ended, "
+        "COUNT(sample.id) AS requests, "
+        "COALESCE(SUM(sample.total_s + COALESCE(sample.load_s, 0)), 0) AS busy_s "
+        "FROM test JOIN run ON run.id = test.run_id LEFT JOIN sample ON sample.test_id = test.id "
+        "WHERE test.started >= ? AND test.skip_reason IS NULL "
+        "GROUP BY test.id, run.id ORDER BY test.started, test.id",
+        (since.astimezone(UTC).isoformat(timespec="seconds"),),
+    )
+    going_on = {
+        run
+        for run in {row["run_id"] for row in rows if row["ended"] is None}
+        if storage.is_locked_by_others(run)
+    }
+
+    def ended(row: Row) -> datetime | None:
+        if row["ended"] is not None:
+            return datetime.fromisoformat(row["ended"])
+        if row["run_id"] in going_on:
+            return None
+        return datetime.fromisoformat(row["started"]) + timedelta(seconds=row["busy_s"])
+
+    return [
+        Asked(
+            model=row["model"],
+            alias=row["alias"],
+            repository=row["source_repository"],
+            revision=row["revision"],
+            started=datetime.fromisoformat(row["started"]),
+            ended=ended(row),
+            requests=row["requests"],
+        )
+        for row in rows
+    ]
+
+
 def _set_figures(
     storage: Storage,
     calculate: Callable[[Sequence[StoredRun]], Mapping[int, Mapping[str, object]]],
@@ -623,7 +688,7 @@ def _set_figures(
     with storage.one_at_a_time():
         # Before the results are read, since another test may end meanwhile.
         over = _over(storage)
-        figures = calculate(_runs(storage.execute))
+        figures = calculate(_runs(storage.execute, storage.is_locked_by_others))
         stored = {row["test_id"]: row for row in storage.execute("SELECT * FROM figures")}
         changed = [
             {"test_id": test, **figures[test]}
@@ -694,11 +759,14 @@ def _by(column: str, rows: Sequence[Row]) -> defaultdict[int, list[Row]]:
 
 def _runs(
     read: Callable[[str, Sequence[object]], Sequence[Row]],
+    is_at_work_elsewhere: Callable[[int], bool],
     which: str = "1 = 1",
     values: Sequence[object] = (),
 ) -> list[StoredRun]:
-    """In order of time. `which` is what has to be true of them. It takes as many statements for all
-    of them as for one, because a server on another computer needs its time for each."""
+    """In order of time. `which` is what has to be true of them. `is_at_work_elsewhere` says whether
+    another ModelKnots is, and is only asked about a run that has not ended. Apart from that it
+    takes as many statements for all of them as for one, because a server on another computer needs
+    its time for each."""
 
     def rows(table: str, *joins: str, order: str = "") -> Sequence[Row]:
         return read(
@@ -718,17 +786,21 @@ def _runs(
             rows("copied", "copy ON copy.id = copied.copy_id", test.format("copy"), run),
         ),
     )
-    return [_run(run, of_runs) for run in runs]
+    return [
+        _run(run, of_runs, is_going_on=run["ended"] is None and is_at_work_elsewhere(run["id"]))
+        for run in runs
+    ]
 
 
-def _run(run: Row, rows: _Rows) -> StoredRun:
+def _run(run: Row, rows: _Rows, *, is_going_on: bool) -> StoredRun:
     tests: list[StoredTest] = []
     for row in rows.tests[run["id"]]:
-        tests.append(_test(row, run["ssd_bytes_per_s"], tests, rows))
+        tests.append(_test(run, row, tests, rows, is_going_on=is_going_on and not row["ended"]))
     return StoredRun(
         id=run["id"],
         started=datetime.fromisoformat(run["started"]),
         ended=run["ended"] is not None,
+        is_going_on=is_going_on,
         provider=run["provider"],
         provider_type=run["provider_type"],
         address=run["address"],
@@ -745,7 +817,7 @@ def _run(run: Row, rows: _Rows) -> StoredRun:
 
 
 def _test(
-    row: Row, ssd_bytes_per_s: float | None, earlier: Sequence[StoredTest], rows: _Rows
+    run: Row, row: Row, earlier: Sequence[StoredTest], rows: _Rows, *, is_going_on: bool
 ) -> StoredTest:
     """`earlier` are the tests before it in the same run."""
     stored = row["configuration"]
@@ -767,19 +839,21 @@ def _test(
     )
     if artifact and artifact.origin == Origin.COPIED and not copy and not copied_for:
         copy = Copied((), None, None, None)
+    without_end = "it has not ended yet" if is_going_on else "it never came to an end"
     return StoredTest(
         id=row["id"],
         started=datetime.fromisoformat(row["started"]),
         choice=Choice(row["model"], row["preset"]),
         load_s=row["load_s"],
-        error=row["error"] if row["ended"] else "it never came to an end",
+        error=row["error"] if row["ended"] else without_end,
+        is_going_on=is_going_on,
         skip_reason=row["skip_reason"],
         configuration=stored and Configuration.from_json(stored),
         memory_limit_bytes=row["memory_limit_bytes"],
         artifact=artifact,
         was_loaded=None if row["was_loaded"] is None else bool(row["was_loaded"]),
         loaded_bytes=row["loaded_bytes"],
-        ssd_bytes_per_s=ssd_bytes_per_s,
+        ssd_bytes_per_s=run["ssd_bytes_per_s"],
         host_before=_host_check(row["host_before"]),
         host_after=_host_check(row["host_after"]),
         memory_used_bytes=row["memory_used_bytes"],

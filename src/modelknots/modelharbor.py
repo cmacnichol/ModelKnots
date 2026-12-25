@@ -137,8 +137,8 @@ class Brought:
     name: str
     bytes: int | None
     stays: bool
-    """Whether ModelHarbor leaves it on the serving tier when the model goes, because it places it
-    by itself. Nobody can ask for it to be taken off: it follows the models that need it."""
+    """Whether ModelHarbor may leave it on the serving tier when the model goes, because it places
+    it by itself. Nobody can ask for it to be taken off: it follows the models that need it."""
 
 
 @dataclass(frozen=True)

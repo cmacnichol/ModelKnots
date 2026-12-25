@@ -482,7 +482,8 @@ def test_says_before_the_start_that_other_models_are_unloaded_in_between(start, 
 
 
 def test_no_warning_when_both_clocks_agree(start, omlx, run):
-    omlx.reads_s, omlx.writes_s, omlx.digits = 0.1, 1, 4
+    # Long enough that what a busy computer adds to one of them stays below 2%.
+    omlx.reads_s, omlx.writes_s, omlx.digits = 0.1, 3, 4
 
     assert start("--output-tokens", "8").code == 0
 

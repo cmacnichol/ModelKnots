@@ -76,7 +76,7 @@ def _test(run: StoredRun, test: StoredTest) -> list[str]:
     if test.skip_reason:
         return [*lines, f"Skipped   {test.skip_reason}", *_copied(test), *_took(test.copy)]
     if test.error:
-        lines.append(f"Failed    {test.error}")
+        lines.append(f"{'Going on' if test.is_going_on else 'Failed':10}{test.error}")
     lines += _artifact(run, test.artifact)
     lines += _copied(test)
     lines += _settings(test.configuration)

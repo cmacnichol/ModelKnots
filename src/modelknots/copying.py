@@ -195,7 +195,7 @@ class CopyForTest:
         loan = self._harbor.library().for_test(self.alias)
         for each in loan.model.brings:
             if (each.name, each.stays) not in agreed:
-                stays = f" and stay on {loan.tier}" if each.stays else ""
+                stays = f" and might stay on {loan.tier}" if each.stays else ""
                 raise Problem(
                     f"{each.name} would come along with {self.alias}{stays} by now, and the "
                     "question did not say so"
@@ -542,7 +542,7 @@ class CopyForTest:
             if self._request and self._request.is_declined and not self._was_approved:
                 self._nothing_was_done()
                 return None
-            if not self._is_put_back and self._back and self._back.is_pending:
+            if self._back and self._back.is_open:
                 self._back = self._harbor.request(self._back.id)
             situation = self._harbor.situation(self._loan, Goal.REMOVE)
         except Problem:
@@ -580,24 +580,32 @@ class CopyForTest:
 
     def _take_stock(self, situation: Situation) -> None:
         """Of what is still there, and which models had to make room."""
-        loan = self._loan
+        loan, back = self._loan, self._back
         self._made_room = tuple(
             name for name, has_begun in situation.makes_room.items() if has_begun
         )
+        # ModelHarbor may take what came along off after the model, and its request says when that
+        # is over. It depends on its version.
+        is_over = loan.is_assigned or bool(back and back.is_done)
+        is_leaving = bool(back and back.is_open and not (is_over or situation.model.is_there))
         for each in loan.model.brings:
             standing = situation.along[each.artifact]
             self._awaited.discard(each.artifact)
             if not standing.is_there:
                 self._left_along.pop(each.artifact, None)
-            elif standing.assigned_tier in (None, loan.tier):
+            elif standing.assigned_tier in (None, loan.tier) and not (
+                is_leaving and standing.assigned_tier is None
+            ):
                 size = "" if each.bytes is None else f", {gb(each.bytes)},"
+                is_certain = is_over or not situation.model.is_there
+                stays = "stays" if is_certain else "may stay"
                 why = (
                     f"something that needs it is assigned to {loan.tier}" if standing.assigned_tier
                     else "ModelHarbor places it by itself"
                 )
                 self._left_along[each.artifact] = (
-                    f"{each.name}{size} stays on {loan.tier}. It came along with {self.alias}, and "
-                    f"{why}"
+                    f"{each.name}{size} {stays} on {loan.tier}. It came along with {self.alias}, "
+                    f"and {why}"
                 )
                 if standing.is_coming:
                     # ModelHarbor finishes a copy that it has begun, whatever became of the model.

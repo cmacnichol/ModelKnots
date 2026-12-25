@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -55,6 +55,8 @@ OF_API = (
 )
 """What another program gets of a result. No note, because the user may have written anything
 there."""
+MOST_DAYS = 366
+"""How far back another program can ask for tests."""
 type Handler = Callable[[Request, FormData], Response]
 
 
@@ -152,6 +154,7 @@ class _Pages:
             get("/prompts/show", self.prompt),
             post("/prompts/remove", self.remove_prompt),
             get("/api/latest", self.latest),
+            get("/api/tests", self.asked),
             Route("/login", self.log_in, methods=["GET", "POST"]),
             Route("/logout", self.log_out, methods=["POST"]),
             Mount("/static", StaticFiles(directory=HERE / "static")),
@@ -302,8 +305,7 @@ class _Pages:
 
     def latest(self, request: Request, form: FormData) -> Response:
         """For another program."""
-        with self._stored() as store:
-            found = latest_of_each_series(store.figures())
+        found = latest_of_each_series(self._if_any(Results.figures))
         return JSONResponse({"results": [
             {name: result.row[name] for name in OF_API} | {
                 "started": result.started.isoformat(),
@@ -313,6 +315,34 @@ class _Pages:
                 "series_url": _link("/series", test=result.name),
             }
             for result in found
+        ]})
+
+    def _if_any[T](self, read: Callable[[Results], list[T]]) -> list[T]:
+        """Nothing when nothing was stored yet. A program should not take that for a fault."""
+        try:
+            with self._stored() as store:
+                return read(store)
+        except NoResults:
+            return []
+
+    def asked(self, request: Request, form: FormData) -> Response:
+        """For a program that counts how much each model is used, because a test is no use."""
+        days = request.query_params.get("days", "30")
+        if not re.fullmatch(r"[1-9][0-9]{0,2}", days) or int(days) > MOST_DAYS:
+            raise Problem(f"days must be a whole number from 1 to {MOST_DAYS}")
+        since = datetime.now(UTC) - timedelta(days=int(days))
+        tests = self._if_any(lambda store: store.asked(since))
+        return JSONResponse({"tests": [
+            {
+                "model": test.model,
+                "alias": test.alias,
+                "source_repository": test.repository,
+                "revision": test.revision,
+                "started": test.started.isoformat(),
+                "ended": test.ended and test.ended.isoformat(),
+                "requests": test.requests,
+            }
+            for test in tests
         ]})
 
     # Runs

@@ -214,7 +214,7 @@ def test_the_question_for_models_without_an_assigned_tier(run_of, automatic, dra
         "2 models to ssd, one at a time. It has room for 433.0 GB",
         "glm-5 17.0 GB from nas no assigned tier, back to nas",
         "kimi-k3 17.0 GB from nas no assigned tier, back to nas",
-        "glm-5-draft, 2.0 GB, comes along with glm-5 and stays on ssd afterwards",
+        "glm-5-draft, 2.0 GB, comes along with glm-5 and may stay on ssd afterwards",
         "For its tests, each is moved to ssd once. Afterwards it is moved back, still without an "
         "assigned tier, before the next one is copied",
     ]

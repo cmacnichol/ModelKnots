@@ -422,11 +422,23 @@ def test_a_draft_model_that_stays_is_part_of_the_question_and_named_at_the_end(
 
     assert start.questions == [MOVE_BACK, START]
     assert result.under("Leftover")[1:] == [
-        IT_STAYS, "glm-5-draft, 2.0 GB, came along with it and stays on ssd"
+        IT_STAYS, "glm-5-draft, 2.0 GB, came along with it and may stay on ssd"
     ]
     assert notes(result) == [f"note: {DRAFT_STAYS}"] * 2
     assert is_as_before(automatic) and SSD in draft.copies
     assert "Leftover" not in again().out and copies() == [(True, True, False)]
+
+
+def test_a_draft_model_that_leaves_after_the_model_is_not_named(
+    stop, again, harbor, automatic, draft, copies
+):
+    harbor.takes_drafts_off = True
+    stop(COPIED)
+
+    result = again()
+
+    assert is_as_before(automatic) and draft.copies == {NAS: "verified"}
+    assert notes(result) == [] and copies() == [(True, True, False)]
 
 
 @pytest.mark.parametrize("since", ["taken off", "needed by one with a tier"])

@@ -5,7 +5,7 @@ from collections.abc import Sequence
 
 from modelknots import wording
 from modelknots.jobs import Job, ServiceSeen, Start
-from modelknots.results import OUTCOMES, Results, StoredRun
+from modelknots.results import GOING_ON, OUTCOMES, Results, StoredRun
 
 LATEST = 10
 """How many of its set times and runs a job shows."""
@@ -82,6 +82,8 @@ def _no_run(start: Start) -> str:
 
 
 def outcomes(run: StoredRun) -> str:
-    counted = Counter(test.outcome for test in run.tests)
+    counted = Counter(test.outcome for test in run.tests if not test.is_going_on)
     found = [f"{counted[name]} {name}" for name in OUTCOMES if counted[name]]
-    return ", ".join([*found, *([] if run.ended else ["not ended"])]) or "no test"
+    if not run.ended:
+        found.append(GOING_ON if run.is_going_on else "not ended")
+    return ", ".join(found) or "no test"

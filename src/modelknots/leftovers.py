@@ -326,7 +326,7 @@ class Leftovers:
             standing = situation.along[each.artifact]
             if standing.is_there and standing.assigned_tier in (None, loan.tier):
                 lines.append(
-                    f"{each.name}, {wording.size(each.bytes)}, came along with it and stays on "
+                    f"{each.name}, {wording.size(each.bytes)}, came along with it and may stay on "
                     f"{loan.tier}"
                 )
         if not request or request.is_declined:

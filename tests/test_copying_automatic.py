@@ -95,6 +95,71 @@ def test_a_draft_model_comes_along(copy, omlx, glm, draft, moves, assigned):
         assert draft.copies == {NAS: "verified", SSD: "verified"} and notes(result) == [STAYED]
 
 
+def test_a_draft_model_leaves_after_the_model_when_modelharbor_sees_to_that(
+    copy, omlx, harbor, automatic, draft
+):
+    harbor.takes_drafts_off = True
+
+    result = copy()
+
+    assert result.code == 0, result.err + result.out
+    assert steps(omlx)[-4:] == [
+        "begin to remove glm-5", "remove glm-5", f"begin to remove {DRAFT}", f"remove {DRAFT}"
+    ]
+    assert is_as_before(automatic) and draft.copies == {NAS: "verified"}
+    assert notes(result) == []
+
+
+def test_a_draft_model_that_cannot_leave_yet_is_named_with_the_reason(
+    copy, harbor, automatic, draft, monkeypatch
+):
+    monkeypatch.setattr(copying, "WAIT_S", 0.5)
+    harbor.takes_drafts_off = True
+    harbor.blocks[f"remove {DRAFT}"] = "in use"
+
+    result = copy()
+
+    assert automatic.copies == {NAS: "verified"} and SSD in draft.copies
+    assert notes(result) == [
+        "note: glm-5-draft is still on ssd: in use. ModelHarbor takes it off by itself as soon as "
+        "it can"
+    ]
+
+
+def test_a_draft_model_may_stay_as_long_as_the_model_is_there(
+    copy, harbor, automatic, draft, monkeypatch
+):
+    """Nobody can tell before that which of both ModelHarbor will do."""
+    monkeypatch.setattr(copying, "WAIT_S", 0.5)
+    harbor.blocks["remove glm-5"] = "in use"
+
+    result = copy()
+
+    assert SSD in automatic.copies and SSD in draft.copies
+    assert sorted(notes(result)) == [
+        "note: glm-5 is still on ssd: in use. ModelHarbor takes it off by itself as soon as it can",
+        "note: glm-5-draft, 2.0 GB, may stay on ssd. It came along with glm-5, and ModelHarbor "
+        "places it by itself",
+    ]
+
+
+def test_a_draft_model_stays_with_another_model_there(copy, harbor, automatic, draft):
+    """Also with a ModelHarbor that would take it off otherwise."""
+    harbor.takes_drafts_off = True
+    harbor.artifacts.append(Artifact(
+        10, "other", "someone/other", "2" * 40, copies={NAS: "verified"}, needs=[DRAFT]
+    ))
+    other = harbor.artifacts[-1]
+    harbor.on_request = lambda path: (
+        other.copies.update({SSD: "verified"}) if SSD in automatic.copies else None
+    )
+
+    result = copy()
+
+    assert automatic.copies == {NAS: "verified"} and SSD in draft.copies
+    assert notes(result) == [STAYED]
+
+
 def test_a_draft_model_that_another_automatic_model_needs_stays(copy, harbor, glm, draft):
     """Though it came with an assigned one."""
     harbor.artifacts.append(Artifact(
@@ -104,7 +169,7 @@ def test_a_draft_model_that_another_automatic_model_needs_stays(copy, harbor, gl
     result = copy()
 
     assert result.under("Copies")[1] == (
-        "glm-5-draft, 2.0 GB, comes along and stays on ssd afterwards"
+        "glm-5-draft, 2.0 GB, comes along and may stay on ssd afterwards"
     )
     assert SSD in draft.copies and notes(result) == [STAYED]
     assert glm.copies == {NAS: "verified"} and glm.assigned == NAS
@@ -141,7 +206,7 @@ def test_the_question_says_that_it_is_moved_once(copy, harbor, automatic):
 
 @pytest.mark.parametrize(
     ("assigned", "says"),
-    [(None, "stays on ssd afterwards"), (NAS, "is taken off ssd with it")],
+    [(None, "may stay on ssd afterwards"), (NAS, "is taken off ssd with it")],
 )
 def test_the_question_names_what_comes_along(copy, glm, draft, assigned, says):
     glm.assigned = assigned
@@ -588,7 +653,7 @@ def test_a_second_ctrl_c_does_not_keep_it_from_being_moved_back(
     result = copy()
 
     assert moves() == [(8, SSD), (8, NAS)]
-    assert notes(result) == [STILL, STAYED]
+    assert notes(result) == [STILL, STAYED.replace("stays", "may stay")]
 
 
 @pytest.mark.parametrize("arrives", [True, False])

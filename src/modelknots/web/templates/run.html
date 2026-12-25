@@ -19,7 +19,7 @@
       <th scope="row"><a href="{{ link('/series', test=run.id ~ '/' ~ test.choice.names[0]) }}">{{ test.choice.model }}</a></th>
       <td>{{ test.choice.preset }}</td>
       {% if wording.trouble(test) %}
-      <td colspan="7"><span class="badge {{ 'bad' if test.error else 'warn' }}">{{ test.outcome }}</span> {{ test.skip_reason or test.error }}</td>
+      <td colspan="7"><span class="badge {{ 'info' if test.is_going_on else 'bad' if test.error else 'warn' }}">{{ test.outcome }}</span> {{ test.skip_reason or test.error }}</td>
       {% else %}
       <td class="number">{{ wording.tokens_in(test) }}</td>
       {% for value in wording.medians(test) %}<td class="number{{ ' strong' if loop.index == 2 }}">{{ value }}</td>{% endfor %}

@@ -136,7 +136,7 @@ def copy_for_test(loan: Loan) -> list[str]:
 
 def _comes_along(brought: Brought, tier: str, model: str) -> str:
     along = "along" if model == "it" else f"along with {model}"
-    then = f"stays on {tier} afterwards" if brought.stays else f"is taken off {tier} with it"
+    then = f"may stay on {tier} afterwards" if brought.stays else f"is taken off {tier} with it"
     return f"{brought.name}, {size(brought.bytes)}, comes {along} and {then}"
 
 

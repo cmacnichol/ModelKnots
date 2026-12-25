@@ -140,6 +140,8 @@ class Move:
     """Off for one that happens once, and is over when the copies are in place. A front door can ask
     for one of an assigned model too, to that tier, and gets the model's draft with it."""
     remove_hotter: bool = False
+    has_taken_off: bool = False
+    """Whether the model was on the serving tier for this and is gone from there."""
 
     @property
     def is_open(self) -> bool:
@@ -265,6 +267,9 @@ class FakeModelHarbor:
     """Whether it does those transfers with its own agent. Until they end it makes no new jobs."""
     stuck: bool = False
     """Its running jobs do not get any further."""
+    takes_drafts_off: bool = False
+    """Whether a move that happens once takes a draft model off after the last model there that
+    needs it, and is done only then. The one that the user has does not."""
     agents: int = 1
     """How many jobs run at the same time. Each agent runs one."""
     releases: int = 0
@@ -464,10 +469,25 @@ class FakeModelHarbor:
             if artifact.superseded or artifact.assigned or artifact not in self.artifacts:
                 move.state = "cancelled"
                 move.detail = "the artifact was superseded, assigned or removed since"
-            elif not self._missing(artifact, move.tier) and not (
-                move.remove_hotter and self.serving in artifact.copies
+                continue
+            is_there = self.serving in artifact.copies
+            move.has_taken_off |= move.remove_hotter and not is_there
+            if not self._missing(artifact, move.tier) and not (
+                (move.remove_hotter and is_there) or self._leaving_with(move)
             ):
                 move.state, move.detail = "done", f"on {move.tier}"
+
+    def _leaving_with(self, move: Move) -> list[Artifact]:
+        """What came along and is to go now that the model has."""
+        if not (self.takes_drafts_off and move.has_taken_off):
+            return []
+        there = [each for each in self.artifacts if self.serving in each.copies]
+        return [
+            each for each in self._closure(move.artifact)
+            if each is not move.artifact and each in there and not self.tier_of(each)
+            and each.copies.get(NAS) == "verified"
+            and not any(user in there for user in self._users(each))
+        ]
 
     def _users(self, artifact: Artifact) -> list[Artifact]:
         """The models that need it."""
@@ -542,6 +562,8 @@ class FakeModelHarbor:
                     want("copy", each, "request", why)
             elif move.remove_hotter and self.serving in artifact.copies:
                 want("remove", artifact, "request", "move requested by api")
+            for each in self._leaving_with(move):
+                want("remove", each, "request", f"dependency of {artifact.alias}")
         for artifact in current:
             state = artifact.copies.get(self.serving)
             stays = state == "verified" and ("remove", artifact.id) not in found
