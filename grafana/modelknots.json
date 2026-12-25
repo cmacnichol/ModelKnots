@@ -868,7 +868,7 @@
             "properties": [
               {
                 "id": "custom.minWidth",
-                "value": 220
+                "value": 330
               }
             ]
           },
@@ -911,7 +911,7 @@
               },
               {
                 "id": "custom.minWidth",
-                "value": 170
+                "value": 150
               }
             ]
           },
@@ -954,7 +954,7 @@
               },
               {
                 "id": "custom.minWidth",
-                "value": 170
+                "value": 150
               }
             ]
           },
@@ -997,7 +997,7 @@
               },
               {
                 "id": "custom.minWidth",
-                "value": 170
+                "value": 150
               }
             ]
           },
@@ -1040,7 +1040,7 @@
               },
               {
                 "id": "custom.minWidth",
-                "value": 170
+                "value": 150
               }
             ]
           },
@@ -1080,7 +1080,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 230
+                "value": 190
               }
             ]
           }

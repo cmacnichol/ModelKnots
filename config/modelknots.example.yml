@@ -40,7 +40,8 @@ providers:
 #   key_env: MODELKNOTS_MODELHARBOR_TOKEN
 
 # Optional. Results then go into this PostgreSQL database instead of data/modelknots.db, so several
-# computers can share them. password_env names the variable with the password.
+# computers can share them. password_env names the variable with the password. For a server that
+# docker/temporary-database.yml has started, the address is 127.0.0.1:15432.
 # postgresql:
 #   address: db-01.example.lan:5432
 #   database: modelknots

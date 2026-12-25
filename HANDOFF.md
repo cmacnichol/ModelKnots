@@ -71,6 +71,7 @@ Made by the user on 2026-12-24:
 | Prompt cache kept out | The engine's own switch, else a short unique line at the start of each prompt. Record which |
 | Runs on Docker Swarm later | Added on 2026-12-25: a Docker image that tests the inference host over the network, with jobs that start by hand or at a set time. At a set time they start without asking. See [step 4](#step-4-a-service-on-docker-swarm-with-jobs) |
 | Providers in a file, results in SQLite or PostgreSQL | `config/modelknots.yml` and `data/modelknots.db`, both kept out of Git. No keys in either, only the names of environment variables. The file is the default, and a PostgreSQL database takes its place when the config names one (decided on 2026-12-25) |
+| A temporary database until the first release | Decided on 2026-12-25: `docker/temporary-database.yml` starts a PostgreSQL server on the workstation, with example passwords in this repository. The results move to the real server with the first release, as the README shows |
 | Answers are stored | The prompt is a public text. An answer shows whether a fast result was repetition or nonsense |
 | Faster or slower only when samples do not overlap | Three measured samples against three. Otherwise "no clear difference" |
 | A model copied for a test leaves the SSD again | Changed on 2026-12-25: it was to stay there. When ModelKnots had ModelHarbor copy a model for a test, it also asks ModelHarbor to take it off the SSD afterwards, so that the space is free again. A model that was already there stays. For this, ModelKnots may change the model's assigned tier in ModelHarbor for the time of the test. See [step 2](#step-2-choosing-models-through-modelharbor) |
@@ -446,6 +447,8 @@ Decided with the issues by the user on 2026-12-25:
 | [issue 25](https://github.com/cmacnichol/ModelKnots/issues/25) | Store the figures of each test for charts. **Done** | 22 |
 | [issue 26](https://github.com/cmacnichol/ModelKnots/issues/26) | Show a series in Grafana with its changes marked. **Done** | 25 |
 | [issue 27](https://github.com/cmacnichol/ModelKnots/issues/27) | Chart the real results across two oMLX versions. **Needs the user** | 23, 24, 26 |
+
+For issue 27, the temporary database takes the place of the real one. Tried on 2026-12-25 with a copy of the real results: `show`, `compare` and `series` print the same as from the file, and the dashboard shows them in a throwaway Grafana 11.5.2. The move to a second PostgreSQL 18 kept every row and the numbering. **Still missing:** a Grafana that stays, and a run before and after an update of oMLX.
 
 How results are kept in PostgreSQL, since issue 22:
 
