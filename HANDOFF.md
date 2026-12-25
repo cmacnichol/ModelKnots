@@ -454,7 +454,7 @@ How results are kept in PostgreSQL, since issue 22:
 - **The lock of a run is an advisory lock of the server**, held by the run's own connection. The server ends it with the connection. A connection whose computer went off is noticed after 60 seconds, because ModelKnots has the server ask after 30 idle seconds, three times. Tried with a container that was cut off the network: the lock was gone after 50 seconds. A connection pool that shares connections between clients, such as PgBouncer per transaction, would break this.
 - `show`, `compare`, `series` and `note` read only `postgresql` from the config file, and do without a config file when there is none.
 - PostgreSQL takes no NUL character in a text. It is replaced with U+FFFD, so an answer that has one costs no result.
-- The tests run against both. `MODELKNOTS_TEST_POSTGRES` names a server for them, and each test process makes a database of its own there.
+- The tests run against both. `MODELKNOTS_TEST_POSTGRES` names a server for them, and each test process makes a database of its own there. With several processes at once on Windows, a test can fail because a connection gets no port (`Address already in use`, 10048). Closed connections block theirs for a while. Repeat such a test alone.
 
 How the results of a file come over, since issue 23 (`modelknots take-over FILE`, in `taking_over.py`):
 

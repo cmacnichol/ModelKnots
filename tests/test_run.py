@@ -467,7 +467,7 @@ def test_a_failed_test_is_stored_with_its_error_and_the_next_one_works(
 
     failed = start()
 
-    assert failed.code == 1
+    assert failed.code == 1 and why in failed.out, failed.err
     shown = run("show")
     assert why in shown.line("Failed")
     assert (speeds in shown.out) if speeds else ("Median" not in shown.out)
