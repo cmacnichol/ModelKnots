@@ -291,7 +291,8 @@ def stored_tests(run) -> list[tuple]:
 def test_the_service_starts_a_job_that_is_due_without_asking(
     job, at_work, as_if_saved, run, omlx, tmp_path
 ):
-    job("add", "nightly", "studio", QWEN, "--at", minutes_ago(1), "--every", "day")
+    due = datetime.now() - timedelta(minutes=1)
+    job("add", "nightly", "studio", QWEN, "--at", f"{due:%H:%M}", "--every", "day")
     as_if_saved(hours=1)
     working = at_work()
 
@@ -304,8 +305,7 @@ def test_the_service_starts_a_job_that_is_due_without_asking(
     shown = job("show", "nightly")
     assert shown.line("Service").startswith("Service on swarm-1 since ")
     assert shown.line("So far").endswith("run 1: 1 tested")
-    tomorrow = datetime.now() - timedelta(minutes=1) + timedelta(days=1)
-    assert shown.line("Starts").endswith(f"next {tomorrow:%Y-%m-%d %H:%M}")
+    assert shown.line("Starts").endswith(f"next {due + timedelta(days=1):%Y-%m-%d %H:%M}")
     assert run("show").line("Started").endswith("for the job nightly")
     # Once is enough.
     working.look()

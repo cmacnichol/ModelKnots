@@ -283,6 +283,8 @@ In a container, `127.0.0.1` is the container itself. So its config needs address
 Copy-Item docker/modelknots.example.yml docker/modelknots.yml
 ```
 
+**With Docker Desktop, first check that time runs right in a container.** It uses the clock of a virtual machine there. On one Windows PC that ran 3.9% too fast, so everything measured would have been that much too long. A result whose generation or whole answer differs from the engine's own time by more than 2% has a [warning](#which-samples-count). Load times have none. A run started on Windows itself is not affected.
+
 **Stop a container with `docker stop` and not with `docker kill`.** A run in it then ends as after Ctrl+C: everything is unloaded, and a copied model gets its old tier back. That can take minutes. Both examples give it 20, where Docker usually kills a container after 10 seconds.
 
 #### With Docker Compose

@@ -110,9 +110,11 @@ class Command:
         too."""
         if self._process.poll() is None:
             self.is_stopping = True
-            self._process.send_signal(
-                signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGINT
-            )
+            # Two branches, because a type check on Linux does not know the first one's signal.
+            if sys.platform == "win32":
+                self._process.send_signal(signal.CTRL_BREAK_EVENT)
+            else:
+                self._process.send_signal(signal.SIGINT)
 
     def wait(self, seconds: float | None = None) -> bool:
         """Whether it is over by then."""
