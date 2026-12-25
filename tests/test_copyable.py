@@ -58,7 +58,7 @@ def test_a_model_the_engine_lists_is_not_repeated(models, harbor):
 
 def test_the_copy_comes_from_the_fastest_tier_that_has_the_model(models, harbor, add):
     harbor.roles[ARCHIVE] = "archive"
-    add("half", copies={ARCHIVE: "verified", NAS: "partial"})
+    add("half", copies={ARCHIVE: "verified", NAS: "partial"}, assigned=ARCHIVE)
     add("both", copies={ARCHIVE: "verified", NAS: "verified"})
 
     assert copyable(models()) == ["both 17.0 GB from nas", "half 17.0 GB from archive"]
@@ -95,7 +95,7 @@ def test_a_draft_model_that_fits_is_named(models, add):
 def test_what_a_draft_model_needs_comes_along_as_well(models, add):
     add("glm-5", needs=["draft"])
     add("draft", bytes=GB, needs=["words"], role="draft")
-    add("words", bytes=2 * GB, needs=["draft", "glm-5"], role="draft")
+    add("words", bytes=2 * GB, needs=["draft"], role="draft")
 
     assert copyable(models()) == ["glm-5 17.0 GB from nas with draft, 1.0 GB, and words, 2.0 GB"]
 

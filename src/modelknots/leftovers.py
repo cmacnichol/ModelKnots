@@ -3,7 +3,7 @@ its computer stopped. The next run names it and offers to undo it."""
 
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -28,7 +28,7 @@ class _Left:
     """The one to copy it, if it was found."""
     is_for_later: bool = False
     """Whether the run has to be over first."""
-    names: tuple[str, ...] = field(default=(), compare=False)
+    names: tuple[str, ...] = ()
     """What the engine calls it. It may begin to list it at any time."""
 
 
@@ -93,7 +93,7 @@ class Leftovers:
 
     def during_the_run(self) -> list[CopyForTest]:
         """What ModelHarbor may be at work on while the run is going on. Call it right before."""
-        given_back = [copy for copy in self._given_back if copy.left]
+        given_back = [copy for copy in self._given_back if copy.may_change]
         for copy in [] if self._is_fixed else given_back:
             # It may have been loaded until now.
             copy.wait_again()
@@ -121,8 +121,8 @@ class Leftovers:
                 return
             # The user may have taken long to answer.
             now = self._look_at(results, copy)
-            if now == left:
-                self._undo(results, left)
+            if now and (now.lines, now.question) == (left.lines, left.question):
+                self._undo(results, now)
                 return
             left = now
 
@@ -145,8 +145,8 @@ class Leftovers:
             undone.put_back()
             undone.wait_until_taken_off()
         finally:
-            if undone.left:
-                self._say(f"note: {undone.left}")
+            for what in undone.all_left:
+                self._say(f"note: {what}")
 
     def _look_at(self, results: Results, copy: StoredCopy) -> _Left | None:
         """None when nothing is left, or when it only waits for ModelHarbor. What needs nothing any
@@ -163,7 +163,7 @@ class Leftovers:
                 if (datetime.now(UTC) - copy.asked).total_seconds() >= copying.SETTLE_S:
                     results.forget_copy(copy.id)
                 return None
-            if request and request.is_declined:
+            if request and request.is_declined and loan.is_assigned:
                 results.forget_copy(copy.id)
                 return None
             if request:
@@ -171,6 +171,8 @@ class Leftovers:
                 copy = replace(copy, loan=loan)
             if request and request.is_pending:
                 return _Left(copy, _waits(copy), "Withdraw that request?", request)
+        if not loan.is_assigned:
+            return self._look_at_moved(results, copy, _find(copy, requests), requests)
 
         standing = self._harbor.standing(loan.model.artifact, loan.tier, Goal.REMOVE)
         if not copy.is_put_back and standing.assigned_tier == loan.tier:
@@ -189,30 +191,108 @@ class Leftovers:
 
         if not copy.is_put_back and standing.assigned_tier == loan.tier_before:
             results.set_put_back(copy.id)
-        if not standing.has_copy and standing.assigned_tier == loan.tier_before:
-            results.set_taken_off(copy.id)
-        elif standing.is_replaced or standing.assigned_tier != loan.tier_before:
+        is_newer = standing.is_replaced and standing.has_copy
+        if is_newer or standing.assigned_tier != loan.tier_before:
             # Someone has decided about it since.
             results.forget_copy(copy.id)
-        elif standing.failed:
+            return None
+        return self._look_at_put_back(results, copy, standing, request)
+
+    def _look_at_put_back(
+        self,
+        results: Results,
+        copy: StoredCopy,
+        standing: Standing,
+        request: Request | None,
+        back: Request | None = None,
+    ) -> _Left | None:
+        """ModelHarbor does the rest by itself."""
+        undone = CopyForTest.of_earlier_run(
+            self._harbor,
+            results,
+            replace(copy, is_put_back=True),
+            request,
+            self._say,
+            waits_long=False,
+            back=back,
+        )
+        undone.look_again()
+        if not undone.may_change:
+            # What came along may be there for good. This is the only time to say so.
+            return _Left(copy, tuple(undone.all_left)) if undone.all_left else None
+        if standing.failed:
             return _Left(copy, _could_not_be_taken_off(copy, standing.failed))
-        else:
-            with suppress(Problem):
-                # When nobody can tell what the engine calls it, there is nothing to leave out.
-                listed = self._listed(copy, standing)
-                if self._tests(copy, listed):
-                    return _Left(copy, _leaves(copy, "this may be during its test"))
-                self._on_its_way[copy.id] = CopyForTest.of_earlier_run(
-                    self._harbor,
-                    results,
-                    replace(copy, is_put_back=True),
-                    request,
-                    self._say,
-                    waits_long=False,
-                )
-                if listed and not self._names:
-                    return _Left(copy, _leaves(copy, "this run does not test it"), names=listed)
+        with suppress(Problem):
+            # When nobody can tell what the engine calls it, there is nothing to leave out.
+            listed = self._listed(copy, standing)
+            if self._tests(copy, listed):
+                return _Left(copy, _leaves(copy, "this may be during its test"))
+            self._on_its_way[copy.id] = undone
+            if listed and not self._names:
+                return _Left(copy, _leaves(copy, "this run does not test it"), names=listed)
         return None
+
+    def _look_at_moved(
+        self,
+        results: Results,
+        copy: StoredCopy,
+        request: Request | None,
+        requests: list[Request],
+    ) -> _Left | None:
+        """For one without an assigned tier. ModelHarbor leaves it there until someone asks for
+        something else, and the latest such request counts."""
+        loan = copy.loan
+        situation = self._harbor.situation(loan, Goal.REMOVE)
+        model = situation.model
+        since = next(
+            (
+                each
+                for each in requests
+                if each.artifact in (loan.model.artifact, model.artifact)
+                and each.id > (request.id if request else 0)
+                and not each.is_declined
+            ),
+            None,
+        )
+        if model.assigned_tier is not None:
+            results.forget_copy(copy.id)
+            return None
+        if not since and not model.is_there and not (request and request.is_open):
+            if not copy.is_put_back:
+                results.set_put_back(copy.id)
+            return self._look_at_put_back(results, copy, model, request)
+        if since and since.is_pending:
+            waits = f"ModelHarbor waits for your approval to move it to {since.tier}"
+            return _Left(copy, (_is_on(copy, model, request), waits))
+        if since and since.tier == loan.goes_back_to and (since.is_open or not model.is_there):
+            if not copy.is_put_back:
+                results.set_put_back(copy.id)
+            return self._look_at_put_back(results, copy, model, request, since)
+        if since:
+            # Whatever is there now, someone has asked for it, or ModelHarbor has copied it again.
+            results.forget_copy(copy.id)
+            return None
+
+        copy = replace(copy, is_put_back=False)
+        lines = [_is_on(copy, model, request)]
+        if model.is_replaced and not model.can_be_moved:
+            lines.append(
+                "ModelHarbor has replaced it by a newer revision since, and moves only that one. "
+                f"Move that to {loan.goes_back_to} there if it gets to {loan.tier}"
+            )
+            return _Left(copy, tuple(lines))
+        lines.append("It has no assigned tier, so ModelHarbor may leave it there")
+        for each in loan.model.brings:
+            standing = situation.along[each.artifact]
+            if standing.is_there and standing.assigned_tier in (None, loan.tier):
+                lines.append(
+                    f"{each.name}, {wording.size(each.bytes)}, came along with it and stays on "
+                    f"{loan.tier}"
+                )
+        if not request or request.is_declined:
+            lines.append(f"Say no if you want it on {loan.tier}")
+        does = f"Move {loan.model.alias} back to {loan.goes_back_to}"
+        return self._ask_about(copy, model, request, lines, does)
 
     def _requests(self) -> list[Request]:
         if self._no_answer:
@@ -245,6 +325,18 @@ class Leftovers:
             )
         if not request:
             lines.append(f"Say no if you have assigned it to {loan.tier} yourself")
+        does = f"Assign {loan.model.alias} to {before} again"
+        return self._ask_about(copy, standing, request, lines, does)
+
+    def _ask_about(
+        self,
+        copy: StoredCopy,
+        standing: Standing,
+        request: Request | None,
+        lines: list[str],
+        does: str,
+    ) -> _Left:
+        """`does` is what ModelKnots offers to do."""
         listed: tuple[str, ...] = ()
         is_for_later = True
         try:
@@ -261,7 +353,7 @@ class Leftovers:
         return _Left(
             copy,
             tuple(lines),
-            f"Assign {loan.model.alias} to {before} again{' after this run' * is_for_later}?",
+            f"{does}{' after this run' * is_for_later}?",
             request,
             is_for_later,
             listed,
@@ -330,19 +422,44 @@ def _is_assigned(copy: StoredCopy, *, is_certain: bool) -> str:
     )
 
 
-def _waits(copy: StoredCopy) -> tuple[str, ...]:
+def _is_on(copy: StoredCopy, standing: Standing, request: Request | None) -> str:
+    """For one without an assigned tier."""
+    if standing.has_copy:
+        said = f"{_what(copy)}, is on {copy.loan.tier}"
+    else:
+        said = f"{_what(copy)}, is about to be copied to {copy.loan.tier}"
+    if request and not request.is_declined:
+        return (
+            f"{said}. Run {copy.run} had it moved there for a test {_when(copy)} and did not undo "
+            "that"
+        )
     return (
-        f"{_what(copy)}: run {copy.run} asked ModelHarbor to assign it to {copy.loan.tier} for a "
-        f"test {_when(copy)}, and that still waits for your approval",
-        f"Its assigned tier was {copy.loan.tier_before} then",
+        f"{said}. Run {copy.run} asked ModelHarbor to move it there for a test {_when(copy)}, but "
+        "nobody can tell whether it is there because of that"
+    )
+
+
+def _waits(copy: StoredCopy) -> tuple[str, ...]:
+    loan = copy.loan
+    does = "assign" if loan.is_assigned else "move"
+    return (
+        f"{_what(copy)}: run {copy.run} asked ModelHarbor to {does} it to {loan.tier} for a test "
+        f"{_when(copy)}, and that still waits for your approval",
+        f"Its assigned tier was {loan.tier_before} then" if loan.is_assigned
+        else "It had no assigned tier then",
     )
 
 
 def _could_not_be_taken_off(copy: StoredCopy, why: str) -> tuple[str, ...]:
+    loan = copy.loan
+    done = (
+        f"Its assigned tier is {loan.tier_before} again" if loan.is_assigned
+        else f"ModelHarbor was asked to move it back to {loan.goes_back_to}"
+    )
     return (
-        f"{_what(copy)}, is still on {copy.loan.tier}, for a test of run {copy.run} {_when(copy)}",
-        f"Its assigned tier is {copy.loan.tier_before} again, but ModelHarbor could not take it "
-        f"off: {why}. Have it retry that job there",
+        f"{_what(copy)}, is still on {loan.tier}, for a test of run {copy.run} {_when(copy)}",
+        f"{done}, but {'ModelHarbor' if loan.is_assigned else 'it'} could not take it off: {why}. "
+        "Have it retry that job there",
     )
 
 
@@ -353,9 +470,17 @@ def _leaves(copy: StoredCopy, so: str) -> tuple[str, ...]:
 
 
 def _nobody_knows(copy: StoredCopy, problem: Problem) -> tuple[str, ...]:
+    nothing = f"Nothing can be done about it now: {problem}"
+    if not copy.loan.is_assigned:
+        return (
+            f"{_what(copy)}, may still be on {copy.loan.tier}. Run {copy.run} was to have it moved "
+            f"there for a test {_when(copy)}",
+            "It has no assigned tier, so ModelHarbor may leave it there",
+            nothing,
+        )
     return (
         f"{_what(copy)}, may still be assigned to {copy.loan.tier}. Run {copy.run} was to have it "
         f"assigned there for a test {_when(copy)}",
         f"Before that its assigned tier was {copy.loan.tier_before}",
-        f"Nothing can be done about it now: {problem}",
+        nothing,
     )

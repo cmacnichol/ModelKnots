@@ -39,8 +39,11 @@ class Artifact:
     """The labels of what is copied along, such as its draft model."""
     removed: str | None = None
     assigned: str | None = None
-    """The tier it is assigned to. None when ModelHarbor places it by itself."""
+    """The tier it is assigned to. None when ModelHarbor places it by itself. What another model
+    needs follows that one instead."""
     superseded_by: str | None = None
+    is_wanted: bool = False
+    """Used often enough of late for ModelHarbor to want it on the serving tier."""
     used_by: tuple[str, str] | None = None
     """What keeps it in use, as its kind and name, such as a workload of a front door."""
     presets: tuple[str, ...] = ()
@@ -55,7 +58,7 @@ class Artifact:
     def label(self) -> str:
         return f"{self.alias}@{(self.revision or '?')[:8]}" if self.superseded else self.alias
 
-    def listed(self) -> dict[str, Any]:
+    def listed(self, assigned: str | None) -> dict[str, Any]:
         types = dict.fromkeys(("llama-server", "omlx", "splash", "lm-studio"), "unknown")
         return {
             "id": self.id,
@@ -72,7 +75,7 @@ class Artifact:
             "model_type": self.model_type,
             "dependencies": self.needs,
             "removed": self.removed,
-            "assigned_tier": self.assigned,
+            "assigned_tier": assigned,
             "superseded_by": self.superseded_by,
             "in_use": (
                 [{"kind": self.used_by[0], "name": self.used_by[1]}] if self.used_by else []
@@ -134,10 +137,16 @@ class Move:
     state: str = "pending"
     detail: str | None = None
     assign: bool = True
-    """Off for a one-time move. A front door can ask for one of an assigned model too, to that tier,
-    and gets the model's draft with it."""
+    """Off for one that happens once, and is over when the copies are in place. A front door can ask
+    for one of an assigned model too, to that tier, and gets the model's draft with it."""
+    remove_hotter: bool = False
+
+    @property
+    def is_open(self) -> bool:
+        return self.state in ("pending", "approved")
 
     def listed(self) -> dict[str, Any]:
+        """The real one also says how far the jobs of an approved one are."""
         waits = "waits for the user's approval"
         return {
             "id": self.id,
@@ -146,14 +155,24 @@ class Move:
             "tier": self.tier,
             "source": "api",
             "assign": self.assign,
-            "remove_hotter": False,
+            "remove_hotter": self.remove_hotter,
             "state": self.state,
             "note": self.note,
             "detail": self.detail,
-            "phase": self.state,
+            "phase": "queued" if self.state == "approved" else self.state,
             "reason": waits if self.state == "pending" else self.detail,
             "progress": None,
         }
+
+
+@dataclass(frozen=True)
+class Action:
+    """What it wants to happen on the serving tier, and the rule that says so."""
+
+    op: str
+    artifact: Artifact
+    rule: str
+    reason: str
 
 
 @dataclass
@@ -174,6 +193,8 @@ class Job:
     started: datetime | None = None
     """When an agent first did. It stays when the job is released or tried again."""
     finished: datetime | None = None
+    rule: str = "pinned"
+    reason: str = "pinned artifact not on the hot tier"
 
     def listed(self, steps: int) -> dict[str, Any]:
         total = self.artifact.bytes or 0
@@ -185,8 +206,8 @@ class Job:
             "tier": self.tier,
             "source_tier": self.source,
             "state": self.state,
-            "rule": "pinned" if self.op == "copy" else "policy",
-            "reason": f"assigned to {self.artifact.assigned}",
+            "rule": self.rule,
+            "reason": self.reason,
             "detail": self.detail,
             "bytes_total": total,
             "bytes_done": total * self.done // steps,
@@ -221,6 +242,12 @@ class FakeModelHarbor:
     """Its admin token. Everything but reading needs it."""
     mode: str = "auto"
     """What it does with a request: `auto`, `propose` for one the user has to approve, or `off`."""
+    demand: str = "propose"
+    """Whether it copies a model that `is_wanted` by itself: `auto`, `propose` or `off`."""
+    pressure: str = "propose"
+    """Whether it takes other models off to make room for one: only with `auto`."""
+    idle: list[Artifact] = field(default_factory=list)
+    """What it takes off the serving tier because nobody has used it for long."""
     moves: list[Move] = field(default_factory=list)
     jobs: list[Job] = field(default_factory=list)
     steps: int = 3
@@ -229,9 +256,6 @@ class FakeModelHarbor:
     """Why it does not begin to `copy` or `remove`, or to `remove glm-5` for one model only."""
     fails: dict[str, str] = field(default_factory=dict)
     """Why the job for that fails."""
-    makes_room: bool = False
-    """The user has set its `pressure` rule to automatic. Then a copy that does not fit pushes
-    models without an assigned tier off the serving tier, also when it comes from an assignment."""
     no_agent: str | None = None
     holds: str | None = None
     """Why it does not hand out a job that it has queued."""
@@ -324,7 +348,9 @@ class FakeModelHarbor:
                 ("GET", f"/api/moves/{move.id}"): move.listed() for move in self.moves
             },
             ("GET", "/api/moves"): [move.listed() for move in reversed(self.moves[-latest:])],
-            ("GET", "/api/catalog/artifacts"): [each.listed() for each in self.artifacts],
+            ("GET", "/api/catalog/artifacts"): [
+                each.listed(self.tier_of(each)) for each in self.artifacts
+            ],
             ("GET", "/api/tiers"): [
                 {"id": number, "name": name, "level": number, "role": role} | self._space(name)
                 for number, (name, role) in enumerate(self.roles.items(), 1)
@@ -362,9 +388,9 @@ class FakeModelHarbor:
             return self._ask(sent)
         for move in self.moves:
             if path == f"/api/moves/{move.id}/cancel":
-                if move.state != "pending":
+                if not move.is_open:
                     return 409, {"detail": f"a {move.state} request cannot be cancelled"}
-                move.state, move.detail = "cancelled", "cancelled by the user"
+                self.end(move, "cancelled by the user", "its move request was cancelled")
                 return 200, move.listed()
         return 404, {"detail": "Not Found"}
 
@@ -375,87 +401,201 @@ class FakeModelHarbor:
         [artifact] = [each for each in self.artifacts if each.id == sent["artifact"]]
         if artifact.superseded:
             return 409, {"detail": f"{artifact.label} is superseded by a newer revision"}
-        if artifact.assigned == sent["tier"]:
-            return 409, {"detail": f"{artifact.alias} is already assigned to {sent['tier']}"}
-        assert sent["assign"] is True and sent["tier"] in self.roles
-        for other in self.moves:
-            if other.artifact is artifact and other.state == "pending":
-                other.state, other.detail = "cancelled", "replaced by a newer request"
-        move = Move(len(self.moves) + 1, artifact, sent["tier"], sent.get("note"))
+        if users := ", ".join(sorted(each.label for each in self._users(artifact))):
+            return 409, {"detail": f"{artifact.alias} is a dependency and follows {users}: ask to "
+                                   "move the model that uses it"}
+        tier, assign = sent["tier"], sent["assign"]
+        assert tier in self.roles and isinstance(assign, bool)
+        levels = list(self.roles)
+        is_hotter_too = any(levels.index(each) < levels.index(tier) for each in artifact.copies)
+        if assign and artifact.assigned == tier:
+            return 409, {"detail": f"{artifact.alias} is already assigned to {tier}"}
+        if not assign:
+            if self.roles[tier] == "archive":
+                return 422, {"detail": "moving to the archive tier retires the artifact: "
+                                       "ask for an assignment (assign) instead"}
+            if artifact.assigned:
+                return 409, {"detail": f"{artifact.alias} is assigned to {artifact.assigned}; a "
+                                       "one-time move would be undone. Ask for an assignment "
+                                       "(assign) instead"}
+            if not is_hotter_too and not self._missing(artifact, tier):
+                return 409, {"detail": f"{artifact.alias} is already on {tier}"}
+        move = Move(len(self.moves) + 1, artifact, tier, sent.get("note"), assign=assign,
+                    remove_hotter=is_hotter_too and not assign)
         self.moves.append(move)
         if self.mode == "auto":
             self.approve(move)
+        else:
+            self._replace(move, ("pending",))
         return 201, move.listed()
 
     def approve(self, move: Move) -> None:
-        move.artifact.assigned = move.tier
-        move.state, move.detail = "done", f"assigned to {move.tier}"
-        self.log.append(f"assign {move.artifact.alias} to {move.tier}")
+        self._replace(move, ("pending", "approved"))
+        if move.assign:
+            move.artifact.assigned = move.tier
+            move.state, move.detail = "done", f"assigned to {move.tier}"
+            self.log.append(f"assign {move.artifact.alias} to {move.tier}")
+        else:
+            move.state = "approved"
+            self.log.append(f"move {move.artifact.alias} to {move.tier}")
 
-    def update(self, artifact: Artifact) -> Artifact:
-        """A newer revision takes its place, with the same assignment."""
+    def _replace(self, move: Move, states: tuple[str, ...]) -> None:
+        for old in self.moves:
+            if old is not move and old.artifact is move.artifact and old.state in states:
+                self.end(old, "replaced by a newer request",
+                         "its move request was replaced by a newer request", move)
+
+    def end(self, move: Move, why: str, of_its_jobs: str, instead: Move | None = None) -> None:
+        """What it has queued for it goes too, unless the one that takes its place needs that. A
+        running job goes on, and so does one that another rule had wanted already."""
+        was_approved, move.state, move.detail = move.state == "approved", "cancelled", why
+        still = self._closure(move.artifact) if instead and instead.tier == move.tier else []
+        for job in self.jobs if was_approved else ():
+            is_its = job.artifact in self._closure(move.artifact) and job.rule == "request"
+            if is_its and job.state == "queued" and job.artifact not in still:
+                job.state, job.detail = "cancelled", of_its_jobs
+
+    def _settle(self) -> None:
+        """Ends the approved moves that are done, or not possible any more."""
+        for move in self.moves:
+            artifact = move.artifact
+            if move.state != "approved":
+                continue
+            if artifact.superseded or artifact.assigned or artifact not in self.artifacts:
+                move.state = "cancelled"
+                move.detail = "the artifact was superseded, assigned or removed since"
+            elif not self._missing(artifact, move.tier) and not (
+                move.remove_hotter and self.serving in artifact.copies
+            ):
+                move.state, move.detail = "done", f"on {move.tier}"
+
+    def _users(self, artifact: Artifact) -> list[Artifact]:
+        """The models that need it."""
+        return [
+            each for each in self.artifacts
+            if artifact.label in each.needs and not each.superseded and each is not artifact
+        ]
+
+    def _closure(self, artifact: Artifact) -> list[Artifact]:
+        """It and all that has to be there with it, which comes first."""
+        found = [artifact]
+        for each in found:
+            found += [one for one in self.artifacts if one.label in each.needs and one not in found]
+        return found[::-1]
+
+    def _missing(self, artifact: Artifact, tier: str) -> list[Artifact]:
+        wanted = self._closure(artifact) if tier == self.serving else [artifact]
+        return [each for each in wanted if each.copies.get(tier) != "verified"]
+
+    def tier_of(self, artifact: Artifact) -> str | None:
+        """The one it is assigned to. What others need has the hottest of theirs, and one that
+        ModelHarbor places by itself is hotter than all but the serving tier."""
+        users, seen = self._users(artifact), [artifact]
+        if not users:
+            return artifact.assigned
+        for user in users:
+            seen.append(user)
+            users += [each for each in self._users(user) if each not in (*users, *seen)]
+        tiers = [each.assigned for each in users if not self._users(each)]
+        ranks = [self.serving, None, *(tier for tier in self.roles if tier != self.serving)]
+        return min(tiers, key=ranks.index, default=None)
+
+    def update(self, artifact: Artifact, *, on_serving: bool = False) -> Artifact:
+        """A newer revision takes its place, with the same assignment, and on the serving tier only
+        if this says so."""
         newer = replace(artifact, id=max(each.id for each in self.artifacts) + 1,
                         revision="fedcba9876543210" * 2 + "fedcba98", copies={NAS: "verified"})
         self.artifacts.append(newer)
         artifact.superseded, artifact.superseded_by = True, newer.label
+        if on_serving:
+            newer.copies[self.serving] = artifact.copies.pop(self.serving)
         return newer
-
-    def _lacks_room(self, artifact: Artifact) -> bool:
-        """For a copy to the serving tier. What is still being removed takes up its space."""
-        if self.budget is None or self.serving in artifact.copies:
-            return False
-        used = self._space(self.serving)["used_bytes"]
-        return used + (artifact.bytes or 0) > int(self.budget * self.high_water)
 
     def now(self) -> datetime:
         since = timedelta(seconds=time.perf_counter() - _BEGAN)
         return datetime(2026, 12, 25, tzinfo=UTC) + since + self.clock_is_off
 
-    def _wanted(self) -> Iterator[tuple[str, Artifact]]:
-        needed = {
-            label
-            for artifact in self.artifacts
-            if artifact.assigned == self.serving and not artifact.superseded
-            for label in artifact.needs
-        }
-        lacking = [
-            each for each in self.artifacts
-            if each.assigned == self.serving and not each.superseded and self._lacks_room(each)
-        ]
-        # What a model needs travels first.
-        for artifact in sorted(self.artifacts, key=lambda each: each.label not in needed):
-            is_needed = artifact.label in needed
-            if lacking and self.makes_room and artifact.assigned is None and not is_needed:
-                if self.serving in artifact.copies:
-                    yield "remove", artifact
-                continue
-            on_serving = artifact.copies.get(self.serving)
-            if artifact.superseded or (artifact.assigned is None and not is_needed):
-                continue
-            if artifact.assigned == self.serving or is_needed:
-                if on_serving != "verified":
-                    yield "copy", artifact
-            elif on_serving and artifact.copies.get(artifact.assigned) == "verified":
-                yield "remove", artifact
+    def _wanted(self) -> list[Action]:
+        """What its rules and the approved moves come to. Of two for the same the first counts."""
+        found: dict[tuple[str, int], Action] = {}
 
-    def _blocked(self, op: str, artifact: Artifact) -> str | None:
+        def want(op: str, artifact: Artifact, rule: str, reason: str) -> None:
+            found.setdefault((op, artifact.id), Action(op, artifact, rule, reason))
+
+        current = [each for each in self.artifacts if not each.superseded]
+        for artifact in current:
+            state, tier = artifact.copies.get(self.serving), self.tier_of(artifact)
+            if tier == self.serving:
+                for each in self._missing(artifact, tier):
+                    want("copy", each, "pinned", "pinned artifact not on the hot tier")
+            elif tier and state and artifact.copies.get(tier) == "verified":
+                want("remove", artifact, "policy", "policy is nas-only")
+        for move in self.moves:
+            artifact = move.artifact
+            if move.state != "approved" or artifact.superseded or artifact.assigned:
+                continue
+            if move.tier == self.serving:
+                for each in self._missing(artifact, move.tier):
+                    why = "move requested by api"
+                    if each is not artifact:
+                        why = f"dependency of {artifact.alias}"
+                    want("copy", each, "request", why)
+            elif move.remove_hotter and self.serving in artifact.copies:
+                want("remove", artifact, "request", "move requested by api")
+        for artifact in current:
+            state = artifact.copies.get(self.serving)
+            stays = state == "verified" and ("remove", artifact.id) not in found
+            is_automatic = not self.tier_of(artifact)
+            if artifact.is_wanted and is_automatic and self.demand != "off" and not stays:
+                want("copy", artifact, "demand", "requested")
+            if artifact in self.idle and state == "verified":
+                want("remove", artifact, "idle", "not used for 14 days")
+        for action in [each for each in found.values() if each.op == "copy"]:
+            for each in self._to_make_room_for(action.artifact) or ():
+                want("remove", each, "pressure",
+                     f"make room on {self.serving} for {action.artifact.alias}")
+        return list(found.values())
+
+    def _to_make_room_for(self, artifact: Artifact) -> list[Artifact] | None:
+        """What it takes off for that. None when there will not be enough room."""
+        if self.budget is None or artifact.copies.get(self.serving):
+            return []
+        on_its_way = [
+            job.artifact for job in self.jobs
+            if job.op == "copy" and job.state == "queued" and job.artifact is not artifact
+        ]
+        there = [each for each in self.artifacts if self.serving in each.copies]
+        used = sum(each.bytes or 0 for each in [*there, *on_its_way])
+        over = used + (artifact.bytes or 0) - int(self.budget * self.high_water)
+        chosen = []
+        for each in there:
+            can_go = each.copies.get(NAS) == "verified" and not self.tier_of(each)
+            if over > 0 and self.pressure == "auto" and can_go and each not in on_its_way:
+                chosen.append(each)
+                over -= each.bytes or 0
+        return chosen if over <= 0 else None
+
+    def _blocked(self, action: Action) -> str | None:
+        op, artifact = action.op, action.artifact
         if reason := self.blocks.get(f"{op} {artifact.alias}") or self.blocks.get(op):
             return reason
-        if op == "copy" and self._lacks_room(artifact):
+        if op == "copy" and self._to_make_room_for(artifact) is None:
             return (
                 f"not enough room on {self.serving} below the high-water mark; a promotion removes "
                 "other models to make room only while the pressure rule is automatic and its time "
                 "window is open"
             )
+        if op == "remove" and artifact.copies.get(self.serving) == "transferring":
+            return "a copy is transferring"
         models = self.omlx.models if self.omlx and op == "remove" else []
         is_loaded = any(model.id == artifact.name and model.loaded for model in models)
         return "in use" if is_loaded else None
 
     def _waiting(self) -> list[dict[str, Any]]:
         return [
-            {"op": op, "artifact": artifact.label, "tier": self.serving, "reason": reason}
-            for op, artifact in self._wanted()
-            if (reason := self._blocked(op, artifact))
+            {"op": each.op, "artifact": each.artifact.label, "tier": self.serving, "reason": reason}
+            for each in self._wanted()
+            if (reason := self._blocked(each))
         ]
 
     def _all_jobs(self) -> list[Job]:
@@ -463,37 +603,48 @@ class FakeModelHarbor:
             return self.jobs
         other = Artifact(99, "another", "someone/another", None, bytes=1_000)
         done = self.steps - self.others_first
-        return [Job(99, "copy", other, NAS, "running", done), *self.jobs]
+        return [Job(0, "copy", other, NAS, "running", done), *self.jobs]
 
     def _work(self) -> None:
         """One pass. A running job goes on whether or not it is still wanted, as in the real one."""
-        wanted = list(self._wanted())
+        for job in self.jobs:
+            if job.state == "running" and not self.stuck:
+                self._go_on(job)
         self.others_first = max(self.others_first - 1, 0)
         if self.others_first and self.is_busy_itself:
             return
+        self._settle()
+        wanted = {(each.op, each.artifact.id): each for each in self._wanted()}
+        running = sum(job.state == "running" for job in self.jobs)
         for job in self.jobs:
-            if job.state == "proposed" and (job.op, job.artifact) in wanted:
-                job.state = "queued"  # The assignment approves what a rule had proposed.
-            elif job.state == "queued" and (job.op, job.artifact) not in wanted:
+            action = wanted.get((job.op, job.artifact.id))
+            if job.state in ("queued", "proposed") and not action:
                 job.state, job.detail = "cancelled", "no longer needed, or blocked by a guard"
                 job.finished = self.now()
+            elif job.state == "proposed" and action and self._decide(action) == "queued":
+                job.state = "queued"  # It keeps the rule that it was proposed for.
             elif job.state == "queued":
                 job.waits_for, job.detail = self.no_agent, self.holds or self._makes_room_for(job)
-                running = sum(other.state == "running" for other in self.jobs)
                 is_held = job.waits_for or job.detail or self.others_first
                 if not is_held and running < self.agents:
+                    running += 1
                     self._begin(job)
-            elif job.state == "running" and not self.stuck:
-                self._go_on(job)
-        for op, artifact in list(self._wanted()):
-            before = [job for job in self.jobs if job.artifact is artifact]
+        for action in wanted.values():
+            before = [job for job in self.jobs if job.artifact is action.artifact]
             is_running = any(job.state == "running" for job in before)
-            last = [job.state for job in before if job.op == op][-1:]
+            last = [job.state for job in before if job.op == action.op][-1:]
             # The user has a failed one tried again, nobody else.
-            if not (is_running or last in (["queued"], ["failed"]) or self._blocked(op, artifact)):
-                source = self._source(artifact) if op == "copy" else None
-                number = len(self.jobs) + 1
-                self.jobs.append(Job(number, op, artifact, self.serving, source=source))
+            is_there = is_running or last in (["queued"], ["proposed"], ["failed"])
+            if not is_there and not self._blocked(action):
+                source = self._source(action.artifact) if action.op == "copy" else None
+                self.jobs.append(Job(
+                    len(self.jobs) + 1, action.op, action.artifact, self.serving,
+                    self._decide(action), source=source, rule=action.rule, reason=action.reason,
+                ))
+
+    def _decide(self, action: Action) -> str:
+        """The state of a new job for it."""
+        return "proposed" if action.rule == "demand" and self.demand == "propose" else "queued"
 
     def _source(self, artifact: Artifact) -> str | None:
         colder = [tier for tier in self.roles if tier != self.serving]
@@ -502,13 +653,14 @@ class FakeModelHarbor:
         )
 
     def _makes_room_for(self, job: Job) -> str | None:
-        """A copy waits for every removal on its tier, whether or not it needs that room."""
+        """A copy waits for every removal on its tier, whether or not it needs that room. It also
+        waits for one that has not begun because of a guard, when it needs that room."""
         is_removing = any(
             other.op == "remove" and other.artifact is not job.artifact
             and other.state in ("queued", "running")
             for other in self.jobs
         )
-        waits = job.op == "copy" and is_removing
+        waits = job.op == "copy" and (is_removing or self._to_make_room_for(job.artifact))
         return f"waiting: making room on {job.tier}" if waits else None
 
     def _begin(self, job: Job) -> None:
@@ -563,7 +715,8 @@ class FakeModelHarbor:
         for artifact in self.artifacts:
             if artifact in there and artifact.name not in listed and self.lists_new:
                 presets = dict.fromkeys(artifact.presets, True)
-                omlx.models.append(OmlxModel(artifact.name, profiles=presets))
+                is_helper = artifact.role == "draft"
+                omlx.models.append(OmlxModel(artifact.name, profiles=presets, helper=is_helper))
                 engine.models.append((artifact.name, artifact.id))
             if artifact.name in listed and artifact.name not in [each.name for each in there]:
                 omlx.models = [model for model in omlx.models if model.id != artifact.name]

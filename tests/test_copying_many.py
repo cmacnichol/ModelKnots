@@ -233,6 +233,168 @@ def test_the_question_stays_as_it_was_for_one_model(run_of, names):
     ]
 
 
+@pytest.fixture
+def automatic(glm, kimi):
+    """Neither has an assigned tier. ModelHarbor moves them to the SSD once, and back again."""
+    glm.assigned = kimi.assigned = None
+    kimi.copies = {NAS: "verified"}
+
+
+@pytest.fixture
+def draft(harbor, glm):
+    """What `glm-5` needs."""
+    draft = Artifact(
+        10, "glm-5-draft", "someone/GLM-5-draft-4bit", "1" * 40, role="draft", bytes=2 * GB,
+        copies={NAS: "verified"},
+    )
+    harbor.artifacts.append(draft)
+    glm.needs = ["glm-5-draft"]
+    return draft
+
+
+def test_the_question_for_models_without_an_assigned_tier(run_of, automatic, draft):
+    result = run_of("glm-5", "kimi-k3", answer="n")
+
+    assert [" ".join(line.split()) for line in result.under("Copies")] == [
+        "2 models to ssd, one at a time. It has room for 433.0 GB",
+        "glm-5 17.0 GB from nas no assigned tier, back to nas",
+        "kimi-k3 17.0 GB from nas no assigned tier, back to nas",
+        "glm-5-draft, 2.0 GB, comes along with glm-5 and stays on ssd afterwards",
+        "For its tests, each is moved to ssd once. Afterwards it is moved back, still without an "
+        "assigned tier, before the next one is copied",
+    ]
+
+
+def test_the_question_when_only_some_have_an_assigned_tier(run_of, automatic, draft, glm):
+    glm.assigned = NAS
+
+    result = run_of("glm-5", "kimi-k3", answer="n")
+
+    assert [" ".join(line.split()) for line in result.under("Copies")[1:]] == [
+        "glm-5 17.0 GB from nas assigned to nas",
+        "kimi-k3 17.0 GB from nas no assigned tier, back to nas",
+        "glm-5-draft, 2.0 GB, comes along with glm-5 and is taken off ssd with it",
+        "For the time of its tests, one with an assigned tier is assigned to ssd in ModelHarbor. "
+        "Afterwards it gets its own tier back, and ModelHarbor takes it off ssd",
+        "One without an assigned tier is moved to ssd once, for its tests. Afterwards it is moved "
+        "back, still without an assigned tier",
+        "Each is gone from ssd before the next one is copied",
+    ]
+
+
+# Models without an assigned tier
+
+
+def test_each_is_moved_back_before_the_next_is_copied(
+    run_of, automatic, moves, omlx, glm, kimi, stored
+):
+    result = run_of("glm-5", "glm-5:fast", "kimi-k3", "glm-5:slow")
+
+    assert result.code == 0, result.out
+    assert [chat["model"] for chat in omlx.chats[::4]] == [
+        GLM, f"{GLM}:fast", KIMI, f"{GLM}:slow"
+    ]
+    # Its own move back does not count as what someone else has asked for.
+    assert moves() == GLM_MOVES + [(9, SSD), (9, NAS)] + GLM_MOVES
+    assert glm.copies == kimi.copies == {NAS: "verified"}
+    assert glm.assigned is None and kimi.assigned is None and notes(result) == []
+    assert stored("SELECT test_id FROM copy ORDER BY id") == [(1,), (3,), (4,)]
+
+
+def test_a_draft_model_that_stays_is_copied_and_named_only_once(
+    run_of, automatic, draft, stored, run
+):
+    result = run_of("glm-5", "kimi-k3", "glm-5:fast")
+
+    assert result.code == 0, result.out
+    assert notes(result) == [
+        "note: glm-5-draft, 2.0 GB, stays on ssd. It came along with glm-5, and ModelHarbor places "
+        "it by itself"
+    ]
+    assert stored("SELECT copy_id, alias, source_tier FROM copied ORDER BY id") == [
+        (1, "glm-5", NAS), (1, "glm-5-draft", NAS), (2, "kimi-k3", NAS), (3, "glm-5", NAS)
+    ]
+    assert "2.0 GB, from nas (ready tier)" in run("show").out
+
+
+def test_one_that_modelharbor_took_off_since_is_not_waited_for(
+    run_of, automatic, harbor, glm, omlx, when_it_says
+):
+    """It may take off whatever has no assigned tier, and nobody has it copied again."""
+    when_it_says("Test 2", lambda: glm.copies.pop(SSD))
+
+    result = run_of("glm-5", "glm-5:fast", "glm-5:slow", "kimi-k3")
+
+    assert skipped(result) == ["ModelHarbor took glm-5 off ssd since it was copied"] * 2
+    assert loads(omlx) == [GLM, KIMI] and notes(result) == []
+
+
+def test_a_move_that_was_refused_is_asked_for_again(run_of, automatic, harbor, moves, glm):
+    harbor.mode = "off"
+    answer = harbor._ask
+
+    def refuse_once(sent):
+        refused = answer(sent)
+        harbor.mode = "auto"
+        return refused
+
+    harbor._ask = refuse_once
+
+    result = run_of("glm-5", "glm-5:fast")
+
+    assert len(skipped(result)) == 1 and "turned off in Settings" in skipped(result)[0]
+    assert moves() == [(8, SSD), *GLM_MOVES] and glm.copies == {NAS: "verified"}
+    assert notes(result) == []
+
+
+def test_a_move_back_that_the_user_approves_later_is_noticed(
+    run_of, automatic, harbor, impatient, omlx, glm, moves, when_it_says, stored, monkeypatch
+):
+    def look(path):
+        harbor.mode = "propose" if glm.copies.get(SSD) else "auto"
+
+    harbor.on_request = look
+
+    def approve():
+        monkeypatch.setattr(copying, "WAIT_S", 5)
+        harbor.approve(harbor.moves[-1])
+
+    when_it_says("Test 2", approve)
+
+    result = run_of("glm-5", QWEN)
+
+    assert result.code == 0, result.out
+    assert moves() == GLM_MOVES and glm.copies == {NAS: "verified"}
+    log = [line.split(" with ")[0] for line in omlx.log]
+    assert log.index("remove glm-5") < log.index(f"load {QWEN}")
+    assert notes(result) == []
+    assert stored("SELECT count(*) FROM copy WHERE put_back IS NULL OR taken_off IS NULL") == [(0,)]
+
+
+@pytest.mark.parametrize("assigned", [NAS, None])
+def test_a_request_that_is_approved_only_after_its_test_is_waited_for_and_named(
+    run_of, harbor, impatient, omlx, glm, when_it_says, assigned
+):
+    """It could not be withdrawn, and then the user approved it."""
+    glm.assigned = assigned
+    harbor.mode = "propose"
+    when_it_says("back to nas", lambda: setattr(harbor, "token", "another"))
+    when_it_says("Test 2", lambda: harbor.approve(harbor.moves[0]))
+
+    result = run_of("glm-5", QWEN)
+
+    assert "3 valid" in result.out and glm.copies[SSD] == "verified"
+    log = [line.split(" with ")[0] for line in omlx.log]
+    assert log.index("copy glm-5") < log.index(f"load {QWEN}")
+    still = (
+        "is still assigned to ssd. Assign it to nas in ModelHarbor again" if assigned
+        else "may still be on ssd. Move it to nas in ModelHarbor if it is"
+    )
+    assert notes(result) == [
+        f"note: glm-5 {still}: its request was approved only after the test"
+    ]
+
+
 # Models that cannot be copied
 
 
@@ -278,8 +440,8 @@ def test_with_only_such_models_there_is_nothing_to_test(run_of, harbor, glm, kim
 
     assert result.code == 1
     assert result.err == (
-        "error: ModelHarbor cannot copy kimi-k3 for a test: it has no assigned tier, and "
-        "ModelKnots cannot copy such a model yet\n"
+        "error: ModelHarbor cannot copy kimi-k3 for a test: it has no assigned tier, and no ready "
+        "tier has a verified copy, so it could not be taken off ssd again\n"
         "       ModelHarbor cannot copy glm-5 for a test: it has 434.0 GB, and ssd has room for "
         "433.0 GB\n"
     )

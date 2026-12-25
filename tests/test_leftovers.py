@@ -79,14 +79,14 @@ def stop(start_with, glm, monkeypatch, capsys):
                 does = getattr(where, name)
                 patched.setattr(where, name, lambda *a, **k: None if killed else does(*a, **k))
 
-            def send(_, artifact, tier, note):
-                stop.sent = {"artifact": artifact, "tier": tier, "note": note, "assign": True}
+            def send(_, artifact, tier, note, *, assign):
+                stop.sent = {"artifact": artifact, "tier": tier, "note": note, "assign": assign}
                 killed.append(SENDING)
                 raise Killed
 
             patched.setattr(cli, "_say", said)
             if moment == SENDING:
-                patched.setattr(modelharbor.ModelHarbor, "assign", send)
+                patched.setattr(modelharbor.ModelHarbor, "_move", send)
             while_alive(copying.CopyForTest, "put_back")
             while_alive(copying.CopyForTest, "wait_until_taken_off")
             while_alive(measure, "_clear")
@@ -489,7 +489,10 @@ def test_without_an_answer_it_says_what_is_left_and_goes_on(stop, again, start, 
 def test_a_modelharbor_without_an_answer_is_asked_only_once(stop, again, harbor, tmp_path):
     stop(COPIED)
     with closing(sqlite3.connect(tmp_path / RESULTS)) as db:
-        named = "test_id, modelharbor, bytes, tier, tier_before, asked, request_note"
+        named = (
+            "test_id, modelharbor, bytes, tier, tier_before, asked, goes_back_to, brings, "
+            "request_note"
+        )
         db.execute(
             f"INSERT INTO copy ({named}, artifact, alias) SELECT {named}, 9, 'phi-5' FROM copy"
         )
@@ -976,8 +979,8 @@ def test_only_the_latest_of_two_copies_counts(
     with closing(sqlite3.connect(tmp_path / RESULTS)) as db:
         db.execute(
             "INSERT INTO copy (test_id, modelharbor, artifact, alias, tier, tier_before, asked, "
-            "request_note) SELECT test_id, modelharbor, artifact, alias, tier, 'archive', asked, "
-            "'the second' FROM copy"
+            "goes_back_to, brings, request_note) SELECT test_id, modelharbor, artifact, alias, "
+            "tier, 'archive', asked, 'archive', brings, 'the second' FROM copy"
         )
         db.commit()
 

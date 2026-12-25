@@ -14,7 +14,7 @@ from past import INVALID, QWEN, Past, artifact, failed, past_run, skipped
 
 from modelknots import cli, copying
 from modelknots.judging import VALID
-from modelknots.modelharbor import Copied, CopiedModel, Library, Origin
+from modelknots.modelharbor import Copied, CopiedModel, Origin
 
 GLM, ARCHIVE = "GLM-5-4bit", "archive"
 GB = 1_000_000_000
@@ -185,11 +185,13 @@ def test_an_earlier_copy_of_the_same_model_does_not_count(copy, harbor, glm, sto
 
 
 def test_a_job_that_waited_for_an_approval_before_the_run_counts(copy, harbor, glm, times):
-    """The assignment approves what a rule of ModelHarbor had only proposed."""
-    harbor.jobs.append(Job(1, "copy", glm, SSD, "proposed", source=NAS))
+    """The move approves what a rule of ModelHarbor had only proposed."""
+    glm.assigned, glm.is_wanted = None, True
+    job = Job(1, "copy", glm, SSD, "proposed", source=NAS, rule="demand")
+    harbor.jobs.append(job)
 
     assert copy().code == 0
-    assert times()[0] == pytest.approx(took(*harbor.jobs))
+    assert times()[0] == pytest.approx(took(job))
 
 
 # What cannot be told
@@ -322,14 +324,15 @@ def test_a_test_that_failed_after_the_copy_says_what_it_took(copy, run, omlx, ti
 
 
 @pytest.fixture
-def draft(harbor, glm, monkeypatch):
-    """The model needs it. A run refuses such a model until issue 20, so this lets it through."""
-    monkeypatch.setattr(Library, "_why_not", lambda self, model: None)
+def draft(harbor, glm):
+    """The model needs it."""
     needed = Artifact(
         9, "glm-5-draft", "someone/GLM-5-draft", "1" * 40, role="draft", bytes=2 * GB,
-        copies={ARCHIVE: "verified"}, assigned=ARCHIVE,
+        copies={ARCHIVE: "verified"},
     )
     harbor.roles[ARCHIVE] = "archive"
+    # Then the draft model has that tier too, and goes back to it.
+    glm.assigned, glm.copies[ARCHIVE] = ARCHIVE, "verified"
     harbor.artifacts.append(needed)
     glm.needs = ["glm-5-draft"]
     return needed
@@ -415,9 +418,9 @@ def test_without_the_time_of_the_draft_model_the_copy_has_none(copy, run, harbor
                                                "only says when it did first")
 
 
-def test_a_draft_model_that_was_there_already_is_not_named(copy, draft, stored):
+def test_a_draft_model_that_was_there_already_is_not_named(copy, harbor, draft, stored):
     draft.copies[SSD] = "verified"
-    draft.assigned = SSD
+    harbor.artifacts[0].needs = ["glm-5-draft"]  # That one is assigned to the SSD.
 
     assert copy().code == 0
     assert [name for name, *_ in models(stored)] == ["glm-5"]

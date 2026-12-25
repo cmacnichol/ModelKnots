@@ -5,7 +5,7 @@ import json
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,7 +16,15 @@ from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration
 from modelknots.judging import Sample, State, Verdict, for_median, together
 from modelknots.lock import Lock
-from modelknots.modelharbor import Artifact, Copied, CopiedModel, Copyable, Loan, Origin
+from modelknots.modelharbor import (
+    Artifact,
+    Brought,
+    Copied,
+    CopiedModel,
+    Copyable,
+    Loan,
+    Origin,
+)
 from modelknots.problems import Problem
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
@@ -100,10 +108,12 @@ CREATE TABLE copy (
     alias TEXT NOT NULL,
     bytes INTEGER,
     tier TEXT NOT NULL,
-    tier_before TEXT NOT NULL,
+    tier_before TEXT,
     asked TEXT NOT NULL,
     put_back TEXT,
     taken_off TEXT,
+    goes_back_to TEXT NOT NULL,
+    brings TEXT NOT NULL,
     request_note TEXT,
     forgotten TEXT,
     copy_s REAL,
@@ -134,16 +144,19 @@ are empty without a Berth, and `problem` in them says why nothing could be check
 that a long prompt takes besides. `note` is what the user wrote about the run. A `copy` is stored
 before ModelHarbor, at the address in `modelharbor`, is asked to make it. Until `put_back`, when its
 assigned tier needed no restoring any more, the model may still be assigned to `tier` instead of
-`tier_before`. Until `taken_off`, it may still be on `tier`. When a run ends before that, the next
-one sees to it, so both can be later than the run. It finds the request among ModelHarbor's by the
-`request_note`. Neither matters any more once the copy is `forgotten`, because the request changed
-nothing or someone else has decided about the model since. `copy_s` is what the transfer took with
-the check of the files, on ModelHarbor's clock. It is a part of the end-to-end time, and
-`unknown_reason` says why it is empty. `waited_s` is the rest of the time from `asked` until the
-engine listed the model, and no part of the end-to-end time. `copied` has each model that was
-transferred for a copy, the tested one first and then what came along, such as its draft model. Its
-`source_tier` is the one it really came from. A test that found its model copied for an earlier test
-of the run has no `copy`."""
+`tier_before`. Without a `tier_before` it had no assigned tier: ModelHarbor was asked to move it to
+`tier` once, and `put_back` is when it accepted to move it back to `goes_back_to`, or need not.
+Until `taken_off`, it may still be on `tier`. `brings` is what came along, as JSON: for each the
+`artifact`, `name` and `bytes`, and in `stays` whether ModelHarbor leaves it on `tier`. When a run
+ends before `put_back` or `taken_off`, the next one sees to it, so both can be later than the run.
+It finds the request among ModelHarbor's by the `request_note`. Neither matters any more once the
+copy is `forgotten`, because the request changed nothing or someone else has decided about the model
+since. `copy_s` is what the transfer took with the check of the files, on ModelHarbor's clock. It is
+a part of the end-to-end time, and `unknown_reason` says why it is empty. `waited_s` is the rest of
+the time from `asked` until the engine listed the model, and no part of the end-to-end time.
+`copied` has each model that was transferred for a copy, the tested one first and then what came
+along, such as its draft model. Its `source_tier` is the one it really came from. A test that found
+its model copied for an earlier test of the run has no `copy`."""
 CHANGES = {
     1: (
         "ALTER TABLE sample RENAME TO old_sample",
@@ -249,11 +262,36 @@ CHANGES = {
         """,
     ),
     9: (
-        "ALTER TABLE copy ADD COLUMN request_note TEXT",
-        "ALTER TABLE copy ADD COLUMN forgotten TEXT",
-        "ALTER TABLE copy ADD COLUMN copy_s REAL",
-        "ALTER TABLE copy ADD COLUMN waited_s REAL",
-        "ALTER TABLE copy ADD COLUMN unknown_reason TEXT",
+        "ALTER TABLE copy RENAME TO old_copy",
+        """
+        CREATE TABLE copy (
+            id INTEGER PRIMARY KEY,
+            test_id INTEGER NOT NULL REFERENCES test (id),
+            modelharbor TEXT NOT NULL,
+            artifact INTEGER NOT NULL,
+            alias TEXT NOT NULL,
+            bytes INTEGER,
+            tier TEXT NOT NULL,
+            tier_before TEXT,
+            asked TEXT NOT NULL,
+            put_back TEXT,
+            taken_off TEXT,
+            goes_back_to TEXT NOT NULL,
+            brings TEXT NOT NULL,
+            request_note TEXT,
+            forgotten TEXT,
+            copy_s REAL,
+            waited_s REAL,
+            unknown_reason TEXT
+        )
+        """,
+        """
+        INSERT INTO copy
+        SELECT id, test_id, modelharbor, artifact, alias, bytes, tier, tier_before, asked, put_back,
+            taken_off, tier_before, '[]', NULL, NULL, NULL, NULL, NULL
+        FROM old_copy
+        """,
+        "DROP TABLE old_copy",
         """
         CREATE TABLE copied (
             id INTEGER PRIMARY KEY,
@@ -528,6 +566,8 @@ class Results:
             tier_before=loan.tier_before,
             asked=_now(),
             request_note=request_note,
+            goes_back_to=loan.goes_back_to,
+            brings=json.dumps([asdict(each) for each in loan.model.brings]),
         )
 
     def set_copied(self, copy: int, copied: Copied) -> None:
@@ -800,17 +840,19 @@ def _stored_copy(row: sqlite3.Row) -> StoredCopy:
         artifact=row["artifact"],
         alias=row["alias"],
         bytes=row["bytes"],
-        source=before,
-        brings=(),
+        source=row["goes_back_to"],
+        brings=tuple(Brought(**each) for each in json.loads(row["brings"])),
         fits=None,
         assigned_tier=before,
+        goes_back_to=row["goes_back_to"],
         used_by=None,
+        asked_for=None,
     )
     return StoredCopy(
         id=row["id"],
         run=row["run_id"],
         modelharbor=row["modelharbor"],
-        loan=Loan(model, row["tier"], None, before),
+        loan=Loan(model, row["tier"], None, before, row["goes_back_to"], None),
         asked=datetime.fromisoformat(row["asked"]),
         request_note=row["request_note"],
         is_put_back=row["put_back"] is not None,

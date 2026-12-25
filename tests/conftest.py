@@ -38,7 +38,10 @@ ADDED = {
     9: {"copy": ()},
     10: {
         "copied": (),
-        "copy": ("request_note", "forgotten", "copy_s", "waited_s", "unknown_reason"),
+        "copy": (
+            "goes_back_to", "brings", "request_note", "forgotten", "copy_s", "waited_s",
+            "unknown_reason",
+        ),
     },
 }
 """The columns that came with each layout of the results file. A table without any is new itself."""

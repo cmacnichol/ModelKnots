@@ -1,6 +1,6 @@
 """What exactly the provider's models are, as ModelHarbor knows it, and what it is asked to do with
-them. What is known about its API: HANDOFF.md, "ModelHarbor". Only `assign` and `cancel` change
-anything there. Never ask it to remove an artifact: that deletes every copy."""
+them. What is known about its API: HANDOFF.md, "ModelHarbor". Only `assign`, `move_once` and
+`cancel` change anything there. Never ask it to remove an artifact: that deletes every copy."""
 
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
@@ -126,6 +126,18 @@ class Catalog:
 
 
 @dataclass(frozen=True)
+class Brought:
+    """What is copied along because a model needs it, such as its draft model."""
+
+    artifact: int
+    name: str
+    bytes: int | None
+    stays: bool
+    """Whether ModelHarbor leaves it on the serving tier when the model goes, because it places it
+    by itself. Nobody can ask for it to be taken off: it follows the models that need it."""
+
+
+@dataclass(frozen=True)
 class Copyable:
     """A model that ModelHarbor could copy to the serving tier for a test."""
 
@@ -135,14 +147,24 @@ class Copyable:
     source: str
     """The tier the copy would come from: the fastest one that has the model. ModelHarbor takes
     another one when none of its agents can copy from there."""
-    brings: tuple[tuple[str, int | None], ...]
-    """What is copied along because the model needs it, such as its draft model, with the size."""
+    brings: tuple[Brought, ...]
     fits: bool | None
     """None when a size or the room is unknown."""
     assigned_tier: str | None
     """None when ModelHarbor places it by itself."""
+    goes_back_to: str
+    """The tier for it after a test: the assigned one, or else the fastest ready tier with a
+    verified copy. A move that happens once cannot go to an archive."""
     used_by: str | None
     """What keeps it on the serving tier once it is there, even when no engine has it loaded."""
+    asked_for: str | None
+    """The tier that someone has asked to move it to, when that is not over. Another request would
+    take the place of that one."""
+
+    @property
+    def bytes_with_all(self) -> int | None:
+        sizes = [self.bytes, *(each.bytes for each in self.brings)]
+        return None if None in sizes else sum(size or 0 for size in sizes)
 
 
 @dataclass(frozen=True)
@@ -161,6 +183,8 @@ class Library:
     """Those that are not known to work with this type of engine."""
     listed: Mapping[str, str]
     """What the engine calls each model that it does list, by the alias."""
+    latest_job: int
+    """The number of ModelHarbor's last job so far."""
 
     @property
     def aliases(self) -> list[str]:
@@ -179,36 +203,50 @@ class Library:
             reason = f"not known to work with {self.engine_type}"
         else:
             reason = dict(self.others).get(alias, "it has none of that name any more")
-        if not found or not found.assigned_tier or reason:
+        if not found or reason:
             raise Problem(f"ModelHarbor cannot copy {alias} for a test: {reason}")
-        return Loan(found, self.tier, self.room, found.assigned_tier)
+        return Loan(
+            found, self.tier, self.room, found.assigned_tier, found.goes_back_to, self.latest_job
+        )
 
     def _why_not(self, model: Copyable) -> str | None:
-        yet = "and ModelKnots cannot copy such a model yet"
-        if model.assigned_tier is None:
-            return f"it has no assigned tier, {yet}"
         if model.assigned_tier == self.tier:
             return f"it is assigned to {self.tier} already, so ModelHarbor copies it by itself"
-        if model.brings:
-            return f"{', '.join(name for name, _ in model.brings)} comes along with it, {yet}"
+        if model.asked_for:
+            return (
+                f"someone has asked ModelHarbor already to move it to {model.asked_for}, and that "
+                "is not over"
+            )
         if model.used_by:
             return f"it is in use there ({model.used_by}), so its copy would stay on {self.tier}"
-        if model.fits is False and model.bytes is not None and self.room is not None:
+        needed = model.bytes_with_all
+        if model.fits is False and needed is not None and self.room is not None:
+            along = " with what comes along" if model.brings else ""
             room = f"room for {gb(self.room)}" if self.room > 0 else "no room"
-            return f"it has {gb(model.bytes)}, and {self.tier} has {room}"
+            return f"it has {gb(needed)}{along}, and {self.tier} has {room}"
         return None
 
 
 @dataclass(frozen=True)
 class Loan:
-    """A model that can be on the serving tier for the time of a test, by being assigned to it."""
+    """A model that can be on the serving tier for the time of a test: by being assigned to it, or,
+    when it has no assigned tier, by a move there that happens once."""
 
     model: Copyable
     tier: str
     """The serving tier."""
     room: int | None
-    tier_before: str
-    """The one it is assigned to otherwise."""
+    tier_before: str | None
+    """The one it is assigned to otherwise. None when ModelHarbor places it by itself. It is to stay
+    that way, so then it is never assigned."""
+    goes_back_to: str
+    """The tier to ask for afterwards. With an assigned one it is that."""
+    latest_job: int | None
+    """The number of ModelHarbor's last job before this. None when nobody knows it any more."""
+
+    @property
+    def is_assigned(self) -> bool:
+        return self.tier_before is not None
 
 
 @dataclass(frozen=True)
@@ -231,12 +269,18 @@ class Request:
         return self.state == "pending"
 
     @property
-    def is_declined(self) -> bool:
-        return self.state == "cancelled"
+    def is_open(self) -> bool:
+        """It may still have something done. An assignment that is approved is done at once, and a
+        move that happens once when all copies are in place."""
+        return self.state in ("pending", "approved")
 
     @property
     def is_done(self) -> bool:
         return self.state == "done"
+
+    @property
+    def is_declined(self) -> bool:
+        return self.state == "cancelled"
 
 
 class Goal(StrEnum):
@@ -256,6 +300,10 @@ class Standing:
     assigned_tier: str | None
     has_copy: bool
     """Whether a copy of either is on the tier, whole or not."""
+    can_be_moved: bool
+    """Whether one of the current revision is. ModelHarbor moves no older one."""
+    is_coming: bool
+    """Whether a job to copy either there is queued or running."""
     is_verified: bool
     """Whether that is a verified one of the revision asked about."""
     progress: object
@@ -268,6 +316,11 @@ class Standing:
     """What it waits for, when that takes somebody to change something."""
     failed: str | None
     """Why the job failed. Nobody but the user has it tried again."""
+
+    @property
+    def is_there(self) -> bool:
+        """Or will be. While it is being removed, it still takes up its space."""
+        return self.has_copy or self.is_coming or self.is_moving
 
 
 @dataclass(frozen=True)
@@ -315,6 +368,25 @@ class Copied:
         return replace(self, waited_s=max(elapsed_s - self.seconds, 0))
 
 
+@dataclass(frozen=True)
+class Situation:
+    """How things stand on the tier for a model and for what came along with it."""
+
+    model: Standing
+    along: Mapping[int, Standing]
+    """By the artifact."""
+    makes_room: Mapping[str, bool]
+    """What ModelHarbor takes off to make room for them, and whether it has begun to."""
+
+    @property
+    def all(self) -> tuple[Standing, ...]:
+        return self.model, *self.along.values()
+
+    @property
+    def is_moving(self) -> bool:
+        return any(each.is_moving for each in self.all)
+
+
 class ModelHarbor:
     def __init__(self, setup: ModelHarborConfig | None, provider: ProviderConfig) -> None:
         """The user may not have a ModelHarbor."""
@@ -354,10 +426,14 @@ class ModelHarbor:
         engine_type, listed = self._get(
             "/api/engines", lambda answer: _what_it_lists(self._current_engine(answer))
         )
+        requests = self.requests()
+        # Then the tiers before the jobs and the copies, so that a job that began meanwhile is not
+        # missed. At worst it counts twice.
         tiers = self._get("/api/tiers", _Tiers.read)
+        jobs = self._jobs(tiers.serving)
         return self._get(
             "/api/catalog/artifacts",
-            lambda answer: _library(engine_type, listed, tiers, answer),
+            lambda answer: _library(engine_type, listed, tiers, jobs, requests, answer),
         )
 
     def refresh_is_pending(self) -> bool:
@@ -388,13 +464,22 @@ class ModelHarbor:
     def assign(self, artifact: int, tier: str, note: str) -> Request:
         """Has it copy the model to that tier, or take it off the faster ones once it is there.
         Unless this raises a `Refused`, it may have been done."""
+        return self._move(artifact, tier, note, assign=True)
+
+    def move_once(self, artifact: int, tier: str, note: str) -> Request:
+        """The same for a model without an assigned tier, which stays without one. ModelHarbor
+        refuses it for all others, and for an archive."""
+        return self._move(artifact, tier, note, assign=False)
+
+    def _move(self, artifact: int, tier: str, note: str, *, assign: bool) -> Request:
         body = {
-            "artifact": artifact, "tier": tier, "assign": True, "source": "api", "note": note
+            "artifact": artifact, "tier": tier, "assign": assign, "source": "api", "note": note
         }
         return self._change("/api/moves", body, ok=(201,))
 
     def cancel(self, request: int) -> Request:
-        """Refused when it does not wait any more."""
+        """What is queued for it goes too, and what is running goes on. Refused when it is not open
+        any more."""
         return self._change(f"/api/moves/{request}/cancel", {}, ok=(200,))
 
     def _change(self, path: str, body: dict[str, Any], *, ok: tuple[int, ...]) -> Request:
@@ -407,7 +492,7 @@ class ModelHarbor:
     def requests(self) -> list[Request]:
         """The latest first, up to `REQUESTS` of them."""
         return self._get(
-            f"/api/moves?limit={REQUESTS}", lambda answer: [_request(each) for each in answer]
+            f"/api/moves?limit={REQUESTS}", lambda answer: [*map(_request, answer)]
         )
 
     def find_request(self, note: str) -> Request | None:
@@ -416,7 +501,7 @@ class ModelHarbor:
 
     def standing(self, artifact: int, tier: str, goal: Goal) -> Standing:
         # In this order, so that the state of the copies is the latest.
-        jobs = self._get(f"/api/jobs?limit={JOBS}", lambda answer: _Jobs.read(answer, tier))
+        jobs = self._jobs(tier)
         return self._get(
             "/api/catalog/artifacts", lambda answer: _standing(artifact, tier, goal, jobs, answer)
         )
@@ -437,6 +522,25 @@ class ModelHarbor:
         return self._get(
             f"/api/jobs?limit={JOBS}", lambda answer: _copied(loan, before, roles, answer["jobs"])
         )
+
+    def situation(self, loan: Loan, goal: Goal) -> Situation:
+        """The standing of the model and of all that came along."""
+        jobs = self._jobs(loan.tier)
+        names = [loan.model.alias, *(each.name for each in loan.model.brings)]
+        return self._get(
+            "/api/catalog/artifacts",
+            lambda answer: Situation(
+                _standing(loan.model.artifact, loan.tier, goal, jobs, answer),
+                {
+                    each.artifact: _standing(each.artifact, loan.tier, goal, jobs, answer)
+                    for each in loan.model.brings
+                },
+                jobs.making_room_for(names, after=loan.latest_job),
+            ),
+        )
+
+    def _jobs(self, tier: str) -> "_Jobs":
+        return self._get(f"/api/jobs?limit={JOBS}", lambda answer: _Jobs.read(answer, tier))
 
     def _get[T](self, path: str, read: Callable[[Any], T]) -> T:
         assert self._api
@@ -574,6 +678,8 @@ class _Tiers:
     serving: str
     colder: tuple[str, ...]
     """The fastest first."""
+    ready: tuple[str, ...]
+    """Those of them that are no archive."""
     room: int | None
 
     @staticmethod
@@ -592,6 +698,7 @@ class _Tiers:
         return _Tiers(
             serving["name"],
             tuple(tier["name"] for tier in tiers if tier is not serving),
+            tuple(tier["name"] for tier in tiers if tier["role"] == "ready"),
             min(limits, default=None),
         )
 
@@ -600,6 +707,24 @@ class _Tiers:
         copies = _copies(entry)
         return next((tier for tier in self.colder if copies.get(tier) == "verified"), None)
 
+    def way_back(self, entry: Any) -> str:
+        """Where a move that happens once can take it from the serving tier. Raises a problem when
+        that is not possible without a loss."""
+        copies = _copies(entry)
+        for tier in self.ready:
+            state = copies.get(tier, "missing")
+            if state == "verified":
+                return tier
+            if state != "missing" and any(copies.get(each) == "verified" for each in self.ready):
+                raise Problem(
+                    f"its copy on {tier} is not complete, and ModelHarbor would take that off as "
+                    "well afterwards"
+                )
+        raise Problem(
+            "it has no assigned tier, and no ready tier has a verified copy, so it could not be "
+            f"taken off {self.serving} again"
+        )
+
 
 def _copies(entry: Any) -> dict[str, str]:
     """The state of its copy on each tier that has one."""
@@ -607,13 +732,30 @@ def _copies(entry: Any) -> dict[str, str]:
 
 
 def _library(
-    engine_type: str, listed: Mapping[int | None, str], tiers: _Tiers, answer: Any
+    engine_type: str,
+    listed: Mapping[int | None, str],
+    tiers: _Tiers,
+    jobs: "_Jobs",
+    requests: Collection[Request],
+    answer: Any,
 ) -> Library:
     by_label = {entry["label"]: entry for entry in answer}
+    on_its_way = jobs.on_their_way()
+    if tiers.room is not None:
+        # The space that a copy takes counts as used only once the copy has begun.
+        begun = {entry["id"] for entry in answer if _state(entry, tiers.serving) != "missing"}
+        waiting = sum(size for number, size in on_its_way.items() if number not in begun)
+        tiers = replace(tiers, room=tiers.room - waiting)
+    entries = {entry["id"]: entry for entry in answer}
+    asked_for = {
+        each.artifact: each.tier
+        for each in requests
+        if each.is_open and not _has_been_carried_out(each, entries.get(each.artifact), tiers)
+    }
     replaceable = {
         (entry["alias"], entry["repo"])
         for entry in answer
-        if entry["superseded"] and _copies(entry).get(tiers.serving, "missing") != "missing"
+        if entry["superseded"] and _state(entry, tiers.serving) != "missing"
     }
     copyable, others, unsuited = [], [], []
     for entry in sorted(answer, key=lambda entry: entry["alias"]):
@@ -639,7 +781,9 @@ def _library(
             )
         else:
             try:
-                copyable.append(_copy(entry, tiers, by_label))
+                copyable.append(
+                    _copy(entry, tiers, by_label, on_its_way, asked_for.get(entry["id"]))
+                )
             except Problem as problem:
                 others.append((alias, str(problem)))
     return Library(
@@ -654,7 +798,16 @@ def _library(
             for entry in answer
             if entry["id"] in listed and not entry["superseded"]
         },
+        latest_job=jobs.latest,
     )
+
+
+def _has_been_carried_out(request: Request, entry: Any | None, tiers: _Tiers) -> bool:
+    """Whether ModelHarbor only has to notice that. It is so with the model of an earlier test: it
+    ends the move back a moment after it has taken the model off."""
+    if not entry or request.is_pending or request.is_assignment:
+        return False
+    return _state(entry, tiers.serving) == "missing" and tiers.source(entry) == request.tier
 
 
 def _kind(kind: str) -> str:
@@ -663,39 +816,69 @@ def _kind(kind: str) -> str:
     return names.get(kind) or f"{kind} model"
 
 
-def _copy(entry: Any, tiers: _Tiers, by_label: Mapping[str, Any]) -> Copyable:
-    """Raises a problem when ModelHarbor could not make it now."""
-    state = _copies(entry).get(tiers.serving)
-    if state == "verified":
+def _state(entry: Any, tier: str) -> str:
+    """Of its copy there."""
+    return _copies(entry).get(tier, "missing")
+
+
+def _copy(
+    entry: Any,
+    tiers: _Tiers,
+    by_label: Mapping[str, Any],
+    on_its_way: Collection[int],
+    asked_for: str | None,
+) -> Copyable:
+    """Raises a problem when ModelHarbor could not make it now, or not undo it. `on_its_way` are the
+    artifacts that it copies to the serving tier already."""
+    if _state(entry, tiers.serving) == "verified":
         raise Problem(f"on {tiers.serving}, but the engine does not list it")
-    if state == "transferring":
+    if _state(entry, tiers.serving) == "transferring" or entry["id"] in on_its_way:
         raise Problem(f"on its way to {tiers.serving}")
     source = tiers.source(entry)
     if not source:
         raise Problem("no verified copy")
+    for other in by_label.values():
+        is_current = not (other["superseded"] or other["removed"])
+        if is_current and entry["label"] in other["dependencies"] and other is not entry:
+            raise Problem(f"{other['label']} needs it, and ModelHarbor moves it only with that one")
+    assigned_tier = _text(entry["assigned_tier"])
+    goes_back_to = assigned_tier or tiers.way_back(entry)
     brings = []
     for label in _needs(entry, by_label):
         needed = by_label.get(label)
-        if needed and _copies(needed).get(tiers.serving) == "verified":
+        if needed and needed["superseded"]:
+            raise Problem(f"it needs {label}, which a newer revision has replaced")
+        if needed and needed["removed"]:
+            raise Problem(f"it needs {label}, which was removed from ModelHarbor")
+        if needed and _state(needed, tiers.serving) == "verified":
             continue
+        if needed and (
+            _state(needed, tiers.serving) == "transferring" or needed["id"] in on_its_way
+        ):
+            raise Problem(f"it needs {label}, which is on its way to {tiers.serving}")
         if not needed or not tiers.source(needed):
             raise Problem(f"it needs {label}, which has no verified copy")
-        brings.append((label, needed["total_bytes"]))
-    sizes = [entry["total_bytes"], *(size for _, size in brings)]
-    fits = None if tiers.room is None or None in sizes else sum(sizes) <= tiers.room
-    return Copyable(
+        # Its tier follows from those of the models that need it, and will do so again afterwards.
+        stays = _text(needed["assigned_tier"]) in (None, tiers.serving)
+        brings.append(Brought(needed["id"], label, needed["total_bytes"], stays))
+    copy = Copyable(
         entry["id"],
         entry["alias"],
         entry["total_bytes"],
         source,
         tuple(brings),
-        fits,
-        _text(entry["assigned_tier"]),
+        None,
+        assigned_tier,
+        goes_back_to,
         next(
             (f"{use['kind']} {use['name']}" for use in entry["in_use"] if use["kind"] != "loaded"),
             None,
         ),
+        asked_for,
     )
+    if copy.bytes_with_all is None or tiers.room is None:
+        return copy
+    return replace(copy, fits=copy.bytes_with_all <= tiers.room)
 
 
 def _needs(entry: Any, by_label: Mapping[str, Any]) -> list[str]:
@@ -720,7 +903,7 @@ def _request(answer: Any) -> Request:
         answer["id"],
         answer["artifact_id"],
         answer["tier"],
-        answer["note"],
+        _text(answer["note"]),
         answer["assign"],
         answer["state"],
         _text(answer["detail"]),
@@ -737,6 +920,32 @@ class _Jobs:
     """What it does not begin, with the reason."""
     running: object
     """How far all running jobs are, on every tier."""
+    latest: int
+    """The highest number of a job, on every tier."""
+    tier: str
+
+    def on_their_way(self) -> dict[int, int]:
+        """What is copied to the tier or will be, with the size."""
+        return {
+            job["artifact_id"]: job["bytes_total"] or 0
+            for job in self.jobs
+            if job["op"] in COPIES and job["state"] in GOES_ON
+        }
+
+    def making_room_for(self, names: Collection[str], *, after: int | None) -> dict[str, bool]:
+        """What it takes off for one of these, and whether it has begun to. Only a job with a number
+        above `after` counts, and none without it."""
+        if after is None:
+            return {}
+        reasons = [f"make room on {self.tier} for {name}" for name in names]
+        return {
+            job["artifact"]: job["state"] != "queued"
+            for job in self.jobs
+            if job["id"] > after
+            and job["op"] == Goal.REMOVE
+            and job["reason"] in reasons
+            and job["state"] in (*GOES_ON, "done")
+        }
 
     @staticmethod
     def read(answer: Any, tier: str) -> "_Jobs":
@@ -744,6 +953,8 @@ class _Jobs:
             [job for job in answer["jobs"] if job["tier"] == tier],
             [each for each in answer["waiting"] if each["tier"] == tier],
             [_how_far(job) for job in answer["jobs"] if job["state"] == "running"] or None,
+            max((job["id"] for job in answer["jobs"]), default=0),
+            tier,
         )
 
 
@@ -757,11 +968,16 @@ def _standing(artifact: int, tier: str, goal: Goal, jobs: _Jobs, answer: Any) ->
         raise Problem("ModelHarbor does not have this model any more")
     current = _current(entry, answer)
     both = (entry, current)
-    states = [_copies(each).get(tier, "missing") for each in both]
+    states = [_state(each, tier) for each in both]
     mine = [job for job in jobs.jobs if job["artifact_id"] in [each["id"] for each in both]]
     # One that failed keeps ModelHarbor from making another one of its kind.
     last = next((job for job in mine if job["op"] == goal), None)
-    now = next((job for job in mine if job["state"] in OPEN), None)
+    # A proposed one that is for something else is none of this: ModelHarbor may propose to copy
+    # what it is about to take off.
+    now = next(
+        (job for job in mine if job["op"] == goal and job["state"] in ("proposed", *GOES_ON)),
+        next((job for job in mine if job["state"] in GOES_ON), None),
+    )
 
     progress: object = None
     share = held_up = failed = None
@@ -793,6 +1009,8 @@ def _standing(artifact: int, tier: str, goal: Goal, jobs: _Jobs, answer: Any) ->
         is_replaced=current is not entry,
         assigned_tier=_text(current["assigned_tier"]),
         has_copy=any(state != "missing" for state in states),
+        can_be_moved=states[1] != "missing",
+        is_coming=any(job["op"] in COPIES and job["state"] in GOES_ON for job in mine),
         is_verified=states[0] == "verified",
         progress=progress,
         is_moving=any(job["state"] in MOVING for job in mine),
@@ -819,8 +1037,10 @@ def _copied(
         loan.model.alias,
         next((job for job in mine if job["artifact_id"] == loan.model.artifact), None),
     )]
-    for label, _ in loan.model.brings:
-        found.append((label, next((job for job in mine if job["artifact"] == label), None)))
+    for each in loan.model.brings:
+        found.append(
+            (each.name, next((job for job in mine if job["artifact_id"] == each.artifact), None))
+        )
     spans, unknown = [], []
     for name, job in found:
         try:
@@ -877,8 +1097,10 @@ def _together(spans: Collection[tuple[datetime, datetime]]) -> timedelta:
     return whole
 
 
-OPEN = ("proposed", "queued", "running", "cancelling")
-"""The states of a job that is not over."""
+GOES_ON = ("queued", "running", "cancelling")
+"""The states of a job that is not over, except one that is only proposed."""
+COPIES = ("copy", "download", "import")
+"""The jobs that end with a copy on their tier."""
 MOVING = ("running", "cancelling")
 """The states of one that an agent is at work on."""
 

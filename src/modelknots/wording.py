@@ -7,7 +7,7 @@ from statistics import median
 from modelknots.berth import LOADED, HostCheck, OtherModel
 from modelknots.comparing import MEASURES, Measure, values
 from modelknots.judging import Sample, State
-from modelknots.modelharbor import CopiedModel, Copyable, Loan, gb
+from modelknots.modelharbor import Brought, CopiedModel, Copyable, Loan, gb
 from modelknots.results import Load, StoredRun, StoredTest
 
 NOTHING = "-"
@@ -101,12 +101,29 @@ def copy_for_test(loan: Loan) -> list[str]:
         room = ". Nobody can tell whether it fits"
     else:
         room = f", which has room for {gb(loan.room)}"
-    return [
+    lines = [
         f"{model.alias}, {size(model.bytes)}, from {model.source} to {tier}{room}",
-        f"Its assigned tier in ModelHarbor is {loan.tier_before}. For the time of the test it is "
-        f"{tier}",
-        f"Afterwards it is {loan.tier_before} again, and ModelHarbor takes the model off {tier}",
+        *(_comes_along(each, tier, "it") for each in model.brings),
     ]
+    if loan.is_assigned:
+        return [
+            *lines,
+            f"Its assigned tier in ModelHarbor is {loan.tier_before}. For the time of the test it "
+            f"is {tier}",
+            f"Afterwards it is {loan.tier_before} again, and ModelHarbor takes the model off "
+            f"{tier}",
+        ]
+    return [
+        *lines,
+        f"It has no assigned tier in ModelHarbor, so it is moved to {tier} once, for the test",
+        f"Afterwards it is moved back to {loan.goes_back_to}, still without an assigned tier",
+    ]
+
+
+def _comes_along(brought: Brought, tier: str, model: str) -> str:
+    along = "along" if model == "it" else f"along with {model}"
+    then = f"stays on {tier} afterwards" if brought.stays else f"is taken off {tier} with it"
+    return f"{brought.name}, {size(brought.bytes)}, comes {along} and {then}"
 
 
 def copies_for_tests(loans: Sequence[Loan]) -> list[str]:
@@ -121,7 +138,8 @@ def copies_for_tests(loans: Sequence[Loan]) -> list[str]:
             alias,
             size(loan.model.bytes),
             f"from {loan.model.source}",
-            f"assigned to {loan.tier_before}",
+            f"assigned to {loan.tier_before}" if loan.is_assigned
+            else f"no assigned tier, back to {loan.goes_back_to}",
             "nobody can tell whether it fits"
             if room is not None and loan.model.fits is None
             else "",
@@ -134,12 +152,39 @@ def copies_for_tests(loans: Sequence[Loan]) -> list[str]:
         for alias, count in Counter(loan.model.alias for loan in loans).items()
         if count > 1
     ]
+    along = [
+        _comes_along(each, tier, alias)
+        for alias, loan in models.items()
+        for each in loan.model.brings
+    ]
     return [
         f"{len(models)} models to {tier}, one at a time. {has_room}",
         *(f"  {line}" for line in _table(rows)),
-        f"For the time of its tests, each is assigned to {tier} in ModelHarbor. Afterwards it gets "
-        f"its own tier back, and ModelHarbor takes it off {tier} before the next one is copied",
+        *along,
+        *_what_is_asked(tier, {loan.is_assigned for loan in loans}),
         *twice,
+    ]
+
+
+def _what_is_asked(tier: str, are_assigned: set[bool]) -> list[str]:
+    """`are_assigned` is whether the models have an assigned tier. Some may have one."""
+    before = "before the next one is copied"
+    if are_assigned == {True}:
+        return [
+            f"For the time of its tests, each is assigned to {tier} in ModelHarbor. Afterwards it "
+            f"gets its own tier back, and ModelHarbor takes it off {tier} {before}"
+        ]
+    if are_assigned == {False}:
+        return [
+            f"For its tests, each is moved to {tier} once. Afterwards it is moved back, still "
+            f"without an assigned tier, {before}"
+        ]
+    return [
+        f"For the time of its tests, one with an assigned tier is assigned to {tier} in "
+        f"ModelHarbor. Afterwards it gets its own tier back, and ModelHarbor takes it off {tier}",
+        f"One without an assigned tier is moved to {tier} once, for its tests. Afterwards it is "
+        "moved back, still without an assigned tier",
+        f"Each is gone from {tier} {before}",
     ]
 
 
@@ -163,7 +208,7 @@ def copying(model: Copyable) -> str:
     """What there is to know before ModelHarbor copies it."""
     parts = []
     if model.brings:
-        brings = [f"{name}, {size(count)}" for name, count in model.brings]
+        brings = [f"{each.name}, {size(each.bytes)}" for each in model.brings]
         parts.append(f"with {', and '.join(brings)}")
     if model.fits is False:
         parts.append("does not fit")

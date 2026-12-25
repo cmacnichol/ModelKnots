@@ -16,7 +16,6 @@ GB = 1_000_000_000
 ARCHIVE = "archive"
 TOKEN_ENV, TOKEN = "MODELHARBOR_TEST_TOKEN", "admin-token-of-the-simulated-modelharbor"
 TO_THE_SSD = ["assign glm-5 to ssd", "begin to copy glm-5", "copy glm-5"]
-YET = "and ModelKnots cannot copy such a model yet"
 OFF_AGAIN = ["assign glm-5 to nas", "begin to remove glm-5", "remove glm-5"]
 
 
@@ -843,9 +842,7 @@ def test_a_variable_without_the_token_is_found_out_before_the_question(copy, har
 @pytest.mark.parametrize(
     ("known", "reason"),
     [
-        ({"assigned": None}, f"it has no assigned tier, {YET}"),
         ({"assigned": SSD}, "it is assigned to ssd already, so ModelHarbor copies it by itself"),
-        ({"needs": ["draft"]}, f"draft comes along with it, {YET}"),
         ({"bytes": 434 * GB}, "it has 434.0 GB, and ssd has room for 433.0 GB"),
         ({"copies": {NAS: "partial"}}, "no verified copy"),
         ({"used_by": ("workload", "chat")}, "it is in use there (workload chat), so its copy would "
@@ -855,9 +852,6 @@ def test_a_variable_without_the_token_is_found_out_before_the_question(copy, har
     ],
 )
 def test_what_cannot_be_copied_is_refused_before_the_question(copy, harbor, glm, known, reason):
-    harbor.artifacts.append(
-        Artifact(9, "draft", "someone/draft", "1" * 40, role="draft", copies={NAS: "verified"})
-    )
     for name, value in known.items():
         setattr(glm, name, value)
 

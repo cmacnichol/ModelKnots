@@ -293,7 +293,7 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
             refused=chosen.refused,
             leftovers=leftovers.during_the_run(),
         )
-        left = []
+        left: list[str | None] = []
         undone = [*plan.each_copy(), *leftovers.undone]
         try:
             try:
@@ -304,7 +304,9 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
             print(f"\n{report.show(run)}")
         finally:
             # Also when it was interrupted to the last.
-            for what in filter(None, [*left, *(copy.left for copy in undone)]):
+            for copy in undone:
+                left += copy.all_left
+            for what in filter(None, left):
                 print(f"\nnote: {what}")
     return 0 if all(test.outcome == results.TESTED for test in run.tests) else 1
 

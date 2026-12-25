@@ -29,7 +29,8 @@ CONFIGURATION = Configuration(
 )
 
 LOAN = Loan(
-    Copyable(7, "qwen3-30b", 17 * 10**9, "nas", (), True, "nas", None), "ssd", None, "nas"
+    Copyable(7, "qwen3-30b", 17 * 10**9, "nas", (), True, "nas", "nas", None, None),
+    "ssd", None, "nas", "nas", 0,
 )
 
 

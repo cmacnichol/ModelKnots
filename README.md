@@ -138,7 +138,7 @@ ModelHarbor also has
 
 These are ModelHarbor's names (aliases), with the size and the tier a copy would come from. The room is what ModelHarbor would still use: up to the high-water mark of the tier's budget, and no more than the disk has free. A draft model that is copied along needs room too. [A run can have them copied](#a-model-that-is-not-on-the-ssd), one at a time.
 
-"ModelHarbor also has" names the models that could not be copied or tested, with the reason. When an older revision of a model is on the SSD, a copy would replace it for good, so such a model is one of them. Whether a model works with the engine is what ModelHarbor says about it.
+"ModelHarbor also has" names the models that could not be copied or tested, with the reason. When an older revision of a model is on the SSD, a copy would replace it for good, so such a model is one of them. So is one without an assigned tier that only the archive has: it [could not be taken off the SSD again](#models-without-an-assigned-tier-and-draft-models). Whether a model works with the engine is what ModelHarbor says about it.
 
 ## Testing models
 
@@ -318,6 +318,7 @@ Copies    glm-5-4bit, 132.0 GB, from nas to ssd, which has room for 250.0 GB
 | You assign the model to another tier during the run | Your choice stays |
 | The model was on the SSD already, or got there before you agreed to the run | It stays there |
 | ModelHarbor wants its admin token | Put it in an environment variable and name that as `key_env`, see [Setting up](#setting-up). The token goes only with the requests that change something |
+| There is no longer enough room when ModelHarbor begins | The test is skipped. When ModelHarbor's `pressure` rule is automatic, it may already have taken another model off the SSD by then, and the run ends with a `note:` that names it |
 | ModelHarbor does not take the model off again within 5 minutes without progress | The run goes on with less room on the SSD |
 | Something is not as before at the end | The run ends with a `note:` that says what, and what to do |
 
@@ -339,12 +340,13 @@ Skips     ModelHarbor cannot copy some-huge-model-8bit for a test: it has 310.0 
 
 - **Room is needed for the largest of them, not for all together.** A model that does not fit is skipped, and nothing is removed from the SSD for it. ModelKnots looks again when its turn comes.
 - **Name the presets of a model one after the other.** They then need one copy. It also stays while a model that is on the SSD anyway is tested in between. When another model has to be copied in between, the first one is taken off for it and copied again later, and the question before the run says so.
+- A model without an assigned tier can be one of them, and so can one that brings a draft model along. The question says so for each, see [below](#models-without-an-assigned-tier-and-draft-models).
 - Whether a preset exists shows only after the copy. If it does not, that test is skipped.
 - When a copy did not work, the other presets of that model are skipped too, without another try.
 - When you press Ctrl+C, the model in progress gets its tier back, and those after it are never copied.
 - ModelHarbor may get to a removal only after ModelKnots gave up waiting for it. ModelKnots then waits for it before the next load, and repeats a sample that it disturbed.
 
-**If ModelKnots is killed or the computer goes off during the run, the model stays assigned to the SSD.** The next run with the same results file names it before anything else, and asks:
+**If ModelKnots is killed or the computer goes off during the run, the model stays on the SSD.** The next run with the same results file names it before anything else, and asks:
 
 ```text
 Leftover  glm-5-4bit, 132.0 GB, is assigned to ssd. Run 12 had it assigned there for a test (2026-12-25 14:03) and did not undo that
@@ -352,18 +354,37 @@ Leftover  glm-5-4bit, 132.0 GB, is assigned to ssd. Run 12 had it assigned there
 Assign glm-5-4bit to nas again? [y/N]
 ```
 
+For a model without an assigned tier, the question is whether to move it back.
+
 | | |
 |---|---|
 | You say no | Nothing is changed, and the next run asks again |
-| You have assigned the model to another tier since, or it is off the SSD already | It is not named, and no later run names it either |
+| You or someone else has decided about the model since, or it is off the SSD already | It is not named, and no later run names it either |
 | The request for the copy still waits for your approval | The question is whether to withdraw it |
 | The run is to test this very model | It gets its old tier back only after the run |
 | It is loaded | It gets its old tier back, and ModelHarbor takes it off the SSD once it is unloaded. The run unloads nothing for that before you have agreed to it |
+| ModelHarbor gets to it only during the run | The run waits for that before its next load, and repeats a sample that it disturbed |
+| A draft model came along and stays on the SSD | It is named, because nobody can have it taken off alone |
 | ModelHarbor does not answer, or the config file names another one | The run says what may be left and goes on. The next one looks again |
 
-Only `run` does this. The other commands change nothing in ModelHarbor and do not ask it about this. A run in another window that is still going on is not taken for a stopped one: as long as it runs, it keeps a file such as `modelknots.db-run12` locked beside the results file. The file is empty, and one that a stopped run left does no harm.
+What is still not as it was is named once more at the end of the run. Only `run` does all this. The other commands change nothing in ModelHarbor and do not ask it about this. A run in another window that is still going on is not taken for a stopped one: as long as it runs, it keeps a file such as `modelknots.db-run12` locked beside the results file. The file is empty, and one that a stopped run left does no harm.
 
-For now, such a model needs an assigned tier in ModelHarbor, and nothing that is copied along, such as a draft model. A model that ModelHarbor counts as in use even when it is not loaded, such as one that a workload of Berth names, is refused, because its copy would stay on the SSD. The other cases are [planned](HANDOFF.md#step-2-choosing-models-through-modelharbor).
+A model that ModelHarbor counts as in use even when it is not loaded, such as one that a workload of Berth names, is refused, because its copy would stay on the SSD. One that someone has asked ModelHarbor to move, when that is not over, is refused too: the request of the run would take the place of that one.
+
+#### Models without an assigned tier, and draft models
+
+A model without an assigned tier is one that ModelHarbor places by itself. It stays that way: ModelHarbor moves it to the SSD once and back once, without assigning it. What the model needs, such as its draft model, comes along. The question names it, with its size and whether it stays on the SSD:
+
+```text
+Copies    qwen3-30b-long, 35.0 GB, from nas to ssd, which has room for 250.0 GB
+          qwen3-30b-long-draft, 1.2 GB, comes along and stays on ssd afterwards
+          It has no assigned tier in ModelHarbor, so it is moved to ssd once, for the test
+          Afterwards it is moved back to nas, still without an assigned tier
+```
+
+- **The model goes back to the fastest ready tier that has it.** When only the archive has it, it is refused before anything is copied, because ModelHarbor does not move a model there once.
+- **A draft model stays on the SSD after such a move, and a `note:` at the end of the run names it.** ModelHarbor lets nobody move it alone. When the model has an assigned tier, its draft model is taken off with it, unless a model without one needs it too. A draft model that was on the SSD before always stays.
+- ModelHarbor may copy the model to the SSD again by itself when its `demand` rule is automatic, because the test counts as use. The run then ends with a `note:`, if that has begun by then.
 
 #### What the copy took
 
