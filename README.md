@@ -387,7 +387,7 @@ Copies    qwen3-30b-long, 35.0 GB, from nas to ssd, which has room for 250.0 GB
 
 - **The model goes back to the fastest ready tier that has it.** When only the archive has it, it is refused before anything is copied, because ModelHarbor does not move a model there once.
 - **A draft model stays on the SSD after such a move, and a `note:` at the end of the run names it.** ModelHarbor lets nobody move it alone, but offers to take it off once it was unused for some time, 14 days unless you changed that. When the model has an assigned tier, its draft model is taken off with it, unless a model without one needs it too. A draft model that was on the SSD before always stays.
-- ModelHarbor may copy the model to the SSD again by itself when its `demand` rule is automatic, because the test counts as use. The run then ends with a `note:`, if that has begun by then.
+- ModelHarbor may copy the model to the SSD again by itself when its `demand` rule is automatic, because the test counts as use. The run then ends with a `note:`, if that has begun by then. By default the rule only proposes the copy, which then waits for your approval.
 
 #### What the copy took
 
