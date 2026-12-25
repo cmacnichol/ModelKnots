@@ -91,6 +91,13 @@ def test_a_server_that_is_away_is_an_error_before_anything_is_started(start, stu
     assert result.err.count("\n") == 1 and SECRET not in result.err
 
 
+def test_the_brackets_of_an_address_are_no_part_of_the_host(run, away):
+    result = run("show", config=away.replace("127.0.0.1:9", "'[::1]:9'"))
+
+    assert "the database modelknots at [::1]:9 cannot be used" in result.err
+    assert 'server at "::1"' in result.err
+
+
 def test_a_named_file_is_used_although_the_config_file_names_a_database(run, away):
     past_run(where=Path("mine.db"))
 
@@ -166,25 +173,51 @@ def test_there_are_no_results_before_the_first_run(run):
         assert not db.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'modelknots'").fetchall()
 
 
-@only_in_postgresql
-def test_the_password_is_in_no_table_and_no_output(start, studio, run, monkeypatch, omlx):
-    with on_the_server("postgres") as server:
-        server.execute(f"CREATE ROLE {DATABASE}_owner LOGIN PASSWORD '{SECRET}'")
-        server.execute(f"GRANT CREATE ON DATABASE {DATABASE} TO {DATABASE}_owner")
-    monkeypatch.setenv("MODELKNOTS_TEST_OWNER", SECRET)
-    mine = section(user=f"{DATABASE}_owner", password_env="MODELKNOTS_TEST_OWNER")
-    try:
-        result = start(config=studio + mine)
-        shown = run("show", "--configuration", "--answers")
-        stored = everything(Path())
-    finally:
+@pytest.fixture
+def user(monkeypatch):
+    """One who may do no more in the database than what is granted here. Returns the section of the
+    config file with them."""
+    name = f"{DATABASE}_user"
+
+    def user(*rights: str) -> str:
         with on_the_server(DATABASE) as db:
-            db.execute(f"DROP OWNED BY {DATABASE}_owner CASCADE")
-            db.execute(f"DROP ROLE {DATABASE}_owner")
+            db.execute(f"CREATE ROLE {name} LOGIN PASSWORD '{SECRET}'")
+            for right in rights:
+                db.execute(right.format(database=DATABASE, user=name))
+        monkeypatch.setenv("MODELKNOTS_TEST_USER", SECRET)
+        return section(user=name, password_env="MODELKNOTS_TEST_USER")
+
+    yield user
+    with on_the_server(DATABASE) as db:
+        db.execute(f"DROP OWNED BY {name} CASCADE")
+        db.execute(f"DROP ROLE {name}")
+
+
+@only_in_postgresql
+def test_the_password_is_in_no_table_and_no_output(start, studio, run, user, omlx):
+    mine = user("GRANT CREATE ON DATABASE {database} TO {user}")
+
+    result = start(config=studio + mine)
+    shown = run("show", "--configuration", "--answers")
+    stored = everything(Path())
 
     assert result.code == 0 and QWEN in stored
     for text in (result.out, result.err, shown.out, shown.err, stored):
         assert SECRET not in text and omlx.key not in text
+
+
+@only_in_postgresql
+def test_a_schema_that_was_made_for_the_user_is_enough(start, studio, user):
+    mine = user("CREATE SCHEMA modelknots AUTHORIZATION {user}")
+
+    assert start(config=studio + mine).code == 0
+
+
+@only_in_postgresql
+def test_numbers_are_kept_to_their_last_digit(stored):
+    past_run(Past(load_s=1 / 3))
+
+    assert stored("SELECT DISTINCT load_s FROM sample WHERE load_s IS NOT NULL") == [(1 / 3,)]
 
 
 @only_in_postgresql
@@ -262,6 +295,8 @@ def test_the_lock_of_a_run_ends_with_its_connection():
     from modelknots.postgresql import PostgresStorage
 
     with closing(PostgresStorage(place())) as one, closing(PostgresStorage(place())) as other:
+        # So the server asks a silent connection whether it is still there.
+        assert one.execute("SHOW tcp_keepalives_idle")[0]["tcp_keepalives_idle"] == "30"
         assert one.lock(12) and one.lock(12)
         assert not other.lock(12) and other.lock(13)
         with opened(Path()) as db:
