@@ -1,0 +1,142 @@
+"""Takes the results of a file over into the database, so that the history does not begin anew. The
+SQL for the database is PostgreSQL's own, because nothing is taken over into a file."""
+
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from contextlib import closing
+from dataclasses import dataclass
+from itertools import batched
+from pathlib import Path
+from typing import Any
+
+from modelknots.config import PostgresConfig
+from modelknots.problems import Problem
+from modelknots.results import Results
+from modelknots.storage import FileStorage, Row, Storage, StorageFailed
+
+PARTS = {
+    "test": ("run_id", "run"),
+    "sample": ("test_id", "test"),
+    "copy": ("test_id", "test"),
+    "copied": ("copy_id", "copy"),
+}
+"""What belongs to a run: the column of each table that names what it is a part of, and in which
+table that is. That one comes first."""
+IDENTITY = (
+    "started", "provider", "address", "prompt_fingerprint", "output_tokens", "modelknots_version"
+)
+"""What a run is recognised by. It never changes after its start."""
+ROWS = 500
+"""In one statement. PostgreSQL takes 65,535 values, and each statement takes its way to the
+server."""
+
+
+@dataclass(frozen=True)
+class Taken:
+    """What became of the runs of a file. Each has its number there and the one in the database."""
+
+    new: Mapping[int, int]
+    known: Mapping[int, int]
+    """Those that the database had already. They stay as they are there."""
+
+
+def take_over(file: Path, database: PostgresConfig) -> Taken:
+    """All of it or nothing. Only what the database does not have yet, and the file is only read."""
+    with closing(_read(file)) as old:
+        runs = old.execute("SELECT * FROM run ORDER BY id")
+        if not runs:
+            raise Problem(f"there is no run in {old.where} yet")
+        # Only here, because its driver is optional.
+        from modelknots.postgresql import PostgresStorage
+
+        with closing(PostgresStorage(database)) as new, new.all_or_nothing():
+            Results(new, create=True)  # Makes the tables or brings them up to date.
+            taken = _take(runs, old, new)
+            # Everything is there now. Whatever is calculated for the runs in `taken.new` belongs
+            # here, from `Results(new, create=False)`. When that fails, nothing has come over.
+        return taken
+
+
+def _read(file: Path) -> FileStorage:
+    """What is in the file, in memory and with the tables of today."""
+    try:
+        with closing(FileStorage(file, create=False)) as original:
+            # From the first reading until it is closed, no run can begin, go on or end.
+            original.execute("BEGIN")
+            original.layout()
+            if others := original.runs_of_others():
+                raise Problem(
+                    f"run {others[0]} in {original.where} is still going on, or another window "
+                    "takes care of what it left. Nothing was taken over"
+                )
+            copy = original.in_memory()
+    except StorageFailed as failure:
+        raise Problem(f"{file.as_posix()} cannot be read ({failure.why})") from None
+    Results(copy, create=False)  # Brings the tables up to date.
+    return copy
+
+
+def _take(runs: Sequence[Row], old: Storage, new: Storage) -> Taken:
+    # Until this is over, no other run begins, and nobody else takes the same runs over. Those that
+    # are going on can still store their results.
+    new.execute("LOCK TABLE run IN SHARE ROW EXCLUSIVE MODE")
+    there = new.execute(f"SELECT id, {', '.join(IDENTITY)} FROM run ORDER BY id")
+    known = _known(runs, there)
+    missing = [run for run in runs if run["id"] not in known]
+    if not missing:
+        return Taken({}, known)
+    if there:
+        after = max(run["id"] for run in there) + 1
+        numbers = {run["id"]: number for number, run in enumerate(missing, after)}
+    else:
+        numbers = {run["id"]: run["id"] for run in missing}
+    _insert(new, "run", [dict(run) | {"id": numbers[run["id"]]} for run in missing])
+
+    found = {"run": numbers}
+    for table, (column, whole) in PARTS.items():
+        rows = [
+            dict(row)
+            for row in old.execute(f"SELECT * FROM {table} ORDER BY id")
+            if row[column] in found[whole]
+        ]
+        # These are taken from the counter, because a run that is going on takes some too.
+        free = new.execute(
+            "SELECT nextval(pg_get_serial_sequence(?, 'id')) AS id FROM generate_series(1, ?)",
+            (table, len(rows)),
+        )
+        found[table] = {
+            row["id"]: number["id"] for row, number in zip(rows, free, strict=True)
+        }
+        _insert(new, table, [
+            row | {"id": found[table][row["id"]], column: found[whole][row[column]]}
+            for row in rows
+        ])
+    # Unlike `nextval`, this is undone too when something fails.
+    new.execute(f"ALTER TABLE run ALTER COLUMN id RESTART WITH {max(numbers.values()) + 1}")
+    return Taken(numbers, known)
+
+
+def _known(runs: Iterable[Row], there: Iterable[Row]) -> dict[int, int]:
+    """Two runs that began in the same second count as two."""
+    left: dict[tuple[object, ...], list[int]] = defaultdict(list)
+    for run in there:
+        left[_identity(run)].append(run["id"])
+    known = {}
+    for run in runs:
+        if numbers := left[_identity(run)]:
+            known[run["id"]] = numbers.pop(0)
+    return known
+
+
+def _identity(run: Row) -> tuple[object, ...]:
+    return tuple(run[column] for column in IDENTITY)
+
+
+def _insert(new: Storage, table: str, rows: Sequence[Mapping[str, Any]]) -> None:
+    for some in batched(rows, ROWS):
+        names = tuple(some[0])
+        marks = f"({', '.join('?' * len(names))})"
+        new.execute(
+            f"INSERT INTO {table} ({', '.join(names)}) VALUES {', '.join([marks] * len(some))}",
+            [row[name] for row in some for name in names],
+        )

@@ -159,7 +159,10 @@ def series(chosen: Entry, entries: Sequence[Entry]) -> Series:
 def _model_by_name(unknown: Entry, entries: Sequence[Entry]) -> str | None:
     """What had this name in the run closest to it, as far as that is known."""
     known = [entry for entry in entries if entry.model and _has_same_name(entry, unknown)]
-    closest = min(known, key=lambda entry: abs(entry.run.id - unknown.run.id), default=None)
+    # By their order and not their numbers, which older runs can have got later.
+    order = list(dict.fromkeys(entry.run.id for entry in entries))
+    at = order.index(unknown.run.id)
+    closest = min(known, key=lambda entry: abs(order.index(entry.run.id) - at), default=None)
     return closest.model if closest else None
 
 

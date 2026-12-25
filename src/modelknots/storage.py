@@ -1,8 +1,9 @@
 """Where the tables with the results are kept. Whatever differs between a file and a database on a
 server is in its storage, so the rest knows only one kind of SQL."""
 
+import glob
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any, Protocol
@@ -29,6 +30,9 @@ class StorageFailed(Exception):
 
 class Row(Protocol):
     def __getitem__(self, column: str, /) -> Any: ...
+
+    def keys(self) -> Iterable[str]:
+        """The names of its columns."""
 
 
 class Storage(Protocol):
@@ -118,6 +122,22 @@ class FileStorage:
                 return False
             self._locks[run] = lock
         return True
+
+    def runs_of_others(self) -> list[int]:
+        """Those that another ModelKnots has locked."""
+        path = self._path.resolve()
+        beginning = f"{path.name}-run"
+        files = path.parent.glob(f"{glob.escape(beginning)}*")
+        runs = sorted(int(run) for file in files if (run := file.name[len(beginning):]).isdecimal())
+        return [run for run in runs if not self.lock(run)]
+
+    def in_memory(self) -> "FileStorage":
+        """The same results where nobody else sees them, to be changed while the file stays."""
+        copy = FileStorage(Path(":memory:"), create=True)
+        copy.where = self.where
+        with self._failing():
+            self._db.backup(copy._db)
+        return copy
 
     def close(self) -> None:
         for lock in self._locks.values():

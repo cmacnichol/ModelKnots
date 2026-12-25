@@ -18,6 +18,7 @@ from modelknots import (
     report,
     report_comparison,
     results,
+    taking_over,
     wording,
 )
 from modelknots.berth import Berth, HostCheck
@@ -39,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="backslashreplace")
 
     commands = {"models": _models, "run": _run, "show": _show, "compare": _compare,
-                "series": _series, "note": _note}
+                "series": _series, "note": _note, "take-over": _take_over}
     try:
         return commands[arguments.command](arguments)
     except Problem as problem:
@@ -124,7 +125,17 @@ def _parser() -> argparse.ArgumentParser:
         help="what to remember about it, in quotes. It takes the place of an earlier note, and an "
         'empty one ("") removes that',
     )
-    for command in (models, run, show, compare, series, note):
+    description = (
+        "take every run of a results file over into the database that the config file names. The "
+        "file is only read, and doing it again adds nothing twice"
+    )
+    take_over = commands.add_parser("take-over", help=description, description=description)
+    take_over.add_argument(
+        "file",
+        type=Path,
+        help=f"the results file, such as {results.DEFAULT_PATH.as_posix()}",
+    )
+    for command in (models, run, show, compare, series, note, take_over):
         command.add_argument(
             "--config",
             type=Path,
@@ -408,6 +419,41 @@ def _note(arguments: argparse.Namespace) -> int:
     if run.note and run.note != arguments.text:
         print(f"Before it was: {run.note}")
     return 0
+
+
+def _take_over(arguments: argparse.Namespace) -> int:
+    path = arguments.config or config.DEFAULT_PATH
+    database = config.load_postgresql(path)
+    if not database:
+        raise Problem(
+            f"{path.as_posix()} names no database that the results could go into. Add postgresql "
+            f"to it, as {config.EXAMPLE} shows"
+        )
+    try:
+        taken = taking_over.take_over(arguments.file, database)
+    except KeyboardInterrupt:
+        raise Problem("interrupted. It can be done again, and adds nothing twice") from None
+    print(f"From      {arguments.file.as_posix()}")
+    print(f"Into      {database}")
+    print(wording.headed("Taken", _numbers(taken.new) or ["nothing"]))
+    if taken.known:
+        print(wording.headed("Known", [*_numbers(taken.known), "What was there stays as it is"]))
+    return 0
+
+
+def _numbers(runs: Mapping[int, int]) -> list[str]:
+    """Which run of a file is which in the database. Those that follow each other are one line."""
+    parts: list[list[tuple[int, int]]] = []
+    for old, new in sorted(runs.items()):
+        if parts and parts[-1][-1] == (old - 1, new - 1):
+            parts[-1].append((old, new))
+        else:
+            parts.append([(old, new)])
+    return [
+        f"run {first[0]}, as run {first[1]}" if first == last
+        else f"runs {first[0]} to {last[0]}, as runs {first[1]} to {last[1]}"
+        for first, *_, last in ([*part, part[-1]] for part in parts)
+    ]
 
 
 def _compare(arguments: argparse.Namespace) -> int:

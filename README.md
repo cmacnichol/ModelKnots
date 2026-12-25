@@ -122,6 +122,27 @@ The driver is an optional extra. `uv sync` in this folder installs it with the t
 uv sync --no-dev --extra postgres
 ```
 
+#### Results from before
+
+The database begins empty. To take the runs of a results file over into it, name the file:
+
+```powershell
+uv run modelknots take-over data/modelknots.db
+```
+
+```text
+From      data/modelknots.db
+Into      the database modelknots at db-01.example.lan:5432
+Taken     runs 1 to 20, as runs 1 to 20
+```
+
+Everything comes over: the tests with their samples and configurations, the notes, and what a stopped run left on the SSD, which the next `run` then offers to undo. ModelKnots only reads the file, also one from an older version.
+
+- **In an empty database the runs keep their numbers.** Beside other runs they get new ones, and "Taken" says which. `show`, `compare` and `series` go by when a run began and not by its number, so the older runs still come first.
+- **You can do it again**, for example after another run with `--results`. Only the runs that the database does not have yet come over. The others are listed under "Known" and stay as they are in the database, also when their note has changed in the file since.
+- **All of it comes over or nothing.** When it breaks off, the database is as it was before.
+- **While a run is still going on in the file, it is refused.** Wait until the run has ended.
+
 ## Listing a provider's models
 
 ```powershell

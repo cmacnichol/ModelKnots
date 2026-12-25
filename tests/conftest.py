@@ -51,7 +51,7 @@ ADDED = {
 
 def to_layout(layout: int, path: Path) -> None:
     """Turns a results file into one of that older layout."""
-    if SERVER:
+    if SERVER and not path.exists():
         pytest.skip("only files had this layout")
     with closing(sqlite3.connect(path)) as db:
         for newer in range(max(ADDED), layout, -1):

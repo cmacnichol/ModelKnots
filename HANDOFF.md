@@ -449,12 +449,21 @@ Decided with the issues by the user on 2026-12-25:
 
 How results are kept in PostgreSQL, since issue 22:
 
-- `Results` has the only SQL, written for both. What differs is in one storage each: `storage.py` for the file and `postgresql.py`. The tables are in `tables.py`, written with SQLite's types, and PostgreSQL gets `BIGINT` and `DOUBLE PRECISION` for them. It began with layout 10, so changes from there on have to work in both.
+- `Results` has the only SQL, written for both, but for that of `taking_over.py`. What differs is in one storage each: `storage.py` for the file and `postgresql.py`. The tables are in `tables.py`, written with SQLite's types, and PostgreSQL gets `BIGINT` and `DOUBLE PRECISION` for them. It began with layout 10, so changes from there on have to work in both.
 - The tables are in the schema `modelknots`, which ModelKnots makes itself. The layout is the one row of the table `layout`.
 - **The lock of a run is an advisory lock of the server**, held by the run's own connection. The server ends it with the connection. A connection whose computer went off is noticed after 60 seconds, because ModelKnots has the server ask after 30 idle seconds, three times. Tried with a container that was cut off the network: the lock was gone after 50 seconds. A connection pool that shares connections between clients, such as PgBouncer per transaction, would break this.
 - `show`, `compare`, `series` and `note` read only `postgresql` from the config file, and do without a config file when there is none.
 - PostgreSQL takes no NUL character in a text. It is replaced with U+FFFD, so an answer that has one costs no result.
 - The tests run against both. `MODELKNOTS_TEST_POSTGRES` names a server for them, and each test process makes a database of its own there.
+
+How the results of a file come over, since issue 23 (`modelknots take-over FILE`, in `taking_over.py`):
+
+- The file is copied into memory and only that copy gets the tables of today. Then every row goes over in one transaction, which also makes the tables when there are none. 400 runs with 2,000 tests take fewer than 100 statements.
+- **A run is recognised by its start, provider, address, prompt, output length and ModelKnots version**, so no column is needed for it. One that the database has is never changed.
+- **The number of a run says nothing about its age any more**, because older runs can come over later. Go by `started`, as `read_all` does.
+- **Every run now locks itself at its start**, not only once it has a copy. Otherwise a run without a copy could come over half done, and would then count as known.
+- The table `run` is locked for these few seconds. Another run that is going on can store its tests and samples meanwhile. One that begins or ends, or gets a note, waits.
+- A new column comes over by itself. A new table has to be added to `PARTS`, unless it is calculated from the others: a comment in `take_over` marks where to call that.
 
 **Done when** a change between two oMLX versions is visible in a chart.
 

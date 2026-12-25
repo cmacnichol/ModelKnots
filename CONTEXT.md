@@ -98,6 +98,10 @@ _Avoid_: "memory limit" for this; that is how much the engine allowed itself
 **Origin**:
 Where a tested model's files came from: **local** (already on the inference host's SSD when the run began), **copied** (brought there for this run) or **unknown**.
 
+**Taking over**:
+Copying the runs of a results file into the database, each only once. The file stays as it is.
+_Avoid_: import, migration
+
 **Load from memory**:
 A load faster than the SSD can read, so the files were still in the operating system's file cache. It is stored but left out of load-time comparisons.
 _Avoid_: warm load

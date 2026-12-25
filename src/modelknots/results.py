@@ -175,8 +175,9 @@ class StoredRun:
 
 
 class Results:
-    def __init__(self, where: Place, *, create: bool) -> None:
-        """Raises `NoResults` when there are none and it may not `create` what they go into."""
+    def __init__(self, where: Place | Storage, *, create: bool) -> None:
+        """Raises `NoResults` when there are none and it may not `create` what they go into. A
+        storage that is open already may be in the middle of something that is all or nothing."""
         try:
             self._storage = _open(where, create=create)
             try:
@@ -185,8 +186,7 @@ class Results:
                 self._storage.close()
                 raise
         except StorageFailed as failure:
-            name = where.as_posix() if isinstance(where, Path) else where
-            raise Problem(f"{name} cannot be used for results ({failure.why})") from None
+            raise Problem(f"{_name(where)} cannot be used for results ({failure.why})") from None
 
     @classmethod
     def if_any(cls, where: Place) -> "Results | None":
@@ -206,21 +206,27 @@ class Results:
         output_tokens: int,
         note: str | None = None,
     ) -> int:
-        return self._insert(
-            "run",
-            started=_now(),
-            provider=provider.name,
-            provider_type=provider.type,
-            address=provider.address,
-            engine=snapshot.engine,
-            engine_version=snapshot.version,
-            prompt_name=prompt.name,
-            prompt_fingerprint=prompt.fingerprint,
-            output_tokens=output_tokens,
-            modelknots_version=__version__,
-            ssd_bytes_per_s=provider.ssd_bytes_per_s,
-            note=note,
-        )
+        """From now on until `close`, other windows see that the run is going on."""
+        with self._storage.all_or_nothing():
+            run = self._insert(
+                "run",
+                started=_now(),
+                provider=provider.name,
+                provider_type=provider.type,
+                address=provider.address,
+                engine=snapshot.engine,
+                engine_version=snapshot.version,
+                prompt_name=prompt.name,
+                prompt_fingerprint=prompt.fingerprint,
+                output_tokens=output_tokens,
+                modelknots_version=__version__,
+                ssd_bytes_per_s=provider.ssd_bytes_per_s,
+                note=note,
+            )
+            # Before anyone else can see the run, and take it for a stopped one.
+            if not self._storage.lock(run):
+                raise Problem(f"another window has the lock of run {run}")
+        return run
 
     def set_note(self, run: int, note: str | None) -> None:
         self._storage.execute("UPDATE run SET note = ? WHERE id = ?", (note, run))
@@ -244,12 +250,7 @@ class Results:
         self._storage.execute("UPDATE test SET model = ? WHERE id = ?", (model, test))
 
     def start_copy(self, test: int, modelharbor: str, loan: Loan, request_note: str) -> int:
-        """Before ModelHarbor is asked, so that it can be undone whatever happens. From now on until
-        `close`, other windows see that the run is going on."""
-        [row] = self._storage.execute("SELECT run_id FROM test WHERE id = ?", (test,))
-        run = row["run_id"]
-        if not self._storage.lock(run):
-            raise Problem(f"another window has the lock of run {run}")
+        """Before ModelHarbor is asked, so that it can be undone whatever happens."""
         return self._insert(
             "copy",
             test_id=test,
@@ -298,7 +299,7 @@ class Results:
         rows = self._storage.execute(
             "SELECT copy.*, test.run_id FROM copy JOIN test ON test.id = copy.test_id "
             "WHERE forgotten IS NULL AND (put_back IS NULL OR taken_off IS NULL) "
-            "ORDER BY copy.id DESC"
+            "ORDER BY copy.asked DESC, copy.id DESC"
         )
         return [_stored_copy(row) for row in rows if self._storage.lock(row["run_id"])]
 
@@ -400,9 +401,12 @@ class Results:
                 self.set_verdict(row["id"], together(known, verdict))
 
     def read(self, number: int | None) -> StoredRun:
-        """That run, or the latest."""
+        """That run, or the latest. One that was taken over from a file can have a higher number
+        than later ones."""
         runs = self._storage.execute(
-            "SELECT * FROM run WHERE id = coalesce(?, (SELECT max(id) FROM run))", (number,)
+            "SELECT * FROM run WHERE id = "
+            "coalesce(?, (SELECT id FROM run ORDER BY started DESC, id DESC LIMIT 1))",
+            (number,),
         )
         if not runs:
             raise Problem("there is no run yet" if number is None else f"there is no run {number}")
@@ -410,7 +414,7 @@ class Results:
 
     def read_all(self) -> list[StoredRun]:
         """In order of time."""
-        runs = self._storage.execute("SELECT * FROM run ORDER BY id")
+        runs = self._storage.execute("SELECT * FROM run ORDER BY started, id")
         return [self._run(run) for run in runs]
 
     def _run(self, run: Row) -> StoredRun:
@@ -512,13 +516,21 @@ class Results:
         return number
 
 
-def _open(where: Place, *, create: bool) -> Storage:
+def _open(where: Place | Storage, *, create: bool) -> Storage:
     if isinstance(where, Path):
         return FileStorage(where, create=create)
+    if not isinstance(where, PostgresConfig):
+        return where
     # Only here, because its driver is optional.
     from modelknots.postgresql import PostgresStorage
 
     return PostgresStorage(where)
+
+
+def _name(where: Place | Storage) -> str:
+    if isinstance(where, Path):
+        return where.as_posix()
+    return str(where) if isinstance(where, PostgresConfig) else where.where
 
 
 def _artifact(row: Row) -> Artifact | None:
