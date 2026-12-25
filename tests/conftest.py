@@ -36,7 +36,10 @@ ADDED = {
     7: {"test": ("host_before", "host_after")},
     8: {"run": ("note",), "test": ("memory_used_bytes",)},
     9: {"copy": ()},
-    10: {"copied": (), "copy": ("copy_s", "waited_s", "unknown_reason")},
+    10: {
+        "copied": (),
+        "copy": ("request_note", "forgotten", "copy_s", "waited_s", "unknown_reason"),
+    },
 }
 """The columns that came with each layout of the results file. A table without any is new itself."""
 
@@ -132,7 +135,8 @@ providers:
 
 @pytest.fixture
 def start(run, omlx, studio, monkeypatch, tmp_path):
-    """Runs a test of `Qwen3-30B-4bit`, or of what is named, and answers the question with this."""
+    """Runs a test of `Qwen3-30B-4bit`, or of what is named, and answers each question with this. It
+    keeps what was asked in `questions`."""
     monkeypatch.setattr(measure, "POLL_S", 0.01)
     monkeypatch.setattr(measure, "UNLOAD_S", 3)
     monkeypatch.setattr(measure, "BUSY_S", 3)
@@ -148,10 +152,11 @@ def start(run, omlx, studio, monkeypatch, tmp_path):
     def start(
         *more: str, answer="y", model: str | None = "Qwen3-30B-4bit", models=(), config=studio
     ):
-        start.asked = 0
+        start.asked, start.questions = 0, []
 
         def reply(question: str) -> str:
             start.asked += 1
+            start.questions.append(question.strip())
             return answer() if callable(answer) else answer
 
         monkeypatch.setattr("builtins.input", reply)

@@ -325,7 +325,7 @@ How a copy for a test works, since issue 16:
 
 - The name is looked up in ModelHarbor only when the engine does not list it. The alias of a model that is on the SSD means that model, so nothing is copied for it.
 - The library is read again right before the request, because the user may take long to answer. A model that got onto the SSD meanwhile is left alone.
-- The table `copy` of the results file (layout 9) gets its row before ModelHarbor is asked: the model, its size, both tiers, and later when the tier was given back (`put_back`) and the copy was gone (`taken_off`). Issue 18 can go by the rows without these.
+- The table `copy` of the results file (layout 9) gets its row before ModelHarbor is asked: the model, its size, both tiers, and later when the tier was given back (`put_back`) and the copy was gone (`taken_off`). Since issue 18 (layout 10) it also has the `note` of the request.
 - An assignment is `done` at once and says nothing about the copy. ModelKnots follows that by the jobs, by what ModelHarbor lists as waiting, and by the copies in the catalog, every 2 seconds.
 - **Progress** is a job that moves bytes or changes its step. While the model's job is queued without a reason, or does not exist yet, it is that of any other running job. Without progress for 5 minutes ModelKnots gives up, and the same limit holds for giving the tier back and for the removal.
 - Everything is unloaded once more while ModelKnots waits for the engine to list the model, because the agent refreshes only an empty engine.
@@ -347,7 +347,7 @@ How several copies in one run work, since issue 17:
 - **A removal that ModelKnots gave up on can still begin later.** So before each load and sample it asks whether ModelHarbor is at work on such a model, and waits as long as that gets on. A sample during which it was is invalid and repeated. When the user approves the way back only later, that is noticed the same way.
 - Such a removal can also hold up the next copy, because ModelHarbor begins no copy to a tier while it has a removal from there to do. After 5 minutes the next model is skipped with that reason.
 - The `note` of a request names the model besides the time, because two requests can come within one second.
-- When giving the tier back was given up, it is not tried again in the same run. The note at the end says what to do.
+- When giving the tier back was given up, it is not tried again in the same run. The note at the end says what to do, and the next run offers to undo it.
 
 How the copy time works, since issue 19:
 
@@ -361,6 +361,18 @@ How the copy time works, since issue 19:
 - The figures are read once the engine lists the model. When ModelHarbor does not answer, ModelKnots asks for another 10 seconds. The test goes on either way.
 - A test with origin `copied` and no row in `copy` had its model copied for an earlier test of the same run. `show` names that test. When there is none, the end-to-end time is incomplete.
 - **What can still be compared**: all speeds and the time to the first token. The load only with care: right after a copy, a part of the files may come from the file cache, and `ssd_read_gb_per_s` shows only when most of it did. So the load keeps its time, with a note. End-to-end times get a mark or a note that says what is in them.
+
+How a leftover of a stopped run is cleaned up, since issue 18:
+
+- It goes by the rows of `copy` without `put_back` or `taken_off`. Of these, one with `put_back` only waits for ModelHarbor, so it is not asked about. It is named when the removal failed there, or when the engine still lists it and this run would test it. A run without names leaves it out.
+- **A run that is going on is told from a stopped one by a lock**, on an empty file beside the results file (`modelknots.db-run12`). The run takes it before it stores its first copy and keeps it until its end, and the operating system releases it when the process is gone, however it ended. The number of a process would not do: it stays in the file after a stop and may be used again. It is a lock of SQLite, so it holds on Windows and Linux wherever the results file itself can be shared. A run that copies nothing has none, and commands that only read do not look at it. Tried with a killed process on Windows and on Ubuntu in WSL, not on another computer's disk.
+- A run also takes the lock of each stopped run it cleans up after, so two windows do not ask about the same model.
+- **What happened is read from ModelHarbor, not taken from the row.** The request is found by its `note`, among the latest 1,000. When it is not there, it was never sent, and the row is `forgotten`. When a later assignment of the model was carried out, someone else has decided about it, and the row is forgotten too. ModelHarbor refuses to assign a model to the tier it has, so a later request proves that ours was over by then.
+- When neither can be told (a row from layout 9 has no note, or there are more than 1,000 requests since), the question says so. An assignment on ModelHarbor's Library page leaves no request. Taking a model off the serving tier there and assigning it to it again cannot be seen, and it is named.
+- After a yes, ModelKnots looks once more. When something is different by then, it asks anew.
+- **Before the run nothing is unloaded and nobody waits for a loaded model.** ModelHarbor takes it off as soon as the run has unloaded it. When the run tests the model, or nobody can tell, it gets its tier back after the run.
+- When the copy was still going on and the next run names the model, it is given back first and then copied again for its test.
+- A row whose ModelHarbor is no longer in the config file is named at every run, because nobody can tell what became of it.
 
 How the list of models to copy works, since issue 15:
 
@@ -575,7 +587,7 @@ Reads need no admin token, though a proxy in front may ask for a login. Requests
 | Take it off the SSD again (step 2) | The same call with a colder tier as `tier`. Copies on faster tiers are removed once the one there is verified |
 | Follow a one-time move | `GET /api/moves/{id}`: `phase`, `reason` and `progress` |
 | Follow an assignment | Its request is `done` at once. `GET /api/jobs?limit=N`: `jobs[]`, the latest first, with `op` (`copy`, `download`, `remove`), `artifact_id`, `tier`, `state` (`proposed`, `queued`, `running`, `cancelling`, `done`, `failed`, `cancelled`), `bytes_done`, `bytes_total`, `detail` and `waits_for`. `waiting[]` has what ModelHarbor does not begin, with the `reason` |
-| Find a request again | `GET /api/moves?limit=N`, the latest first, 30 unless told otherwise, with the `note` it was sent with |
+| Find a request again | `GET /api/moves?limit=N`, the latest first, 30 unless told otherwise and without an upper limit, with the `note` it was sent with. Deleting a tier deletes its requests, so a number may be used again |
 | What keeps a model in use | `GET /api/catalog/artifacts`: `in_use[]` with `kind` (`loaded`, `profile`, `workload`, `dependency`) and `name`. All but `loaded` also hold while no engine has it loaded |
 | Withdraw a request | `POST /api/moves/{id}/cancel`, refused with 409 once it no longer waits |
 | Whether requests are carried out | The user sets for requests from `api` whether they are automatic, wait for approval (`state` is `pending`) or are turned off (403) |
@@ -585,6 +597,9 @@ Reads need no admin token, though a proxy in front may ask for a login. Requests
 - Jobs are made by the worker's next pass, so right after an assignment there is none. While ModelHarbor's built-in local agent transfers something, there is no pass at all.
 - Why a queued job is held back is in its `detail`, beginning with "waiting: ". `waits_for` only says that no agent can run it.
 - An assignment on ModelHarbor's Library page leaves a request that waits for approval as it is.
+- A new request for a model withdraws every other one for it that still waits for approval. An assignment to the tier that the model has already is refused.
+- Removing a model from the library makes its storage automatic and withdraws its requests.
+- Once a model is off the serving tier, `artifact_id` in the engine's report is null for it, though the engine lists it until its refresh.
 - A copy that is running goes on when the model is assigned back. ModelHarbor removes it afterwards. One that is only queued is not begun any more.
 - **A queued copy waits while any removal from the same tier is open**, also one that no agent can carry out, and whether or not it needs the room ("making room on ssd").
 - A running job whose agent stops reporting becomes `failed`, so it does not stay `running` for good.

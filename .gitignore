@@ -4,6 +4,7 @@ local/
 config/modelknots.yml
 data/
 *.db
+*.db-run*
 *.sqlite3
 .env
 

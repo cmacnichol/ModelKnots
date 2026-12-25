@@ -596,6 +596,21 @@ def test_a_removal_that_does_not_begin_holds_up_the_next_copy(
     assert len(notes(result)) == 1
 
 
+def test_a_request_that_could_not_be_withdrawn_is_remembered(
+    run_of, harbor, impatient, glm, stored, when_it_says
+):
+    """The user can still approve it, and then the model is assigned to the SSD."""
+    harbor.mode = "propose"
+    when_it_says("Giving glm-5 back", lambda: setattr(harbor, "token", "another"))
+
+    result = run_of("glm-5", QWEN)
+
+    assert glm.assigned == NAS and [move.state for move in harbor.moves] == ["pending"]
+    assert stored("SELECT put_back, taken_off FROM copy") == [(None, None)]
+    [note] = notes(result)
+    assert note.startswith("note: ModelHarbor still has the request to assign glm-5 to ssd. With")
+
+
 @pytest.fixture
 def late(harbor, impatient, glm):
     """ModelHarbor gets to the removal of the first model only when this is called."""

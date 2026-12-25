@@ -133,6 +133,9 @@ class Move:
     note: str | None
     state: str = "pending"
     detail: str | None = None
+    assign: bool = True
+    """Off for a one-time move. A front door can ask for one of an assigned model too, to that tier,
+    and gets the model's draft with it."""
 
     def listed(self) -> dict[str, Any]:
         waits = "waits for the user's approval"
@@ -142,7 +145,7 @@ class Move:
             "artifact_id": self.artifact.id,
             "tier": self.tier,
             "source": "api",
-            "assign": True,
+            "assign": self.assign,
             "remove_hotter": False,
             "state": self.state,
             "note": self.note,
@@ -294,7 +297,8 @@ class FakeModelHarbor:
     def _own_answer(
         self, request: BaseHTTPRequestHandler, sent: dict[str, Any]
     ) -> tuple[int, bytes, dict[str, str]]:
-        path = request.path.partition("?")[0]
+        path, _, query = request.path.partition("?")
+        latest = int(query.removeprefix("limit=") or 30)
         if request.command != "GET":
             status, answer = self._change(request, path, sent)
             return status, json.dumps(answer).encode(), {"Content-Type": "application/json"}
@@ -319,7 +323,7 @@ class FakeModelHarbor:
             **{
                 ("GET", f"/api/moves/{move.id}"): move.listed() for move in self.moves
             },
-            ("GET", "/api/moves"): [move.listed() for move in reversed(self.moves)],
+            ("GET", "/api/moves"): [move.listed() for move in reversed(self.moves[-latest:])],
             ("GET", "/api/catalog/artifacts"): [each.listed() for each in self.artifacts],
             ("GET", "/api/tiers"): [
                 {"id": number, "name": name, "level": number, "role": role} | self._space(name)
@@ -374,6 +378,9 @@ class FakeModelHarbor:
         if artifact.assigned == sent["tier"]:
             return 409, {"detail": f"{artifact.alias} is already assigned to {sent['tier']}"}
         assert sent["assign"] is True and sent["tier"] in self.roles
+        for other in self.moves:
+            if other.artifact is artifact and other.state == "pending":
+                other.state, other.detail = "cancelled", "replaced by a newer request"
         move = Move(len(self.moves) + 1, artifact, sent["tier"], sent.get("note"))
         self.moves.append(move)
         if self.mode == "auto":
@@ -442,7 +449,7 @@ class FakeModelHarbor:
             )
         models = self.omlx.models if self.omlx and op == "remove" else []
         is_loaded = any(model.id == artifact.name and model.loaded for model in models)
-        return "in use: loaded in omlx" if is_loaded else None
+        return "in use" if is_loaded else None
 
     def _waiting(self) -> list[dict[str, Any]]:
         return [
@@ -530,9 +537,17 @@ class FakeModelHarbor:
                 job.artifact.copies[job.tier] = "verified"
             else:
                 del job.artifact.copies[job.tier]
+                self._lose_track_of(job.artifact)
             self.log.append(f"{job.op} {job.artifact.alias}")
             for engine in self.engines:
                 engine.awaits_refresh = True
+
+    def _lose_track_of(self, artifact: Artifact) -> None:
+        """It knows by the copies which artifact a model of an engine is."""
+        for engine in self.engines:
+            engine.models = [
+                (name, None if number == artifact.id else number) for name, number in engine.models
+            ]
 
     def _refresh(self) -> None:
         """Only while nothing is loaded. Then oMLX lists what is on the serving tier."""
@@ -544,12 +559,12 @@ class FakeModelHarbor:
         engine.awaits_refresh = False
         self.log.append("refresh")
         listed = {name for name, _ in engine.models}
+        there = [each for each in self.artifacts if each.copies.get(self.serving) == "verified"]
         for artifact in self.artifacts:
-            is_there = artifact.copies.get(self.serving) == "verified"
-            if is_there and artifact.name not in listed and self.lists_new:
+            if artifact in there and artifact.name not in listed and self.lists_new:
                 presets = dict.fromkeys(artifact.presets, True)
                 omlx.models.append(OmlxModel(artifact.name, profiles=presets))
                 engine.models.append((artifact.name, artifact.id))
-            if not is_there and (artifact.name, artifact.id) in engine.models:
+            if artifact.name in listed and artifact.name not in [each.name for each in there]:
                 omlx.models = [model for model in omlx.models if model.id != artifact.name]
-                engine.models.remove((artifact.name, artifact.id))
+                engine.models = [each for each in engine.models if each[0] != artifact.name]

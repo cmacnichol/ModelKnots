@@ -5,7 +5,7 @@ import io
 import sqlite3
 import sys
 from collections.abc import Mapping, Sequence
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,6 +25,7 @@ from modelknots.berth import Berth, HostCheck
 from modelknots.choosing import Choice, choose, find, is_listed
 from modelknots.comparing import Entry, is_same_request
 from modelknots.config import ProviderConfig
+from modelknots.leftovers import Leftovers
 from modelknots.modelharbor import Artifact, Catalog, Library, Loan, ModelHarbor
 from modelknots.problems import Problem
 from modelknots.providers.base import Active, Snapshot, engine_name
@@ -195,12 +196,25 @@ def _models(arguments: argparse.Namespace) -> int:
 
 
 def _run(arguments: argparse.Namespace) -> int:
+    with ExitStack() as at_the_end:
+        return _run_until(arguments, at_the_end)
+
+
+def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
+    """What has to be closed however it ends goes into `at_the_end`."""
     settings = config.load(arguments.config)
     setup = settings.provider(arguments.provider)
     text = prompt.read(arguments.prompt)
     provider = providers.connect(setup)
-    snapshot = providers.mark_skipped(provider.look(), setup)
+    snapshot = provider.look()
     harbor = ModelHarbor(settings.modelharbor, setup)
+    leftovers = at_the_end.enter_context(closing(Leftovers(
+        arguments.results, harbor, provider, arguments.model, _say, _agrees,
+        is_fixed=snapshot.is_fixed,
+    )))
+    if leftovers.see_to():
+        snapshot = provider.look()
+    snapshot = providers.mark_skipped(snapshot, setup, leftovers.leaving)
     if settings.modelharbor and not snapshot.is_fixed:
         chosen = _look_up(harbor, snapshot, arguments.model, setup)
     else:
@@ -247,7 +261,7 @@ def _run(arguments: argparse.Namespace) -> int:
     if host:
         _say_what_else_is_loaded(host, setup)
     print(f"\n{meaning}")
-    if not _confirmed():
+    if not _agrees("Start?"):
         print("Nothing was started.")
         return 1
 
@@ -277,15 +291,20 @@ def _run(arguments: argparse.Namespace) -> int:
             is_fixed=snapshot.is_fixed,
             copies=copies,
             refused=chosen.refused,
+            leftovers=leftovers.during_the_run(),
         )
         left = []
+        undone = [*plan.each_copy(), *leftovers.undone]
         try:
-            left.append(measure.carry_out(provider, store, run_id, plan, _say))
+            try:
+                left.append(measure.carry_out(provider, store, run_id, plan, _say))
+            finally:
+                leftovers.see_to_the_rest()
             run = store.read(run_id)
             print(f"\n{report.show(run)}")
         finally:
             # Also when it was interrupted to the last.
-            for what in filter(None, [*left, *(copy.left for copy in plan.each_copy())]):
+            for what in filter(None, [*left, *(copy.left for copy in undone)]):
                 print(f"\nnote: {what}")
     return 0 if all(test.outcome == results.TESTED for test in run.tests) else 1
 
@@ -484,9 +503,9 @@ def _say_which_are_known(began: Catalog, chosen: _Chosen) -> None:
         print("  What is unknown now cannot be added to the results later")
 
 
-def _confirmed() -> bool:
+def _agrees(question: str) -> bool:
     try:
-        return input("Start? [y/N] ").strip().lower() in ("y", "yes")
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
         return False
 

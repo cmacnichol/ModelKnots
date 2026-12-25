@@ -84,7 +84,7 @@ class Past:
         if self.artifact:
             store.set_artifact(test, self.artifact)
         if self.copy:
-            copy = store.start_copy(test, "http://ai-01.example.lan:8400", LOAN)
+            copy = store.start_copy(test, "http://ai-01.example.lan:8400", LOAN, "for a test")
             store.set_copied(copy, self.copy)
         times = zip(self.reading_s, self.writing_s, self.verdicts, strict=True)
         for number, (reading_s, writing_s, verdict) in enumerate(times):

@@ -15,7 +15,8 @@ from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration
 from modelknots.judging import Sample, State, Verdict, for_median, together
-from modelknots.modelharbor import Artifact, Copied, CopiedModel, Loan, Origin
+from modelknots.lock import Lock
+from modelknots.modelharbor import Artifact, Copied, CopiedModel, Copyable, Loan, Origin
 from modelknots.problems import Problem
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
@@ -103,6 +104,8 @@ CREATE TABLE copy (
     asked TEXT NOT NULL,
     put_back TEXT,
     taken_off TEXT,
+    request_note TEXT,
+    forgotten TEXT,
     copy_s REAL,
     waited_s REAL,
     unknown_reason TEXT
@@ -131,13 +134,16 @@ are empty without a Berth, and `problem` in them says why nothing could be check
 that a long prompt takes besides. `note` is what the user wrote about the run. A `copy` is stored
 before ModelHarbor, at the address in `modelharbor`, is asked to make it. Until `put_back`, when its
 assigned tier needed no restoring any more, the model may still be assigned to `tier` instead of
-`tier_before`. Until `taken_off`, it may still be on `tier`. `copy_s` is what the transfer took
-with the check of the files, on ModelHarbor's clock. It is a part of the end-to-end time, and
+`tier_before`. Until `taken_off`, it may still be on `tier`. When a run ends before that, the next
+one sees to it, so both can be later than the run. It finds the request among ModelHarbor's by the
+`request_note`. Neither matters any more once the copy is `forgotten`, because the request changed
+nothing or someone else has decided about the model since. `copy_s` is what the transfer took with
+the check of the files, on ModelHarbor's clock. It is a part of the end-to-end time, and
 `unknown_reason` says why it is empty. `waited_s` is the rest of the time from `asked` until the
 engine listed the model, and no part of the end-to-end time. `copied` has each model that was
 transferred for a copy, the tested one first and then what came along, such as its draft model. Its
-`source_tier` is the one it really came from. A test that found its model copied for an earlier
-test of the run has no `copy`."""
+`source_tier` is the one it really came from. A test that found its model copied for an earlier test
+of the run has no `copy`."""
 CHANGES = {
     1: (
         "ALTER TABLE sample RENAME TO old_sample",
@@ -243,6 +249,8 @@ CHANGES = {
         """,
     ),
     9: (
+        "ALTER TABLE copy ADD COLUMN request_note TEXT",
+        "ALTER TABLE copy ADD COLUMN forgotten TEXT",
         "ALTER TABLE copy ADD COLUMN copy_s REAL",
         "ALTER TABLE copy ADD COLUMN waited_s REAL",
         "ALTER TABLE copy ADD COLUMN unknown_reason TEXT",
@@ -371,6 +379,22 @@ class StoredTest:
 
 
 @dataclass(frozen=True)
+class StoredCopy:
+    """A copy for a test of which an earlier run did not see the end."""
+
+    id: int
+    run: int
+    modelharbor: str
+    """The address of the one that was asked."""
+    loan: Loan
+    asked: datetime
+    request_note: str | None
+    """None when it was stored before this was recorded."""
+    is_put_back: bool
+    """Whether its assigned tier needs nothing any more."""
+
+
+@dataclass(frozen=True)
 class StoredRun:
     id: int
     started: datetime
@@ -391,6 +415,9 @@ class StoredRun:
 class Results:
     def __init__(self, path: Path, *, create: bool) -> None:
         where = path.as_posix()
+        self._path = path
+        self._locks: dict[int, Lock] = {}
+        """One for each run that nobody else may take for a stopped one."""
         if not create and not path.is_file():
             raise Problem(f"there are no results in {where} yet")
         try:
@@ -434,6 +461,9 @@ class Results:
         self._db.execute("COMMIT")
 
     def close(self) -> None:
+        for lock in self._locks.values():
+            lock.release()
+        self._locks.clear()
         self._db.close()
 
     def start_run(
@@ -481,8 +511,12 @@ class Results:
         """What the engine calls it, once it knows it."""
         self._db.execute("UPDATE test SET model = ? WHERE id = ?", (model, test))
 
-    def start_copy(self, test: int, modelharbor: str, loan: Loan) -> int:
-        """Before ModelHarbor is asked, so that it can be undone whatever happens."""
+    def start_copy(self, test: int, modelharbor: str, loan: Loan, request_note: str) -> int:
+        """Before ModelHarbor is asked, so that it can be undone whatever happens. From now on until
+        `close`, other windows see that the run is going on."""
+        run = self._db.execute("SELECT run_id FROM test WHERE id = ?", (test,)).fetchone()[0]
+        if not self._lock(run):
+            raise Problem(f"another window has the lock of run {run}")
         return self._insert(
             "copy",
             test_id=test,
@@ -493,6 +527,7 @@ class Results:
             tier=loan.tier,
             tier_before=loan.tier_before,
             asked=_now(),
+            request_note=request_note,
         )
 
     def set_copied(self, copy: int, copied: Copied) -> None:
@@ -516,6 +551,32 @@ class Results:
 
     def set_taken_off(self, copy: int) -> None:
         self._db.execute("UPDATE copy SET taken_off = ? WHERE id = ?", (_now(), copy))
+
+    def forget_copy(self, copy: int) -> None:
+        """When there is nothing for ModelKnots to undo any more."""
+        self._db.execute("UPDATE copy SET forgotten = ? WHERE id = ?", (_now(), copy))
+
+    def copies_left(self) -> list[StoredCopy]:
+        """Those of earlier runs that may not be undone yet, the latest first. A run that is still
+        going on, or that another window takes care of, is left out. The others are this one's to
+        take care of until `close`."""
+        rows = self._db.execute(
+            "SELECT copy.*, test.run_id FROM copy JOIN test ON test.id = copy.test_id "
+            "WHERE forgotten IS NULL AND (put_back IS NULL OR taken_off IS NULL) "
+            "ORDER BY copy.id DESC"
+        ).fetchall()
+        return [_stored_copy(row) for row in rows if self._lock(row["run_id"])]
+
+    def _lock(self, run: int) -> bool:
+        """False when another window has it. Whoever kept it and was stopped has it no more."""
+        if run not in self._locks:
+            # Where SQLite keeps the files it needs beside this one, also when this is a link.
+            path = self._path.resolve()
+            lock = Lock.take(path.with_name(f"{path.name}-run{run}"))
+            if not lock:
+                return False
+            self._locks[run] = lock
+        return True
 
     def set_artifact(self, test: int, artifact: Artifact) -> None:
         self._db.execute(
@@ -730,6 +791,29 @@ def _artifact(row: sqlite3.Row) -> Artifact | None:
         format=row["format"],
         origin=Origin(row["origin"]),
         unknown_because=row["unknown_reason"],
+    )
+
+
+def _stored_copy(row: sqlite3.Row) -> StoredCopy:
+    before = row["tier_before"]
+    model = Copyable(
+        artifact=row["artifact"],
+        alias=row["alias"],
+        bytes=row["bytes"],
+        source=before,
+        brings=(),
+        fits=None,
+        assigned_tier=before,
+        used_by=None,
+    )
+    return StoredCopy(
+        id=row["id"],
+        run=row["run_id"],
+        modelharbor=row["modelharbor"],
+        loan=Loan(model, row["tier"], None, before),
+        asked=datetime.fromisoformat(row["asked"]),
+        request_note=row["request_note"],
+        is_put_back=row["put_back"] is not None,
     )
 
 

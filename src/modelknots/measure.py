@@ -2,7 +2,7 @@
 measured samples."""
 
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 
@@ -75,8 +75,15 @@ class Plan:
     refused: Mapping[Choice, str]
     """Those that are skipped, because their model cannot be copied, with the reason."""
 
+    leftovers: Sequence[CopyForTest]
+    """What earlier runs had copied and ModelHarbor may be at work on during this one."""
+
     def each_copy(self) -> list[CopyForTest]:
         return list(dict.fromkeys(self.copies.values()))
+
+    def may_move(self) -> list[CopyForTest]:
+        """What ModelHarbor may copy or remove because a run had asked for that."""
+        return [*self.leftovers, *self.each_copy()]
 
 
 class _Skipped(Exception):
@@ -125,7 +132,7 @@ def carry_out(
         finally:
             left_loaded = None if plan.is_fixed else _leave_empty(provider, say)
     results.end_run(run_id)
-    for copy in plan.each_copy():
+    for copy in plan.may_move():
         copy.look_again()
     return left_loaded
 
@@ -290,8 +297,8 @@ class _TestInProgress:
         return self._wait_for_others(only_when_idle=only_when_idle)
 
     def _wait_for_transfers(self) -> None:
-        """Until ModelHarbor is at work on nothing that this run had asked for and given up on."""
-        for copy in self.plan.each_copy():
+        """Until ModelHarbor is at work on nothing that a run had asked for and given up on."""
+        for copy in self.plan.may_move():
             try:
                 copy.wait_while_it_moves()
             except Problem as problem:
@@ -361,7 +368,7 @@ class _TestInProgress:
         should have finished by now."""
         row = self.results.add_sample(self.test_id, sample)
         others = _what_others_did(self.provider, self.choice.model, sample.answer, loads)
-        if moving := [copy.alias for copy in self.plan.each_copy() if copy.has_moved()]:
+        if moving := [copy.alias for copy in self.plan.may_move() if copy.has_moved()]:
             reason = f"ModelHarbor was copying or removing {', '.join(moving)} at the same time"
             others = Verdict(State.INVALID, reason)
         is_first = sample.is_first_answer and not self.plan.is_fixed

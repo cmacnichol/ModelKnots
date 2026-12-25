@@ -1,6 +1,6 @@
 """The provider types. Everything a type does differently is in its own module here."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import replace
 
 from modelknots.config import ProviderConfig
@@ -25,12 +25,15 @@ def connect(config: ProviderConfig) -> Provider:
     return TYPES[config.type](config)
 
 
-def mark_skipped(snapshot: Snapshot, config: ProviderConfig) -> Snapshot:
-    """The same, with a reason to skip each model that the user never wants."""
+def mark_skipped(
+    snapshot: Snapshot, config: ProviderConfig, leaving: Collection[str] = ()
+) -> Snapshot:
+    """The same, with a reason to skip each model that the user never wants, or that is `leaving`
+    the SSD."""
+    reasons = dict.fromkeys(leaving, "ModelHarbor takes it off the SSD")
+    reasons |= dict.fromkeys(config.skip, "named under skip in the config file")
     models = tuple(
-        replace(model, skip_reason=model.skip_reason or "named under skip in the config file")
-        if model.id in config.skip
-        else model
+        replace(model, skip_reason=model.skip_reason or reasons.get(model.id))
         for model in snapshot.models
     )
     return replace(snapshot, models=models)

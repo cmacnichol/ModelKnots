@@ -19,7 +19,7 @@ from modelknots.modelharbor import (
     Standing,
 )
 from modelknots.problems import Problem
-from modelknots.results import Results
+from modelknots.results import Results, StoredCopy
 
 ASK_S = 2
 WAIT_S = 300
@@ -77,8 +77,40 @@ class CopyForTest:
         """Whether ModelHarbor was asked for it, and nobody has begun to undo that."""
         self.trouble: str | None = None
         """Why there is nothing to test, once ModelHarbor was asked. No later test tries again."""
+        self._is_agreed = False
+        """The user has agreed to give it its tier back, whoever has assigned it."""
+        self._waits_long = True
+        """Off when it is not worth waiting for what only the user or the run can change."""
         self.left: str | None = None
         """What is not as it was before the test, and why, if anything."""
+
+    @classmethod
+    def of_earlier_run(
+        cls,
+        harbor: ModelHarbor,
+        results: Results,
+        stored: StoredCopy,
+        request: Request | None,
+        say: Callable[[str], None],
+        *,
+        waits_long: bool,
+    ) -> "CopyForTest":
+        """One to undo, once the user has agreed to that, or that ModelHarbor only has to take off.
+        `request` is the one to copy it, if it was found."""
+        copy = cls(harbor, results, stored.loan, say)
+        copy._copy, copy._request = stored.id, request
+        copy._is_agreed, copy._waits_long = True, waits_long
+        copy._is_put_back = stored.is_put_back
+        if stored.is_put_back:
+            # ModelHarbor takes it off without being asked, so nobody waits for it to begin.
+            copy._has_waited, copy.left = True, copy._still_there(None)
+        else:
+            copy.left = copy._still_assigned("ModelKnots was stopped before that")
+        return copy
+
+    def wait_again(self) -> None:
+        """Call this when a run unloads everything. It is what a removal may have waited for."""
+        self._waits_long, self._has_waited = True, False
 
     @property
     def artifact(self) -> int:
@@ -112,7 +144,7 @@ class CopyForTest:
         self._finished_before = self._harbor.finished_copies()
         asked = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
         self._note = f"{FOR_THE_TEST} of {self.alias}, asked {asked}"
-        self._copy = self._results.start_copy(test_id, self._harbor.address, loan)
+        self._copy = self._results.start_copy(test_id, self._harbor.address, loan, self._note)
         self.is_held = True
         self.left = self._still_assigned("the run was stopped before that")
         self._say(
@@ -203,9 +235,10 @@ class CopyForTest:
             return
         self.is_held = False
         loan, patience, began = self._loan, _Patience(self._say), time.monotonic()
+        is_refused = False
         self._say(f"Giving {self.alias} back to {loan.tier_before}")
         while True:
-            problem = None
+            problem, was_refused, is_refused = None, is_refused, False
             try:
                 if self._is_as_before(time.monotonic() - began):
                     self._put_back_is_done()
@@ -213,6 +246,7 @@ class CopyForTest:
             except Problem as found:
                 # Whatever it is, it may be over the next time.
                 problem = str(found)
+                is_refused = isinstance(found, Refused) and not self._waits_long
             back = self._back
             if back and back.is_pending:
                 problem = "it wants your approval"
@@ -228,7 +262,12 @@ class CopyForTest:
                 self.left = self._still_assigned(
                     "ModelHarbor accepted the request, but the model did not get its tier back"
                 )
-            if (back and back.is_declined) or not patience.lasts(None, problem):
+            if is_refused:
+                # Once more, because it also refuses what someone else has just done.
+                goes_on = not was_refused
+            else:
+                goes_on = not (back and back.is_declined) and patience.lasts(None, problem)
+            if not goes_on:
                 self._has_given_up = True
                 return
             time.sleep(ASK_S)
@@ -236,14 +275,14 @@ class CopyForTest:
     def _is_as_before(self, waited_s: float) -> bool:
         """Whether its assigned tier needs nothing any more. Otherwise it asks for that."""
         loan = self._loan
-        if not self._request:
+        if not self._request and not self._is_agreed:
             self._request = self._harbor.find_request(self._note)
-        if not self._request:
-            # Its answer got lost, so it may still be carried out.
-            return waited_s >= SETTLE_S
-        if self._request.is_pending:
+            if not self._request:
+                # Its answer got lost, so it may still be carried out.
+                return waited_s >= SETTLE_S
+        if self._request and self._request.is_pending:
             self._request = self._withdrawn(self._request)
-        if self._request.is_declined:
+        if self._request and self._request.is_declined:
             # It changed nothing. If the model is on that tier now, someone else wants it there.
             return True
         standing = self._harbor.standing(self.artifact, loan.tier, Goal.REMOVE)
@@ -278,7 +317,8 @@ class CopyForTest:
                     self.left = reason
                     return
                 held_up = standing.held_up or held_up
-            if not patience.lasts(standing, held_up):
+            is_worth_it = self._waits_long or not (standing and standing.held_up)
+            if not is_worth_it or not patience.lasts(standing, held_up):
                 self.left = self._still_there(held_up)
                 return
             time.sleep(ASK_S)
@@ -312,14 +352,26 @@ class CopyForTest:
         if self._copy is None or self.is_held or not self.left:
             return None
         try:
+            # The request first: it may be approved at any moment, and then the tier changes.
+            is_over = self._is_put_back or self._request_is_over()
             standing = self._harbor.standing(self.artifact, self._loan.tier, Goal.REMOVE)
         except Problem:
             return None
-        if not self._is_put_back and standing.assigned_tier != self._loan.tier:
+        if is_over and not self._is_put_back and standing.assigned_tier != self._loan.tier:
             self._put_back_is_done()
         if self._is_put_back and not standing.has_copy and not standing.is_moving:
             self._taken_off_is_done()
         return standing
+
+    def _request_is_over(self) -> bool:
+        """Whether the one to copy it can change nothing any more."""
+        if not self._request:
+            if self._is_agreed:
+                return True
+            self._request = self._harbor.find_request(self._note)
+        elif self._request.is_pending:
+            self._request = self._harbor.request(self._request.id)
+        return self._request is not None and not self._request.is_pending
 
     def _why_it_stays(self, standing: Standing) -> str | None:
         tier = self._loan.tier
@@ -346,11 +398,19 @@ class CopyForTest:
         try:
             return self._harbor.cancel(request.id)
         except Refused:
+            now = self._harbor.request(request.id)
+            if now.is_pending:
+                raise
             # The user has just decided on it.
-            return self._harbor.request(request.id)
+            return now
 
     def _still_assigned(self, why: str) -> str:
         loan = self._loan
+        if self._request and self._request.is_pending:
+            return (
+                f"ModelHarbor still has the request to assign {self.alias} to {loan.tier}. "
+                f"Withdraw it there: {why}"
+            )
         return (
             f"{self.alias} is still assigned to {loan.tier}. Assign it to {loan.tier_before} in "
             f"ModelHarbor again: {why}"

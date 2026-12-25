@@ -22,6 +22,8 @@ JOBS = 200
 """How many of its latest jobs to look at."""
 CLOCKS_S = 1
 """How much more time than ModelKnots' clock the one of ModelHarbor may count for the same."""
+REQUESTS = 1000
+"""How many of its latest requests to look through for one that was sent before."""
 
 
 class Origin(StrEnum):
@@ -214,6 +216,12 @@ class Request:
     """What became of asking for a move."""
 
     id: int
+    artifact: int
+    tier: str
+    note: str | None
+    """What it was sent with. Unlike the number, it is never used again."""
+    is_assignment: bool
+    """Off for a one-time move, which leaves the assigned tier as it is."""
     state: str
     detail: str | None
 
@@ -225,6 +233,10 @@ class Request:
     @property
     def is_declined(self) -> bool:
         return self.state == "cancelled"
+
+    @property
+    def is_done(self) -> bool:
+        return self.state == "done"
 
 
 class Goal(StrEnum):
@@ -318,6 +330,9 @@ class ModelHarbor:
         assert self._setup
         return self._setup.address
 
+    def is_at(self, address: str) -> bool:
+        return self._setup is not None and self._setup.address == address
+
     def look(self) -> Catalog:
         """Never fails."""
         if not self._api:
@@ -389,12 +404,15 @@ class ModelHarbor:
     def request(self, number: int) -> Request:
         return self._get(f"/api/moves/{number}", _request)
 
+    def requests(self) -> list[Request]:
+        """The latest first, up to `REQUESTS` of them."""
+        return self._get(
+            f"/api/moves?limit={REQUESTS}", lambda answer: [_request(each) for each in answer]
+        )
+
     def find_request(self, note: str) -> Request | None:
         """The one that was sent with that note, among the latest."""
-        return self._get(
-            "/api/moves",
-            lambda answer: next((_request(each) for each in answer if each["note"] == note), None),
-        )
+        return next((each for each in self.requests() if each.note == note), None)
 
     def standing(self, artifact: int, tier: str, goal: Goal) -> Standing:
         # In this order, so that the state of the copies is the latest.
@@ -698,7 +716,15 @@ def gb(count: int) -> str:
 
 
 def _request(answer: Any) -> Request:
-    return Request(answer["id"], answer["state"], _text(answer["detail"]))
+    return Request(
+        answer["id"],
+        answer["artifact_id"],
+        answer["tier"],
+        answer["note"],
+        answer["assign"],
+        answer["state"],
+        _text(answer["detail"]),
+    )
 
 
 @dataclass(frozen=True)

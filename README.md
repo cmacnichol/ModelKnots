@@ -344,7 +344,24 @@ Skips     ModelHarbor cannot copy some-huge-model-8bit for a test: it has 310.0 
 - When you press Ctrl+C, the model in progress gets its tier back, and those after it are never copied.
 - ModelHarbor may get to a removal only after ModelKnots gave up waiting for it. ModelKnots then waits for it before the next load, and repeats a sample that it disturbed.
 
-**If ModelKnots is killed or the computer goes off during the run, the model stays assigned to the SSD.** Assign it to its old tier in ModelHarbor then. The table `copy` in the results file has the tier in `tier_before`. Cleaning up after that is [issue 18](https://github.com/cmacnichol/ModelKnots/issues/18).
+**If ModelKnots is killed or the computer goes off during the run, the model stays assigned to the SSD.** The next run with the same results file names it before anything else, and asks:
+
+```text
+Leftover  glm-5-4bit, 132.0 GB, is assigned to ssd. Run 12 had it assigned there for a test (2026-12-25 14:03) and did not undo that
+          Before that its assigned tier was nas. Once it is nas again, ModelHarbor takes the model off ssd
+Assign glm-5-4bit to nas again? [y/N]
+```
+
+| | |
+|---|---|
+| You say no | Nothing is changed, and the next run asks again |
+| You have assigned the model to another tier since, or it is off the SSD already | It is not named, and no later run names it either |
+| The request for the copy still waits for your approval | The question is whether to withdraw it |
+| The run is to test this very model | It gets its old tier back only after the run |
+| It is loaded | It gets its old tier back, and ModelHarbor takes it off the SSD once it is unloaded. The run unloads nothing for that before you have agreed to it |
+| ModelHarbor does not answer, or the config file names another one | The run says what may be left and goes on. The next one looks again |
+
+Only `run` does this. The other commands change nothing in ModelHarbor and do not ask it about this. A run in another window that is still going on is not taken for a stopped one: as long as it runs, it keeps a file such as `modelknots.db-run12` locked beside the results file. The file is empty, and one that a stopped run left does no harm.
 
 For now, such a model needs an assigned tier in ModelHarbor, and nothing that is copied along, such as a draft model. A model that ModelHarbor counts as in use even when it is not loaded, such as one that a workload of Berth names, is refused, because its copy would stay on the SSD. The other cases are [planned](HANDOFF.md#step-2-choosing-models-through-modelharbor).
 
