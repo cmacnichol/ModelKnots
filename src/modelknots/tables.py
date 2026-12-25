@@ -215,7 +215,7 @@ when its assigned tier needed no restoring any more, the model may still be assi
 instead of `tier_before`. Without a `tier_before` it had no assigned tier: ModelHarbor was asked to
 move it to `tier` once, and `put_back` is when it accepted to move it back to `goes_back_to`, or
 need not. Until `taken_off`, it may still be on `tier`. `brings` is what came along, as JSON: for
-each the `artifact`, `name` and `bytes`, and in `stays` whether ModelHarbor leaves it on `tier`.
+each the `artifact`, `name` and `bytes`, and in `stays` whether ModelHarbor may leave it on `tier`.
 When a run ends before `put_back` or `taken_off`, the next one sees to it, so both can be later than
 the run.
 It finds the request among ModelHarbor's by the `request_note`. Neither matters any more once the

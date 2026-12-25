@@ -530,7 +530,9 @@ Added by the user on 2026-12-25. ModelKnots runs as a Docker image on the user's
 
 **The service was tried on the same day** with Compose, as a project of its own with a simulated engine: a job started at its set time without a question, a second run beside it was refused, and `docker stop` in the middle of a test unloaded the model and ended with code 0, in 12 and 13 seconds with an answer of 12. The same for a run that was started with `docker exec`. After the next start, the service had its job again and did not repeat the time.
 
-**Not tried:** the service and the web app in a Swarm, several nodes, a registry, `docker/stack.example.yml` against the real host, and a run on the real host from any container.
+**The service with its web app was tried in the Swarm** on that day as well: the login with the password from a secret, a run from the browser, and a job that began by itself at its set time. The service was replaced by a new one in the middle of that job's run (`docker service update --force`): the old one ended after 13 seconds with code 0 and nothing loaded, and the new one went on with the job's next time.
+
+**Not tried:** several nodes, a registry, `docker/stack.example.yml` against the real host, and a run on the real host from any container.
 
 An earlier trial on the same day, with a throwaway image:
 
@@ -587,18 +589,27 @@ It is public, under the MIT licence. Prepared on 2026-12-25:
 - An open question counts as a no after 10 minutes. Decided while building, open to change.
 - **Its look follows the dashboard of oMLX,** as the user asked on 2026-12-25: black, white and greys, choices as pills, cards with a grey strip and a dark terminal, in light and dark. Code, icons and the choice of fonts are its own, and nothing is loaded from elsewhere.
 - Pages are made on the server (Starlette, Jinja2, uvicorn, in the extra `web`), and work without JavaScript, except for the tips of the charts, the search and the copy button. The charts are SVG of our own (`web/chart.py`).
-- **Access** (`web/access.py`): without a password it only listens on this computer, and only takes requests that name it as such, against a foreign site whose name leads here. Forms are only taken from its own pages. Any other address needs a password. A second secret opens `/api/latest` for reading and nothing else, meant for ModelHarbor.
+- **Access** (`web/access.py`): without a password it only listens on this computer, and only takes requests that name it as such, against a foreign site whose name leads here. Forms are only taken from its own pages. Any other address needs a password. A second secret opens `/api/latest` and `/api/tests` for reading and nothing else, meant for ModelHarbor.
 - The prompt is chosen by name only. The page would otherwise read any file that the service can.
 
 Tested with simulated services, with results in a file and in PostgreSQL, and looked at in a browser with made-up results. **Not tried:** with the real host, and behind a proxy with HTTPS.
 
 ### Step 6: changes in the sister projects
 
-- **ModelHarbor** shows the latest results and a link on a model's page, read-only, and leaves benchmark traffic out of its usage counts.
-- **ModelHarbor** takes a draft model without an assigned tier off the serving tier together with the last model there that needs it ([ModelHarbor #329](https://github.com/cmacnichol/ModelHarbor/issues/329), opened 2026-12-25). Now it stays after a one-time move back, and nobody can move it alone. ModelHarbor only offers to take it off when it was unused for `idle_days`, 14 unless changed. Once it does this, ModelKnots waits for that removal too, and its question and note no longer say that the draft model stays.
-- **ModelHarbor's plan** still lists "benchmark records" under phase 4. Remove that and record the decision for a dedicated app.
+**ModelHarbor's part is written, but not merged there.** It is on local branches that the user has to look at and push.
+
+- **ModelHarbor** shows the latest results and a link on a model's page, read-only, and leaves benchmark traffic out of its usage counts. Written on 2026-12-25 on the branch `claude/modelknots-results`. Tested with all of its own tests, and in a browser beside this web app with made-up results. Not tried with a real engine or the ModelHarbor in use.
+  - It asks this app, never the other way round: `/api/latest` for the page, `/api/tests` for the counts, each time its worker runs. So ModelKnots needs no key that may change ModelHarbor.
+  - It needs `modelknots.url` in its `harbor.yml`, and `MODELHARBOR_MODELKNOTS_TOKEN`, the same as `MODELKNOTS_API_TOKEN` here.
+  - An engine counts a request of a test like any other. One was enough for ModelHarbor to propose a copy to the SSD (`demand_uses` is 1 unless changed), and it made an unused model look used. Now each hour also has the number of its tests. While a test goes on, all requests for its model count as tests.
+  - Tests are matched by alias, repository and revision. A test whose artifact is unknown here still counts as use there.
+- **ModelHarbor** takes a draft model without an assigned tier off the serving tier together with the last model there that needs it ([ModelHarbor #329](https://github.com/cmacnichol/ModelHarbor/issues/329), opened 2026-12-25). Until then it stays after a one-time move back, and nobody can move it alone. ModelHarbor only offers to take it off when it was unused for `idle_days`, 14 unless changed.
+  - Written on 2026-12-25 on the branch `claude/329-draft-leaves-with-its-model`, with all of its own tests, but with no real engine or agent. The model goes first, then the draft model, and the request is done only then.
+  - ModelKnots works with both: it waits until ModelHarbor's request is done and names a draft model that is still there. Before that nobody can tell, so its question says that the draft model *may* stay.
+  - Seen on the way: the guards table in ModelHarbor's `docs/tiering.md` says that a draft model is not removed while its model stays there. On the serving tier the code leaves drafts out of that, so `idle` and `pressure` can take one from a model that is still there. Not reported yet.
+- **ModelHarbor's plan** no longer lists "benchmark records" under phase 4 and has the decision for a dedicated app, on the same branch.
 - **Berth** gets a way to reserve the host for a test. Its documented API has none. The command that loads a model without a request is there ([Berth #103](https://github.com/cmacnichol/Berth/issues/103), done).
-- **Berth** could also tell the type and version of each engine, and what it was started with. Without that, no result through it has a fingerprint, and samples of its oMLX are unverified. Not asked for yet.
+- **Berth** could also tell the type and version of each engine, and what it was started with. Without that, no result through it has a fingerprint, and samples of its oMLX are unverified. The versions are asked for there ([Berth #130](https://github.com/cmacnichol/Berth/issues/130), open), the rest is not.
 
 ## What is known about the APIs
 

@@ -668,17 +668,17 @@ A model that ModelHarbor counts as in use even when it is not loaded, such as on
 
 #### Models without an assigned tier, and draft models
 
-A model without an assigned tier is one that ModelHarbor places by itself. It stays that way: ModelHarbor moves it to the SSD once and back once, without assigning it. What the model needs, such as its draft model, comes along. The question names it, with its size and whether it stays on the SSD:
+A model without an assigned tier is one that ModelHarbor places by itself. It stays that way: ModelHarbor moves it to the SSD once and back once, without assigning it. What the model needs, such as its draft model, comes along. The question names it, with its size and whether it may stay on the SSD:
 
 ```text
 Copies    qwen3-30b-long, 35.0 GB, from nas to ssd, which has room for 250.0 GB
-          qwen3-30b-long-draft, 1.2 GB, comes along and stays on ssd afterwards
+          qwen3-30b-long-draft, 1.2 GB, comes along and may stay on ssd afterwards
           It has no assigned tier in ModelHarbor, so it is moved to ssd once, for the test
           Afterwards it is moved back to nas, still without an assigned tier
 ```
 
 - **The model goes back to the fastest ready tier that has it.** When only the archive has it, it is refused before anything is copied, because ModelHarbor does not move a model there once.
-- **A draft model stays on the SSD after such a move, and a `note:` at the end of the run names it.** ModelHarbor lets nobody move it alone, but offers to take it off once it was unused for some time, 14 days unless you changed that. When the model has an assigned tier, its draft model is taken off with it, unless a model without one needs it too. A draft model that was on the SSD before always stays.
+- **A draft model stays on the SSD after such a move, unless your ModelHarbor takes it off after the model** ([ModelHarbor #329](https://github.com/cmacnichol/ModelHarbor/issues/329)). The run waits as long as ModelHarbor is at it, and a `note:` at the end names a draft model that is left. ModelHarbor lets nobody move it alone, but offers to take it off once it was unused for some time, 14 days unless you changed that. When the model has an assigned tier, its draft model is taken off with it, unless a model without one needs it too. A draft model that was on the SSD before always stays.
 - ModelHarbor may copy the model to the SSD again by itself when its `demand` rule is automatic, because the test counts as use. The run then ends with a `note:`, if that has begun by then. By default the rule only proposes the copy, which then waits for your approval.
 
 #### What the copy took
@@ -866,11 +866,18 @@ It is then at <http://127.0.0.1:8642>. Another address goes behind the option, s
 | Variable | |
 |---|---|
 | `MODELKNOTS_WEB_PASSWORD` | At least 8 characters. Whoever has it can start runs, and so unload every model of your providers. A login ends after 12 hours or when the service does |
-| `MODELKNOTS_API_TOKEN` | Optional. Lets another program read `/api/latest` with `Authorization: Bearer TOKEN`, and nothing else |
+| `MODELKNOTS_API_TOKEN` | Optional. Lets another program read [the results](#for-another-program) with `Authorization: Bearer TOKEN`, and nothing else |
 
 Both can also come from a file, with `_FILE` at the end of the name, [as keys do](#setting-up). The web app speaks plain HTTP, so anyone who can listen in on the network can read the password. Put a proxy with HTTPS in front of it where that matters. The proxy has to pass on the `Host` header and to set `X-Forwarded-Proto`.
 
-`/api/latest` has the latest result of each series as JSON: the model with its source repository, quantization and revision, the engine, the prompt, the speeds and times, and the paths of the pages about it. It has no notes and no answers.
+### For another program
+
+Two addresses of the web app answer with JSON. ModelHarbor can use both. Neither has a note or an answer of a model.
+
+| Address | What it has |
+|---|---|
+| `/api/latest` | The latest result of each series: the model with its source repository, quantization and revision, the engine, the prompt, the speeds and times, and the paths of the pages about it |
+| `/api/tests?days=30` | Each test that began in these days, up to 366: the model with its alias in ModelHarbor, source repository and revision, when the test began and ended, and how many requests it has sent. An engine counts these requests like any other, so a program that wants to know how much a model is used can take them off. `ended` is null while the test goes on |
 
 ## Comparing results
 
