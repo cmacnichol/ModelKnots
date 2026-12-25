@@ -542,6 +542,7 @@ def test_an_old_page_answers_no_new_question(app, omlx):
     browser.wait_for("[y/N] n")
     again = browser.press(old, "Start")
     assert again.code == 400 and "answered already" in again.text
+    assert browser.service.command.wait(30)
 
     browser.press(browser.get("/new"), "Show the plan", model=["Gemma-4"])
     new = browser.wait_for("Start this run?")

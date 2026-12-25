@@ -2,6 +2,7 @@
 the tests have a server, the connection to it is really cut."""
 
 import _thread
+import os
 import shutil
 import sqlite3
 import stat
@@ -605,6 +606,8 @@ def test_nothing_is_asked_or_undone_when_nothing_can_be_written(
             server.execute(f"ALTER DATABASE {DATABASE} SET default_transaction_read_only = on")
     else:
         FILE.chmod(stat.S_IREAD)
+        if os.access(FILE, os.W_OK):
+            pytest.skip("root may write to any file")
     omlx.log.clear()
     try:
         result = start_with(models=(QWEN,))
