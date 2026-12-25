@@ -18,6 +18,7 @@ from modelknots.judging import (
     judge,
     judge_settings,
 )
+from modelknots.modelharbor import Artifact
 from modelknots.problems import Problem
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Provider, Snapshot
@@ -48,6 +49,9 @@ class Plan:
     choices: tuple[Choice, ...]
     prompt: Prompt
     output_tokens: int
+    identify: Callable[[str, Artifact | None], Artifact]
+    """Tells what a model is, by the name the engine uses. It is asked right before the load and,
+    together with what it said then, at the end of the test."""
 
 
 class _Skipped(Exception):
@@ -112,10 +116,19 @@ class _TestInProgress:
         before = self.provider.configuration(self.choice.model, self.choice.preset)
         self.results.set_configuration(self.test_id, before)
         self.results.set_memory_limit(self.test_id, self.provider.memory().limit)
+        artifact = self._identify(None)
         try:
-            self._take_samples()
+            try:
+                self._take_samples()
+            finally:
+                self._read_configuration_again(before)
         finally:
-            self._read_configuration_again(before)
+            self._identify(artifact)
+
+    def _identify(self, earlier: Artifact | None) -> Artifact:
+        artifact = self.plan.identify(self.choice.model, earlier)
+        self.results.set_artifact(self.test_id, artifact)
+        return artifact
 
     def _take_samples(self) -> None:
         for number in range(SAMPLES + 1):

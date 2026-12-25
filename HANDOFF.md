@@ -1,6 +1,6 @@
 # ModelKnots handoff
 
-Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> [model[:preset] ...]` with `modelknots show`, which test models and show the stored results ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). One run covers every chat model, or the models and presets that are named ([issue 7](https://github.com/cmacnichol/ModelKnots/issues/7)). Each sample is judged valid, invalid or unverified ([issue 5](https://github.com/cmacnichol/ModelKnots/issues/5)), and each test keeps its configuration ([issue 6](https://github.com/cmacnichol/ModelKnots/issues/6)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). Both commands worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else, the judging, the configuration, presets and runs over several models included, is tested with a simulated oMLX only. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
+Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> [model[:preset] ...]` with `modelknots show`, which test models and show the stored results ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). One run covers every chat model, or the models and presets that are named ([issue 7](https://github.com/cmacnichol/ModelKnots/issues/7)). Each sample is judged valid, invalid or unverified ([issue 5](https://github.com/cmacnichol/ModelKnots/issues/5)), and each test keeps its configuration ([issue 6](https://github.com/cmacnichol/ModelKnots/issues/6)) and, with ModelHarbor, the exact revision of its model ([issue 9](https://github.com/cmacnichol/ModelKnots/issues/9)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). Both commands worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else, the judging, the configuration, presets and runs over several models included, is tested with a simulated oMLX only. The lookup in ModelHarbor was tried that day on a real one, outside of a run. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
 
 ## Goal
 
@@ -141,7 +141,7 @@ How this works since issue 7:
 
 **Origin** is one of:
 
-- `local`: the model was already on the inference host's SSD when the run began. Every model in step 1.
+- `local`: the model was already on the inference host's SSD when the run began, as ModelHarbor's serving tier shows. In step 1 it is this or unknown.
 - `copied`: ModelHarbor copied it there for this run. Store the source tier's name and role as ModelHarbor gives them.
 - `unknown`: neither can be told.
 
@@ -166,6 +166,20 @@ How this works since issue 6:
 - The macOS version is not stored. oMLX 0.8.9 reports it only within the results of its own benchmark.
 
 **ModelHarbor lookup.** When its address is configured, look up alias, revision and quantization, read only. This belongs in step 1 because the revision cannot be recovered later: a model updated in place keeps its folder and its name in the engine.
+
+How this works since issue 9:
+
+- ModelKnots asks before the question whether to start, right before each load and again at the end of each test. The first answer is what counts as "when the run began", so it decides the origin.
+- It asks for each test, because unloading everything lets ModelHarbor carry out updates that were waiting for a model to be idle.
+- **A wrong revision could never be corrected later, so in doubt it is unknown.** When the answers before the load and at the end of the test name different artifacts, nobody can tell which files were loaded, and the artifact is unknown. When ModelHarbor could not be asked at one of the two moments, the other answer counts.
+- An artifact counts only with a verified copy on the serving tier at that moment. ModelHarbor's report about an engine may be 45 seconds old by default (three intervals of 15), and still name the artifact from before an update. The state of the copies changes as soon as the agent reports that the files are replaced.
+- Two things stay undetected. Files replaced around a load by an agent that has not reported it by the end of the test, which takes an agent that stops at that moment. And files replaced during a test for which ModelHarbor could answer only once.
+- An engine is taken for the provider when host and port are the same, as the address ModelHarbor's agent reads or as its `client_url`. A loopback address proves nothing, because the agent may run on another computer. Then, and when several engines share an address, the user names the engine as `modelharbor_engine`.
+- Only a report with the status `reachable` is used. ModelHarbor may replace files in use while it takes the engine to be down.
+- One answer may take 10 seconds. A ModelHarbor that hangs therefore costs up to 20 seconds for each test, and never during an answer.
+- A local artifact has no source, so its repository and revision are unknown. ModelHarbor also leaves the quantization of some models empty.
+- A model is recognised by repository and quantization when both are known (`Artifact.model`), else by the engine's name. So far this only decides what `show` says, since nothing compares results yet. Two tests of one model, one of them without ModelHarbor, are recognised differently. [Issue 11](https://github.com/cmacnichol/ModelKnots/issues/11) has to decide what to do with them.
+- The folder and the size of a model are not stored yet. The size comes with [issue 8](https://github.com/cmacnichol/ModelKnots/issues/8).
 
 **Rules for a valid result:**
 
@@ -292,13 +306,15 @@ On macOS, `purge` does it and needs root. None of the three engines has a call f
 
 ### ModelHarbor
 
+Read in the source of `c0ced68`, and the first three rows confirmed on a real one of that version on 2026-12-24: 14 models of an oMLX, all matched to an artifact with a verified copy on the serving tier, one of them without a quantization. The three answers took 0.3 s together.
+
 Reads need no admin token, though a proxy in front may ask for a login. Requests that change something need it when one is set.
 
 | Need | How |
 |---|---|
-| Which artifact an engine's model is | `GET /api/engines`: `model` and `artifact_id` |
-| Alias, repository, revision, quantization, size, copies per tier | `GET /api/catalog/artifacts` |
-| Tier names, levels and roles | `GET /api/tiers` |
+| Which artifact an engine's model is | `GET /api/engines`: `hosts[].engines[].models[]` with `model` and `artifact_id`, which is null for an unknown one. For oMLX it lists every model, loaded or not. `url` is where the agent reads the engine, `client_url` only what the owner has set, and `status` says how current the report is |
+| Alias, repository, revision, quantization, size, copies per tier | `GET /api/catalog/artifacts`: `alias`, `repo`, `revision`, `quantization`, `format`, `total_bytes` and `copies[]` with `tier` and `state`. Superseded revisions are listed too. The `repo` of a local artifact is `local/<name>`, without a revision |
+| Tier names, levels and roles | `GET /api/tiers`: `name`, `level` and `role`. At most one has the role `serving` |
 | Copy a model to the SSD (step 2) | `POST /api/moves` with `artifact`, `tier`, `source: "api"` and `assign: false` for a one-time move. The tier is the one with the role `serving` |
 | Follow that request | `GET /api/moves/{id}`: `phase`, `reason` and `progress` |
 | Copy time and source tier | `GET /api/jobs`: `source_tier`, `started`, `finished`, `bytes_total`. The time includes checking the files |

@@ -14,12 +14,13 @@ from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration
 from modelknots.judging import Sample, State, Verdict, together
+from modelknots.modelharbor import Artifact, Origin
 from modelknots.problems import Problem
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
 
 DEFAULT_PATH = Path("data/modelknots.db")
-LAYOUT = 4
+LAYOUT = 5
 """Kept in the file as `user_version`. Raise it with every change of the tables, and add the way
 from the one before to `CHANGES`."""
 TABLES = f"""
@@ -50,7 +51,14 @@ CREATE TABLE test (
     skip_reason TEXT,
     configuration TEXT,
     configuration_fingerprint TEXT,
-    memory_limit_bytes INTEGER
+    memory_limit_bytes INTEGER,
+    alias TEXT,
+    source_repository TEXT,
+    revision TEXT,
+    quantization TEXT,
+    format TEXT,
+    origin TEXT,
+    unknown_reason TEXT
 );
 CREATE TABLE sample (
     id INTEGER PRIMARY KEY,
@@ -144,6 +152,15 @@ CHANGES = {
         "ALTER TABLE test ADD COLUMN skip_reason TEXT",
         "ALTER TABLE sample ADD COLUMN load_within INTEGER NOT NULL DEFAULT 0",
     ),
+    4: (
+        "ALTER TABLE test ADD COLUMN alias TEXT",
+        "ALTER TABLE test ADD COLUMN source_repository TEXT",
+        "ALTER TABLE test ADD COLUMN revision TEXT",
+        "ALTER TABLE test ADD COLUMN quantization TEXT",
+        "ALTER TABLE test ADD COLUMN format TEXT",
+        "ALTER TABLE test ADD COLUMN origin TEXT",
+        "ALTER TABLE test ADD COLUMN unknown_reason TEXT",
+    ),
 }
 """What turns a file with this layout into one with the next. These stay as they are when `TABLES`
 changes."""
@@ -166,6 +183,8 @@ class StoredTest:
     """None when it was stored before this was recorded, or ended before it was read."""
     memory_limit_bytes: int | None
     """The engine's, right before the load."""
+    artifact: Artifact | None
+    """None when it was stored before this was recorded, or ended before it was looked up."""
     samples: tuple[Sample, ...]
     """In the order they were taken."""
 
@@ -270,6 +289,22 @@ class Results:
             "test", run_id=run, model=choice.model, preset=choice.preset, started=_now()
         )
 
+    def set_artifact(self, test: int, artifact: Artifact) -> None:
+        self._db.execute(
+            "UPDATE test SET alias = ?, source_repository = ?, revision = ?, quantization = ?, "
+            "format = ?, origin = ?, unknown_reason = ? WHERE id = ?",
+            (
+                artifact.alias,
+                artifact.repository,
+                artifact.revision,
+                artifact.quantization,
+                artifact.format,
+                artifact.origin,
+                artifact.unknown_because,
+                test,
+            ),
+        )
+
     def set_configuration(self, test: int, configuration: Configuration) -> None:
         self._db.execute(
             "UPDATE test SET configuration = ?, configuration_fingerprint = ? WHERE id = ?",
@@ -364,6 +399,7 @@ class Results:
             skip_reason=row["skip_reason"],
             configuration=stored and Configuration.from_json(stored),
             memory_limit_bytes=row["memory_limit_bytes"],
+            artifact=_artifact(row),
             samples=tuple(_sample(row) for row in samples),
         )
 
@@ -376,6 +412,20 @@ class Results:
             )
             assert cursor.lastrowid is not None
             return cursor.lastrowid
+
+
+def _artifact(row: sqlite3.Row) -> Artifact | None:
+    if row["origin"] is None:
+        return None
+    return Artifact(
+        alias=row["alias"],
+        repository=row["source_repository"],
+        revision=row["revision"],
+        quantization=row["quantization"],
+        format=row["format"],
+        origin=Origin(row["origin"]),
+        unknown_because=row["unknown_reason"],
+    )
 
 
 def _sample(row: sqlite3.Row) -> Sample:

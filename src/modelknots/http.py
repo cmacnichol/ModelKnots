@@ -1,4 +1,4 @@
-"""Talking to a provider over HTTP, with errors the user can act on."""
+"""Talking to a service over HTTP, with errors the user can act on."""
 
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -9,7 +9,6 @@ from typing import Any
 import httpcore
 import httpx
 
-from modelknots.config import ProviderConfig
 from modelknots.problems import Problem
 
 CONNECT_S = 5
@@ -21,15 +20,18 @@ STEP_S = 0.2
 
 
 class Api:
-    def __init__(self, provider: ProviderConfig, *, key_hint: str) -> None:
-        """`key_hint` says which key this provider type needs."""
-        self._provider = provider
-        self._who = f"{provider.name} at {provider.address}"
-        self._key_hint = key_hint
-        self._key = provider.key()
+    def __init__(
+        self, name: str, address: str, *, key: str | None = None, refused: str, unclear: str
+    ) -> None:
+        """`refused` is what to say when it does not let ModelKnots in, and `unclear` what to check
+        when its answers are not as expected."""
+        self._who = f"{name} at {address}"
+        self._refused = refused
+        self._unclear = unclear
+        self._key = key
         self._limit = _Limit()
         self._http = httpx.Client(
-            base_url=provider.address,
+            base_url=address,
             headers={"Authorization": f"Bearer {self._key}"} if self._key else {},
             timeout=httpx.Timeout(ANSWER_S, connect=CONNECT_S),
             transport=_Transport(self._limit),
@@ -37,12 +39,16 @@ class Api:
             trust_env=False,
         )
 
-    def get[T](self, path: str, read: Callable[[Any], T]) -> T:
+    def get[T](
+        self, path: str, read: Callable[[Any], T], *, within_s: float | None = None
+    ) -> T:
         """What `read` makes of the JSON answer."""
-        self._limit.begin(ANSWER_S)
+        self._limit.begin(within_s or ANSWER_S)
         with self._reaching():
             answer = self._http.get(path)
         self._check(answer, path, (200,))
+        if answer.headers.get("Content-Type", "").startswith("text/html"):
+            raise Problem(f"{self._who} answered {path} with a web page, probably a login")
         with self.understanding(path):
             return read(answer.json())
 
@@ -88,11 +94,11 @@ class Api:
         except (ValueError, KeyError, TypeError, AttributeError, IndexError):
             raise Problem(
                 f"{self._who} answered {path} with something ModelKnots does not understand. "
-                "Check the address and the type"
+                f"{self._unclear}"
             ) from None
 
     def failed(self, path: str, message: str) -> Problem:
-        """For an error the provider describes itself. It is stored, so the key is taken out."""
+        """For an error the service describes itself. It is stored, so the key is taken out."""
         said = " ".join(message.split())
         if self._key:
             said = said.replace(self._key, "(key)")
@@ -110,12 +116,14 @@ class Api:
         if status in ok:
             return
         if status in (401, 403):
-            env = self._provider.key_env
-            refused = f"refused the key in {env}" if env else "wants a key, and key_env is not set"
-            raise Problem(f"{self._who} {refused}. {self._key_hint}")
+            raise Problem(f"{self._who} {self._refused}")
         if status == 429:
+            cause = ". Several wrong keys cause this" if self._key else ""
+            raise Problem(f"{self._who} asks to wait before trying again{cause}")
+        if 300 <= status < 400:
             raise Problem(
-                f"{self._who} asks to wait before trying again. Several wrong keys cause this"
+                f"{self._who} answered {path} by leading elsewhere (status {status}), "
+                "probably to a login"
             )
         if message := _message(answer):
             raise self.failed(path, f"{message} (status {status})")

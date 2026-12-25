@@ -6,7 +6,7 @@ import pytest
 from conftest import KEY_ENV
 from fake_omlx import FakeOmlx
 
-from modelknots.providers import http
+from modelknots import http
 
 
 def failed(result) -> str:

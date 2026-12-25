@@ -1,4 +1,6 @@
+import sqlite3
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,6 +11,34 @@ from modelknots import measure
 from modelknots.cli import main
 
 KEY_ENV = "MODELKNOTS_TEST_KEY"
+
+ADDED = {
+    3: {"test": ("configuration", "configuration_fingerprint", "memory_limit_bytes")},
+    4: {"test": ("skip_reason",), "sample": ("load_within",)},
+    5: {
+        "test": (
+            "alias",
+            "source_repository",
+            "revision",
+            "quantization",
+            "format",
+            "origin",
+            "unknown_reason",
+        )
+    },
+}
+"""The columns that came with each layout of the results file."""
+
+
+def to_layout(layout: int, path: Path) -> None:
+    """Turns a results file into one of that older layout."""
+    with closing(sqlite3.connect(path)) as db:
+        for newer in range(layout + 1, max(ADDED) + 1):
+            for table, columns in ADDED[newer].items():
+                for column in columns:
+                    db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        db.execute(f"PRAGMA user_version = {layout}")
+        db.commit()
 
 
 @dataclass
@@ -72,7 +102,9 @@ def start(run, omlx, studio, monkeypatch, tmp_path):
     omlx.models = [Model("Qwen3-30B-4bit"), Model("Gemma-4"), Model("Phi-5")]
     (tmp_path / "prompt.txt").write_text("It was a dark night.\n", encoding="utf-8")
 
-    def start(*more: str, answer="y", model: str | None = "Qwen3-30B-4bit", models=()):
+    def start(
+        *more: str, answer="y", model: str | None = "Qwen3-30B-4bit", models=(), config=studio
+    ):
         start.asked = 0
 
         def reply(question: str) -> str:
@@ -81,6 +113,6 @@ def start(run, omlx, studio, monkeypatch, tmp_path):
 
         monkeypatch.setattr("builtins.input", reply)
         named = models or ([model] if model else [])
-        return run("run", "studio", *named, "--prompt", "prompt.txt", *more, config=studio)
+        return run("run", "studio", *named, "--prompt", "prompt.txt", *more, config=config)
 
     return start

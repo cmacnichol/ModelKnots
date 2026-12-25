@@ -8,6 +8,7 @@ from typing import Any
 
 from modelknots.configuration import Configuration, Part, in_words
 from modelknots.judging import Sample, State, differences, for_median
+from modelknots.modelharbor import Artifact
 from modelknots.providers.base import DEFAULT, Answer, engine_name
 from modelknots.results import OUTCOMES, StoredRun, StoredTest
 
@@ -77,6 +78,7 @@ def _test(run: StoredRun, test: StoredTest) -> list[str]:
         return [*lines, f"Skipped   {test.skip_reason}"]
     if test.error:
         lines.append(f"Failed    {test.error}")
+    lines += _artifact(run, test.artifact)
     lines += _settings(test.configuration)
     if test.first_answer:
         answer = test.first_answer.answer
@@ -87,6 +89,31 @@ def _test(run: StoredRun, test: StoredTest) -> list[str]:
     lines += ["", *_end_to_end(run, test)]
     if test.first_answer:
         lines += ["", *_speeds(run, test, test.first_answer)]
+    return lines
+
+
+def _artifact(run: StoredRun, artifact: Artifact | None) -> list[str]:
+    if artifact is None:
+        return ["Artifact  not recorded"]
+    if not artifact.is_known:
+        return [
+            f"Artifact  unknown, so the model goes by its name in {run.engine}: "
+            f"{artifact.unknown_because}",
+            f"Origin    {artifact.origin}",
+        ]
+    model = artifact.model or (
+        f"{artifact.repository or 'unknown repository'}, "
+        f"{artifact.quantization or 'unknown quantization'}"
+    )
+    revision = f"revision {artifact.revision}" if artifact.revision else "unknown revision"
+    lines = [
+        f"Artifact  {model}, {revision}",
+        f"Alias     {artifact.alias}, {artifact.format} format",
+        f"Origin    {artifact.origin}",
+    ]
+    if artifact.unknown_because:
+        name = "" if artifact.model else f"it goes by its name in {run.engine}: "
+        lines.append(f"Note      {name}{artifact.unknown_because}")
     return lines
 
 

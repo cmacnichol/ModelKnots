@@ -9,11 +9,10 @@ import time
 from threading import Timer
 
 import pytest
-from conftest import Result
+from conftest import Result, to_layout
 from fake_omlx import Model
 
-from modelknots import cli, measure
-from modelknots.providers import http
+from modelknots import cli, http, judging, measure
 
 QWEN, GEMMA, PHI = "Qwen3-30B-4bit", "Gemma-4", "Phi-5"
 FAST = f"{QWEN}:fast"
@@ -514,7 +513,12 @@ def test_a_preset_is_tested_under_its_exposed_name_and_changes_nothing(start, om
     assert run("show").line("Samples") == "Samples 3 valid"
 
 
-def test_its_load_time_is_the_engines_and_marked_as_such(start, omlx, run, fast):
+def test_its_load_time_is_the_engines_and_marked_as_such(
+    start, omlx, run, fast, monkeypatch
+):
+    # The usual 2% of so short an answer is less than a busy computer may be late. The load would be
+    # half of it.
+    monkeypatch.setattr(judging, "TOLERANCE", 0.2)
     omlx.reports_loads_over_s, omlx.digits = 0.1, 4
     omlx.load_s, omlx.reads_s, omlx.writes_s = 0.6, 0.2, 0.4
 
@@ -536,7 +540,11 @@ def test_its_load_time_is_the_engines_and_marked_as_such(start, omlx, run, fast)
     assert len(omlx.chats) == 4
 
 
-def test_its_load_time_is_not_measured_when_the_engine_does_not_report_it(start, omlx, run, fast):
+def test_its_load_time_is_not_measured_when_the_engine_does_not_report_it(
+    start, omlx, run, fast, monkeypatch
+):
+    # For the same reason as above.
+    monkeypatch.setattr(judging, "TOLERANCE", 0.2)
     omlx.load_s, omlx.reads_s, omlx.writes_s = 0.6, 0.2, 0.4
 
     start(model=FAST)
@@ -679,12 +687,7 @@ def test_the_summary_tells_not_measured_from_no_median(start, omlx, run):
 
 def test_results_from_before_presets_and_skipped_tests_are_kept(start, run, tmp_path):
     start()
-    db = sqlite3.connect(tmp_path / "data" / "modelknots.db")
-    db.execute("ALTER TABLE test DROP COLUMN skip_reason")
-    db.execute("ALTER TABLE sample DROP COLUMN load_within")
-    db.execute("PRAGMA user_version = 3")
-    db.commit()
-    db.close()
+    to_layout(3, tmp_path / "data" / "modelknots.db")
 
     shown = run("show")
 

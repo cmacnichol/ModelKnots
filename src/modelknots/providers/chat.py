@@ -6,9 +6,9 @@ from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
+from modelknots.http import Api, message
 from modelknots.problems import Problem
 from modelknots.providers.base import Answer
-from modelknots.providers.http import Api, message
 
 PATH = "/v1/chat/completions"
 UNIQUE_LINE = "a unique first line"

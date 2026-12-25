@@ -9,9 +9,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
 from os.path import commonprefix
-from socketserver import ThreadingTCPServer
 from typing import Any
 from urllib.parse import unquote
+
+from serving import serving
 
 MARKITDOWN = {
     "id": "markitdown",
@@ -232,39 +233,12 @@ class FakeOmlx:
 
     @contextmanager
     def running(self) -> Iterator["FakeOmlx"]:
-        fake = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def handle_one_request(self) -> None:
-                try:
-                    super().handle_one_request()
-                except ConnectionError:
-                    self.close_connection = True
-
-            def __getattr__(self, name: str) -> Any:
-                if name.startswith("do_"):
-                    return lambda: fake._answer(self)
-                raise AttributeError(name)
-
-            def log_message(self, *_: Any) -> None:
-                pass
-
-        # Not HTTPServer: it looks up the host's name, which can take seconds.
-        class Server(ThreadingTCPServer):
-            daemon_threads = True
-            block_on_close = False
-
-        with Server(("127.0.0.1", 0), Handler) as server:
-            self.port = server.server_address[1]
-            thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
-            thread.start()
+        with serving(self._answer) as self.port:
             try:
                 yield self
             finally:
                 if self.hangs:
                     self.hangs.set()
-                server.shutdown()
-                thread.join()
 
     def _answer(self, request: BaseHTTPRequestHandler) -> None:
         path = unquote(request.path.partition("?")[0])

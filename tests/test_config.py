@@ -62,6 +62,7 @@ def test_a_missing_key_variable_is_named_and_nothing_is_sent(run, omlx, studio, 
 
 
 SECRET = "sk-pasted-Secret-1234567890"
+ONE = "providers: [{name: a, type: omlx, address: 'http://h'}]\n"
 
 
 @pytest.mark.parametrize(
@@ -79,6 +80,11 @@ SECRET = "sk-pasted-Secret-1234567890"
         f"providers: {SECRET}\n",
         f"{SECRET}\n",
         f"{SECRET}: 1\nproviders: []\n",
+        f"{ONE}modelharbor: {SECRET}\n",
+        "providers: [{name: a, type: omlx, address: 'http://h', "
+        f"modelharbor_engine: {SECRET}}}]",
+        f"{ONE}modelharbor: {{address: 'http://u:{SECRET}@h'}}\n",
+        f"{ONE}modelharbor: {{address: 'http://h', token: {SECRET}}}\n",
     ],
 )
 def test_a_key_written_into_the_config_file_is_refused_and_not_printed(run, config):
@@ -139,6 +145,19 @@ def test_a_line_break_after_the_key_does_not_matter(run, omlx, studio, monkeypat
             " {name: a, type: omlx, address: 'http://i'}]",
             "two providers",
         ),
+        (
+            "providers: [{name: a, type: omlx, address: 'http://h', modelharbor_engine: omlx}]",
+            "modelharbor_engine",
+        ),
+        (
+            "providers: [{name: a, type: omlx, address: 'http://h', modelharbor_engine: [a/b]}]",
+            "modelharbor_engine",
+        ),
+        (f"{ONE}modelharbor:", "address"),
+        (f"{ONE}modelharbor: http://h:8765", "address"),
+        (f"{ONE}modelharbor: {{address: 'h:8765'}}", "address"),
+        (f"{ONE}modelharbor: {{address: 'http://h', key_env: MY_KEY}}", "key_env"),
+        (f"{ONE}modelharbour: {{address: 'http://h'}}", "modelharbour"),
     ],
 )
 def test_a_mistake_in_the_config_file_is_an_error_that_names_the_setting(run, config, named):

@@ -4,12 +4,14 @@ import argparse
 import io
 import sqlite3
 import sys
+from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 
 from modelknots import __version__, config, measure, prompt, providers, report, results
-from modelknots.choosing import choose
+from modelknots.choosing import Choice, choose
 from modelknots.config import ProviderConfig
+from modelknots.modelharbor import Catalog, ModelHarbor
 from modelknots.problems import Problem
 from modelknots.providers.base import Snapshot, engine_name
 
@@ -105,19 +107,23 @@ def _count(text: str) -> int:
 
 
 def _models(arguments: argparse.Namespace) -> int:
-    setup = config.choose(arguments.config, arguments.provider)
+    setup = config.load(arguments.config).provider(arguments.provider)
     _list(setup, providers.mark_skipped(providers.connect(setup).look(), setup))
     return 0
 
 
 def _run(arguments: argparse.Namespace) -> int:
-    setup = config.choose(arguments.config, arguments.provider)
+    settings = config.load(arguments.config)
+    setup = settings.provider(arguments.provider)
     text = prompt.read(arguments.prompt)
     provider = providers.connect(setup)
     snapshot = providers.mark_skipped(provider.look(), setup)
     choices = choose(snapshot, arguments.model, setup.name)
     if busy := snapshot.busy():
         raise Problem(f"{', '.join(busy)} is answering a request or loading. Nothing was started")
+
+    harbor = ModelHarbor(settings.modelharbor, setup)
+    began = harbor.look()
 
     width = len(str(len(choices)))
     print(f"Provider  {setup.name} at {setup.address}")
@@ -126,6 +132,8 @@ def _run(arguments: argparse.Namespace) -> int:
     print(f"Tests     {len(choices)}, in this order")
     for number, choice in enumerate(choices, 1):
         print(f"  {number:{width}}  {choice}")
+    if settings.modelharbor:
+        _say_which_are_known(began, choices)
     print(f"Unloads   {', '.join(snapshot.loaded()) or 'nothing, no model is loaded'}")
     print("\nEverything is unloaded before each test and at the end. Nothing is loaded again.")
     print("A model that someone else loads during the run is unloaded too, once it is idle.")
@@ -135,7 +143,12 @@ def _run(arguments: argparse.Namespace) -> int:
 
     with closing(results.Results(arguments.results, create=True)) as store:
         run_id = store.start_run(setup, snapshot, text, arguments.output_tokens)
-        plan = measure.Plan(choices, text, arguments.output_tokens)
+        plan = measure.Plan(
+            choices,
+            text,
+            arguments.output_tokens,
+            identify=lambda model, earlier: harbor.look().artifact(model, began, earlier),
+        )
         left_loaded = measure.carry_out(provider, store, run_id, plan, _say)
         run = store.read(run_id)
         print(f"\n{report.show(run)}")
@@ -151,6 +164,22 @@ def _show(arguments: argparse.Namespace) -> int:
             run, configuration=arguments.configuration, answers=arguments.answers
         ))
     return 0
+
+
+def _say_which_are_known(began: Catalog, choices: Sequence[Choice]) -> None:
+    """While the user can still do something about it."""
+    why = {choice.model: began.artifact(choice.model, began).unknown_because for choice in choices}
+    gaps = {model: reason for model, reason in why.items() if reason}
+    if began.problem:
+        print(f"Artifacts unknown: {began.problem}")
+    elif gaps:
+        print(f"Artifacts {len(why) - len(gaps)} of {len(why)} fully known to ModelHarbor")
+        for model, reason in gaps.items():
+            print(f"  {model}: {reason}")
+    else:
+        print("Artifacts all fully known to ModelHarbor")
+    if gaps:
+        print("  What is unknown now cannot be added to the results later")
 
 
 def _confirmed() -> bool:

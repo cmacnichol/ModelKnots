@@ -18,7 +18,7 @@ from modelknots.problems import Problem
 DEFAULT_PATH = Path("config/modelknots.yml")
 EXAMPLE = "config/modelknots.example.yml"
 REQUIRED = ("name", "type", "address")
-SETTINGS = (*REQUIRED, "key_env", "skip")
+SETTINGS = (*REQUIRED, "key_env", "skip", "modelharbor_engine")
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,9 @@ class ProviderConfig:
     """The name of the environment variable that holds the key."""
     skip: tuple[str, ...]
     """Models the user never wants tested unless named."""
+    modelharbor_engine: str | None
+    """What ModelHarbor calls this engine, with its host before it. Only needed when ModelKnots
+    cannot tell by the address."""
 
     def key(self) -> str | None:
         if self.key_env is None:
@@ -43,7 +46,22 @@ class ProviderConfig:
         return key
 
 
-def load(path: Path) -> list[ProviderConfig]:
+@dataclass(frozen=True)
+class Config:
+    where: str
+    providers: tuple[ProviderConfig, ...]
+    modelharbor: str | None
+    """ModelHarbor's address, if the user has it."""
+
+    def provider(self, name: str) -> ProviderConfig:
+        for provider in self.providers:
+            if provider.name == name:
+                return provider
+        names = ", ".join(provider.name for provider in self.providers)
+        raise Problem(f"there is no provider {name!r} in {self.where}. It has: {names}")
+
+
+def load(path: Path) -> Config:
     where = path.as_posix()
     try:
         # This loader leaves every value a text. Others fail on a name that looks like a date.
@@ -59,37 +77,23 @@ def load(path: Path) -> list[ProviderConfig]:
 
     if not isinstance(content, dict) or not isinstance(content.get("providers"), list):
         raise Problem(f"{where} needs a list named providers")
-    _refuse_unknown(content, ("providers",), where)
-    providers = [
+    _refuse_unknown(content, ("providers", "modelharbor"), where)
+    providers = tuple(
         _provider(entry, f"{where}, provider {number}")
         for number, entry in enumerate(content["providers"], 1)
-    ]
+    )
     if not providers:
         raise Problem(f"{where} has no providers yet")
     if len({provider.name for provider in providers}) < len(providers):
         raise Problem(f"{where} has two providers with the same name")
-    return providers
-
-
-def choose(path: Path, name: str) -> ProviderConfig:
-    providers = load(path)
-    for provider in providers:
-        if provider.name == name:
-            return provider
-    names = ", ".join(provider.name for provider in providers)
-    raise Problem(f"there is no provider {name!r} in {path.as_posix()}. It has: {names}")
+    modelharbor = None
+    if "modelharbor" in content:
+        modelharbor = _modelharbor(content["modelharbor"], f"{where}, modelharbor")
+    return Config(where, providers, modelharbor)
 
 
 def _provider(entry: Any, where: str) -> ProviderConfig:
-    if not isinstance(entry, dict):
-        raise Problem(f"{where} needs the settings {', '.join(REQUIRED)}")
-    _refuse_unknown(entry, SETTINGS, where)
-    for setting in REQUIRED:
-        if not isinstance(entry.get(setting), str) or not entry[setting].strip():
-            raise Problem(f"{where} needs a text for {setting}")
-    if not _is_address(entry["address"]):
-        raise Problem(f"{where}: address must look like http://ai-01.example.lan:8000, "
-                      "without a user name or password")
+    _check(entry, where, REQUIRED, SETTINGS)
     key_env = entry.get("key_env")
     # So strict that a key pasted here is refused, and not shown as a variable's name.
     if key_env is not None and not re.fullmatch(r"[A-Z][A-Z0-9]*(_[A-Z0-9]+)+", str(key_env)):
@@ -98,13 +102,37 @@ def _provider(entry: Any, where: str) -> ProviderConfig:
     skip = entry.get("skip") or []
     if not isinstance(skip, list) or not all(isinstance(name, str) for name in skip):
         raise Problem(f"{where}: skip must be a list of model names")
+    engine = entry.get("modelharbor_engine")
+    if engine is not None and not (isinstance(engine, str) and re.fullmatch("[^/]+/.+", engine)):
+        raise Problem(f"{where}: modelharbor_engine must be a host and an engine as ModelHarbor "
+                      "names them, such as studio/omlx")
     return ProviderConfig(
         name=entry["name"],
         type=entry["type"],
         address=entry["address"].rstrip("/"),
         key_env=key_env,
         skip=tuple(skip),
+        modelharbor_engine=engine,
     )
+
+
+def _modelharbor(entry: Any, where: str) -> str:
+    _check(entry, where, ("address",), ("address",))
+    address: str = entry["address"]
+    return address.rstrip("/")
+
+
+def _check(entry: Any, where: str, required: tuple[str, ...], known: tuple[str, ...]) -> None:
+    """An entry with an address."""
+    if not isinstance(entry, dict):
+        raise Problem(f"{where} needs settings: {', '.join(required)}")
+    _refuse_unknown(entry, known, where)
+    for setting in required:
+        if not isinstance(entry.get(setting), str) or not entry[setting].strip():
+            raise Problem(f"{where} needs a text for {setting}")
+    if not _is_address(entry["address"]):
+        raise Problem(f"{where}: address must look like http://ai-01.example.lan:8000, "
+                      "without a user name or password")
 
 
 def _refuse_unknown(settings: dict[Any, Any], known: tuple[str, ...], where: str) -> None:

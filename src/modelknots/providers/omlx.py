@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration, Part
+from modelknots.http import Api
 from modelknots.problems import Problem
 from modelknots.providers import chat
 from modelknots.providers.base import (
@@ -21,7 +22,6 @@ from modelknots.providers.base import (
     Snapshot,
     skip_reason_by_name,
 )
-from modelknots.providers.http import Api
 
 CHAT_TYPES = ("llm", "vlm")
 OTHER_TYPES = {
@@ -165,7 +165,15 @@ FIGURES = {
 
 class Omlx:
     def __init__(self, config: ProviderConfig) -> None:
-        self._api = Api(config, key_hint="oMLX's admin API needs its main key, not a sub key")
+        env = config.key_env
+        refused = f"refused the key in {env}" if env else "wants a key, and key_env is not set"
+        self._api = Api(
+            config.name,
+            config.address,
+            key=config.key(),
+            refused=f"{refused}. oMLX's admin API needs its main key, not a sub key",
+            unclear="Check the address and the type",
+        )
 
     def look(self) -> Snapshot:
         return Snapshot(

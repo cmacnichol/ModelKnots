@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. It does not compare results yet, and it has been tried with one model on a real oMLX (0.8.9). Everything else, runs over several models and presets included, is tested with a simulated one. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model. It does not compare results yet, and it has been tried with one model on a real oMLX (0.8.9). Looking models up has been tried on a real ModelHarbor, outside of a run. Everything else, runs over several models and presets included, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -31,8 +31,18 @@ Each entry under `providers` is one provider, a connection through which ModelKn
 | `address` | Yes | Where it listens, such as `http://ai-01.example.lan:8000` |
 | `key_env` | No | The name of the environment variable that holds the key, in capitals with an underscore. oMLX needs its main key |
 | `skip` | No | Models never to test unless you name them |
+| `modelharbor_engine` | No | What ModelHarbor calls this engine, such as `studio/omlx`. Only needed when ModelKnots [cannot tell](#the-artifact) |
 
 The key itself stays out of the file. ModelKnots reads it from the variable and never prints it. It connects directly and ignores a proxy set for the computer.
+
+ModelHarbor is optional. If you use it, add its address on the same level as `providers`:
+
+```yaml
+modelharbor:
+  address: http://ai-01.example.lan:8765
+```
+
+[The artifact](#the-artifact) says what it adds.
 
 ## Listing a provider's models
 
@@ -100,30 +110,33 @@ uv run modelknots show
 ```
 
 ```text
-Run       1, 2026-12-24 19:27
+Run       1, 2026-12-24 20:08
 Engine    oMLX 0.8.9, through studio
 Prompt    three-men-in-a-boat.txt, 512 tokens out, sha256 816cce51175c
 
 Model     Qwen3-30B-4bit, default preset
+Artifact  mlx-community/Qwen3-30B-4bit, 4bit, revision 3f1c9a7e5b2d4068a1c3e5f7092b4d6f8a0c2e41
+Alias     qwen3-30b, mlx format
+Origin    local
 Settings  max_context_window 65536, dflash_draft_model Qwen3-30B-DFlash, dflash_enabled on
 Config    sha256 8c13661f2d78 (all of it: --configuration)
 Tokens    15,760 in, 512 out
 Cache     kept out with X-oMLX-Cache: off
 Samples   3 valid, 1 invalid
-  Sample 2, attempt 1: invalid, Gemma-4 was in memory or in use at the same time
+  Sample 2, attempt 1: invalid, Gemma-4-26B-8bit was in memory or in use at the same time
 
 End to end             3.04 s
   Load                 1.50 s  longest
   Time to first token  0.60 s
-  Generation           0.93 s
+  Generation           0.94 s
 
                          First answer    Median of 3        Lowest to highest    oMLX's median
-Prompt tokens/s              26,122.1       26,165.8     26,153.3 to 26,171.3         26,690.0
-Generation tokens/s             547.5          546.9           543.7 to 547.4            568.0
+Prompt tokens/s              26,157.6       26,154.1     26,149.5 to 26,166.3         26,690.0
+Generation tokens/s             546.1          548.5           544.2 to 549.6            568.0
 Time to first token            0.60 s         0.60 s         0.60 s to 0.60 s           0.60 s
 ```
 
-These numbers come from the simulated oMLX. All times are ModelKnots' own, except in the first answer of a [preset](#presets), and all speeds are calculated from its own times and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote, and `--configuration` what it was tested with.
+These numbers come from the simulated oMLX and ModelHarbor. All times are ModelKnots' own, except in the first answer of a [preset](#presets), and all speeds are calculated from its own times and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote, and `--configuration` what it was tested with.
 
 A run with several tests ends with a summary:
 
@@ -141,6 +154,27 @@ Summary   3 tested, 1 failed
 The default preset is the model as it is saved. With oMLX, every other preset is a profile that is exposed as a model. ModelKnots sends its requests to that name, so the settings saved for the model stay as they are.
 
 oMLX cannot load such a profile before it is used: the first request does it. So the first answer holds the load. Its time comes from oMLX and is marked "reported by oMLX", and the time to the first token is what remains without it. oMLX only reports loads of more than 1 second. Otherwise the load is "not measured" and is part of the time to the first token. The prompt speed of this first answer is not measured either way, and the end-to-end time is exact either way.
+
+### The artifact
+
+An engine knows a model only by a name, and that stays the same when the files behind it are updated. With ModelHarbor's address in the config file, ModelKnots looks up which artifact each model is and stores it with the test: alias, source repository, exact revision, quantization, format and origin. It stays there when ModelHarbor changes or is gone. ModelKnots only reads from ModelHarbor and sends it no key.
+
+The origin is `local` when a verified copy of the model was on ModelHarbor's serving tier when the run began. Otherwise it is unknown.
+
+What ModelHarbor cannot tell is stored as unknown with the reason, and the run goes on:
+
+| Reason | What helps |
+|---|---|
+| It is not configured, or does not answer | Set its address, or start it, before the run |
+| It asks for a login | Use an address that leads to ModelHarbor directly |
+| It lists no engine at the provider's address, or more than one | Set `modelharbor_engine` for the provider. The message lists the names to choose from. Without it, ModelKnots takes an engine for the provider only when host and port are the same. `127.0.0.1` and `localhost` never count, because every computer calls itself that |
+| It has no current report about the engine | Look at the engine in ModelHarbor |
+| It does not know the model, or has no verified copy of it on the serving tier | Import or check the model in ModelHarbor |
+| It took the model for another artifact before the load than at the end of the test | Nothing: its files were replaced meanwhile. Test it again |
+
+**What is unknown during a run cannot be added later.** So with ModelHarbor in the config file, `modelknots run` says what it cannot tell, and why, before it asks whether to start.
+
+Later, results are to be compared by model. A model is recognised by its source repository and quantization when both are known, and otherwise by the name the engine uses. `modelknots show` says when that is the case.
 
 ### The configuration
 
@@ -189,4 +223,4 @@ uv run pytest
 uv run ruff check
 ```
 
-The tests run the command against a simulated oMLX and need no engine. Guidelines for contributors and coding agents are in [AGENTS.md](AGENTS.md).
+The tests run the command against a simulated oMLX and ModelHarbor and need neither. Guidelines for contributors and coding agents are in [AGENTS.md](AGENTS.md).
