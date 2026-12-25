@@ -4,7 +4,18 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from modelknots.judging import FIRST_ANSWER, NOT_JUDGED, VALID, Sample, State, Verdict, judge
+from modelknots.configuration import Configuration
+from modelknots.judging import (
+    FIRST_ANSWER,
+    NOT_JUDGED,
+    SETTINGS_UNKNOWN,
+    VALID,
+    Sample,
+    State,
+    Verdict,
+    judge,
+    judge_settings,
+)
 from modelknots.problems import Problem
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Provider, Snapshot
@@ -74,12 +85,33 @@ class _TestInProgress:
         self.say("Unloading everything")
         if busy := _clear(self.provider, patience_s=0).busy():
             raise Problem(f"{', '.join(busy)} began to answer a request, so it was not unloaded")
+        before = self.provider.configuration(self.plan.model)
+        self.results.set_configuration(self.test_id, before)
+        self.results.set_memory_limit(self.test_id, self.provider.memory().limit)
+        try:
+            self._take_samples()
+        finally:
+            self._read_configuration_again(before)
+
+    def _take_samples(self) -> None:
         for number in range(SAMPLES + 1):
             for attempt in range(1, ATTEMPTS + 1):
                 sample = self._measured(number, attempt) if number else self._first_answer(attempt)
                 undisturbed = self._store_and_judge(sample)
                 if undisturbed:
                     break
+
+    def _read_configuration_again(self, before: Configuration) -> None:
+        verdict = SETTINGS_UNKNOWN
+        try:
+            after = self.provider.configuration(self.plan.model)
+            verdict = judge_settings(before, after)
+            self.results.set_configuration(self.test_id, before.completed_by(after))
+        finally:
+            # Also when it was interrupted.
+            if verdict != VALID:
+                self.results.add_to_verdicts(self.test_id, verdict)
+                self.say(f"note: {verdict.reason}")
 
     def _first_answer(self, attempt: int) -> Sample:
         if attempt > 1:

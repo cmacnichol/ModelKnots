@@ -12,6 +12,7 @@ from modelknots.providers.http import Api, message
 
 PATH = "/v1/chat/completions"
 UNIQUE_LINE = "a unique first line"
+TEMPERATURE = 0
 
 
 def ask(
@@ -35,7 +36,7 @@ def ask(
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": output_tokens,
-        "temperature": 0,
+        "temperature": TEMPERATURE,
         "stream": True,
         "stream_options": {"include_usage": True},
     } | extra

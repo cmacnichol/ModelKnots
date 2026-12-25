@@ -1,6 +1,6 @@
 # ModelKnots handoff
 
-Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> <model>` with `modelknots show`, which test one model and show the stored result ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). Each sample is judged valid, invalid or unverified ([issue 5](https://github.com/cmacnichol/ModelKnots/issues/5)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). Both commands worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else, the judging included, is tested with a simulated oMLX only. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
+Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> <model>` with `modelknots show`, which test one model and show the stored result ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). Each sample is judged valid, invalid or unverified ([issue 5](https://github.com/cmacnichol/ModelKnots/issues/5)), and each test keeps its configuration ([issue 6](https://github.com/cmacnichol/ModelKnots/issues/6)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). Both commands worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else, the judging and the configuration included, is tested with a simulated oMLX only. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
 
 ## Goal
 
@@ -118,10 +118,10 @@ A load or a sample that takes longer than 10 minutes is stopped and stored as fa
 
 | Record | Fields |
 |---|---|
-| Run | Start and end, provider name, type and version, host, chip and memory, macOS version, prompt fingerprint, output length, ModelKnots version, note |
+| Run | Start and end, provider name, type and version, prompt fingerprint, output length, ModelKnots version, note |
 | Model as tested | Model ID at the provider, preset, engine type and version, folder, size, format, alias, source repository, exact revision, quantization |
-| Configuration | The settings below as JSON, and a fingerprint of those that affect speed |
-| Load | Origin, seconds and who measured them, bytes per second, whether it came from memory, memory used, the engine's memory limit, error. For a copied model also source tier, its role, copy seconds and bytes |
+| Configuration | The settings below as JSON, the host's chip and memory with them, a fingerprint of those that affect speed, and the engine's memory limit before the load |
+| Load | Origin, seconds and who measured them, bytes per second, whether it came from memory, memory used, error. For a copied model also source tier, its role, copy seconds and bytes |
 | Sample | First answer or measured, which attempt, the load before a first answer, prompt, cached and output tokens, time to first token, prompt and generation tokens per second, total time, the engine's own figures, how the prompt cache was kept out, the answer's text, valid, invalid or unverified with the reason |
 | End to end | Total seconds and its parts |
 
@@ -139,7 +139,17 @@ A load or a sample that takes longer than 10 minutes is stopped and stored as fa
 - The request itself: prompt fingerprint, output length, temperature and headers.
 - With Berth, the engine profile the model is served with.
 
-Record "nothing saved for this model" as such; it is different from "could not be read". Names, descriptions and favourites stay out of the fingerprint.
+Record "nothing saved for this model" as such; it is different from "could not be read". Names, descriptions and favourites are not stored.
+
+How this works since issue 6:
+
+- Every part has *active* settings, which may affect the speed, and *inactive* ones, which make no difference: a default, a detail of a feature that is off, or what the request says itself (temperature and output length, unless the model is set not to listen). The fingerprint and the search for changes use the active ones only. In doubt a setting is active, except that an unknown switch that is off is taken to be at its default.
+- The configuration is read before the load and again after the samples. The settings of the first reading are stored, with what the engine decided according to the second, because some of that is known only after the load.
+- A decision of the engine that changes within a test is not noticed. It can only happen when someone else unloads the tested model and the draft model then fails to load again.
+- If the settings for the model or the engine-wide ones cannot be read, before or after, the test goes on and its samples are unverified. There is no fingerprint when a part of it could not be read.
+- The host is stored and shown, but is not part of the fingerprint. It is not a setting, so compare it separately.
+- Of an answer, only named parts are stored. The settings saved for a model are the exception, because oMLX adds new ones all the time: numbers and switches are stored under any name, a text only when its name is known, else as its fingerprint. An error message is stored as the engine words it, as for a failed load.
+- The macOS version is not stored. oMLX 0.8.9 reports it only within the results of its own benchmark.
 
 **ModelHarbor lookup.** When its address is configured, look up alias, revision and quantization, read only. This belongs in step 1 because the revision cannot be recovered later: a model updated in place keeps its folder and its name in the engine.
 
@@ -200,7 +210,7 @@ Read in the source and API schema of **0.8.9**, the version running on 2026-12-2
 | Version | `info.version` in `GET /openapi.json`, no key | Yes |
 | Loaded models and memory | `GET /health`, no key: `engine_pool.loaded_count` and `current_model_memory` | Yes. The memory goes back to exactly 0 |
 | Models, types and per-model settings | `GET /admin/api/models`, main key. Test those with `model_type` `llm` or `vlm` and without `is_helper`, which marks every kind of draft model (`is_dflash_draft` marks one kind). It is also set on a model that another model's settings name as its draft. `settings` appears only once some were saved for the model | Yes |
-| Engine-wide settings | `GET /admin/api/global-settings`, main key. Save only the `memory`, `scheduler`, `cache` and `sampling` sections | No |
+| Engine-wide settings | `GET /admin/api/global-settings`, main key. Save only the settings named in `ENGINE_WIDE` in `omlx.py`: from the sections `memory`, `scheduler`, `cache` and `sampling`, and three from `server` (burst decoding and keeping the GPU warm) | No |
 | Chip, GPU cores and memory | `GET /admin/api/device-info`, main key. Leave out `owner_hash`, which is derived from the hardware ID | No |
 | Active requests | `GET /admin/api/activity`, main key: `active_requests` and `waiting_requests` for each of `active_models.models`. **It counts none for a model that is still loading**, so take a model with `is_loading` in the model list as busy too. Nor does it count a request whose prompt is still being made ready: `idle_seconds` is then exactly 0 | Only without any request |
 | Load | `POST /v1/models/{id}/load` answers when loading is finished. For a loaded model it answers at once with `Already loaded`, so unload first and treat that answer as an error. `507` means there is not enough memory | Yes, for a model that was not loaded |
@@ -228,7 +238,14 @@ Pitfalls:
 - `usage.model_load_duration` is missing for loads of 1 second or less, so time the load call.
 - A request for another preset can make oMLX load the same model again with other settings, and the next request loads it back. The model list shows it as loaded all the time. Only `model_load_duration` tells.
 - macOS may keep recently read files in memory, so a model used shortly before can load faster than from the SSD. Record whether it was in memory when the run began, and show that beside its load time.
-- With `force_sampling` on, for the model or engine-wide, oMLX uses its saved temperature and not the request's. Mark such a result, since it is not a temperature 0 run.
+- With `force_sampling` on for the model, oMLX uses its own temperature and not the request's: the one saved for the model, else 0 for the OCR types, else the engine-wide one. Such a result has a note, since it is not a temperature 0 run. In 0.8.9 nothing can switch this on engine-wide.
+- **Once one setting was saved for a model, `settings` holds all 94 with their defaults**, even if it only became a favourite. Most defaults are "not set" or off. The other 18 belong to features that are off, so they make no difference until the feature is switched on.
+- For five switches "off" is not the default but a choice, since oMLX decides when they are not set: `enable_thinking`, `preserve_thinking`, `cache_reasoning_output`, `dflash_draft_quant_enabled` and `deepseek_v41_ced_prefill_enabled`. The last two are on when not set.
+- `cache.ssd_cache_auto_size_bytes` in the global settings changes with the free space on the disk. It is no setting.
+- `drafter_error` and a fallback of `engine_type` appear only once the model is loaded, and the error is gone again after unloading. Its first part, up to the colon, is always the same for one feature. What follows are the words of the library that failed.
+- `final_ceiling` is 0 when the memory guard is off or the limit could not be told.
+- A model can be served by Splash instead of oMLX's own engines (`external_engine`). The `splash_...` settings, in the section `integrations` of the global settings, are stored for such a model only. That section also holds a web search key.
+- **The model list can say that oMLX keeps a part of a model on the SSD** (`qwen4_ple_ssd_offload_forced`, `deepseek_v41_engram_ssd_offload_forced`), which its source calls roughly 2.5 times slower. The list goes by the memory that is free at the moment and the load by a steadier limit, so the two can disagree. ModelKnots shows it as a note and leaves it out of the fingerprint.
 - A prompt above the context limit gets `400` with the code `context_length_exceeded`. Only the prompt counts, not the output. The limit is the model's saved `max_context_window`, else its native length (capped by `max_context_window_policy` when set), else 32,768.
 - **oMLX slows prompt reading when memory is short.** With `prefill_priority` at its default, `context`, it reads the prompt in smaller steps as memory runs low. Other programs on the host cause this too. `final_ceiling` in `GET /health` is oMLX's memory limit at that moment.
 - **oMLX's own benchmark uploads its results to the public omlx.ai site at its default output length of 128 tokens.** Use another length, such as 512. It also loads some vision models as text-only, so its numbers can differ from what clients get. It also switches prompt reading to `speed` for its own duration, so its prompt speed can be higher than a chat request gets. It is still useful for peak memory, CPU, GPU and thermal readings.

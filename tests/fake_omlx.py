@@ -25,6 +25,65 @@ MARKITDOWN = {
 }
 """Its built-in document converter. It says it is loaded, and nothing of it is in memory."""
 
+UNSET = (
+    "max_context_window", "max_tokens", "temperature", "top_p", "top_k", "repetition_penalty",
+    "min_p", "presence_penalty", "max_tool_result_tokens", "chat_template_kwargs",
+    "forced_ct_kwargs", "ttl_seconds", "model_type_override", "model_alias",
+    "additional_aliases", "index_cache_freq", "enable_thinking",
+    "deepseek_v41_ced_prefill_enabled", "prefill_helper_node_id", "prefill_helper_layers",
+    "preserve_thinking", "cache_reasoning_output", "thinking_budget_tokens",
+    "gpu_power_limit_w", "reasoning_parser", "guided_grammar", "qwen35_ane_prefill_fraction",
+    "qwen35_ane_prefill_attn_mlp_fraction", "a8_prefill_enabled", "specprefill_draft_model",
+    "specprefill_keep_pct", "specprefill_threshold", "dflash_draft_model",
+    "dflash_draft_quant_enabled", "dflash_draft_quant_weight_bits",
+    "dflash_draft_quant_group_size", "dflash_draft_window_size", "dflash_block_size",
+    "dflash_verify_mode", "mtp_adaptive_max_depth", "mtp_fixed_depth", "vlm_mtp_draft_model",
+    "vlm_mtp_draft_block_size", "lora_adapter", "external_engine",
+    "embedding_audio_max_seconds", "display_name", "description", "active_profile_name",
+)
+OFF = (
+    "force_sampling", "qwen4_ple_ssd_offload", "deepseek_v41_engram_ssd_offload",
+    "hy4_engram_ssd_offload", "activation_fp16_enabled", "thinking_budget_enabled",
+    "guided_grammar_enabled", "turboquant_kv_enabled", "qwen35_ane_prefill_enabled",
+    "qwen35_ane_prefill_fused_down", "qwen35_ane_prefill_cpu_enabled",
+    "qwen35_ane_prefill_causal_pipeline", "qwen35_ane_prefill_attn_q_gate",
+    "moe_expert_offload_enabled", "specprefill_enabled", "dflash_enabled", "mtp_enabled",
+    "vlm_mtp_enabled", "loopcd_enabled", "loopcd_skip_thinking", "is_pinned", "is_default",
+    "is_hidden", "is_favorite", "trust_remote_code", "skip_vision_encoder",
+    "embedding_audio_enabled",
+)
+DEFAULTS: dict[str, Any] = {
+    **dict.fromkeys(UNSET),
+    **dict.fromkeys(OFF, False),
+    "turboquant_kv_scheme": "turboquant",
+    "turboquant_kv_bits": 4.0,
+    "turboquant_skip_last": True,
+    "qwen35_ane_prefill_sequence_length": 2048,
+    "qwen35_ane_prefill_tail_padding_min_tokens": 0,
+    "qwen35_ane_prefill_shared_fraction": 1.0,
+    "qwen35_ane_prefill_max_layers": 64,
+    "qwen35_ane_prefill_dual_ane": True,
+    "qwen35_ane_prefill_gdn": True,
+    "qwen35_ane_prefill_gdn_fraction": 0.5,
+    "qwen35_ane_prefill_gdn_max_layers": 48,
+    "qwen35_ane_prefill_cpu_fraction": 0.135,
+    "qwen35_ane_prefill_cpu_down_fraction": 0.0,
+    "qwen35_ane_prefill_cpu_gdn_fraction": 0.0,
+    "qwen35_ane_prefill_cpu_threads": 8,
+    "qwen35_ane_prefill_cpu_shared_resource": True,
+    "a8_prefill_min_tokens": 128,
+    "moe_expert_offload_resident_fraction": 0.25,
+}
+"""All it reports for a model as soon as one of its settings was saved, whichever."""
+
+SECRETS = {
+    "sub key": "sk-sub-key-of-a-client",
+    "web search key": "BSA-web-search-key",
+    "proxy password": "password-of-the-proxy",
+    "hardware": "owner-hash-from-the-hardware-id",
+}
+"""What its admin answers hold beside the settings, and nobody else may see."""
+
 
 @dataclass
 class Model:
@@ -43,6 +102,14 @@ class Model:
     """What it adds to the model memory in use."""
     profiles: dict[str, bool] = field(default_factory=dict)
     """The saved profiles by name, and whether each is exposed as a model."""
+    saved: Any = None
+    """The settings someone saved for it. None when nobody ever did."""
+    drafter_error: str | None = None
+    """Why its draft model could not be loaded. It is known only while the model is loaded."""
+    loads_as: str | None = None
+    """The engine type it falls back to when it is loaded."""
+    offload_forced: bool = False
+    """It says that the model only fits with a part of it on the SSD."""
 
     def listed(self) -> dict[str, Any]:
         entry: dict[str, Any] = {
@@ -55,7 +122,20 @@ class Model:
             "model_type": self.type,
             "engine_type": "batched" if self.type == "llm" else self.type,
             "config_model_type": self.config_type,
+            "model_path": f"/models/{self.id}",
+            "model_context_length": 131_072,
+            "thinking_default": True,
+            "distributed": False,
+            "last_access": time.time() if self.loaded else None,
+            "drafter_error": self.drafter_error if self.loaded else None,
+            "qwen4_ple_ssd_offload_forced": self.offload_forced,
+            "deepseek_v41_engram_ssd_offload_forced": False,
         }
+        if self.loaded and self.loads_as:
+            entry["engine_type"] = self.loads_as
+        if self.saved is not None:
+            known = isinstance(self.saved, dict)
+            entry["settings"] = DEFAULTS | self.saved if known else self.saved
         entry["exposed_profiles"] = [
             {
                 "name": name,
@@ -112,6 +192,9 @@ class FakeOmlx:
     """Fields missing in `usage`, or `usage` itself."""
     lingers_s: float = 0
     """How long a model stays in use after its answer is out. The request is not counted then."""
+    engine_wide: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """For a section of its global settings, what differs from the usual."""
+    memory_limit: int = 96 * 1024**3
     on_health: Callable[[], None] | None = None
     """Called after it has said what is in memory."""
     on_unload: Callable[[], None] | None = None
@@ -201,6 +284,11 @@ class FakeOmlx:
             ).encode()
         if path == "/admin/api/activity":
             return 200, json.dumps({"active_models": self._activity()}).encode()
+        if path == "/admin/api/global-settings":
+            return 200, json.dumps(self._global_settings()).encode()
+        if path == "/admin/api/device-info":
+            device = {"chip_name": "M3", "chip_variant": "Ultra", "memory_gb": 512, "gpu_cores": 80}
+            return 200, json.dumps(device | {"owner_hash": SECRETS["hardware"]}).encode()
         if path == "/health":
             pool = self._pool()
             if self.on_health:
@@ -216,6 +304,77 @@ class FakeOmlx:
                 return status, json.dumps({"detail": message, "message": message}).encode()
         return 404, b'{"detail": "Not Found"}'
 
+    def _global_settings(self) -> dict[str, dict[str, Any]]:
+        usual: dict[str, dict[str, Any]] = {
+            "server": {
+                "host": "0.0.0.0",
+                "port": 8000,
+                "burst_decode_mode": "balanced",
+                "gpu_keep_warm_interval": 0.5,
+                "gpu_keep_warm_idle_window": 300.0,
+            },
+            "memory": {
+                "prefill_memory_guard": True,
+                "memory_guard_tier": "balanced",
+                "memory_guard_custom_ceiling_gb": 0.0,
+            },
+            "scheduler": {
+                "max_concurrent_requests": 8,
+                "embedding_batch_size": 32,
+                "chunked_prefill": False,
+                "prefill_priority": "context",
+                "concurrent_priority": "balanced",
+                "decode_fairness": True,
+            },
+            "cache": {
+                "enabled": True,
+                "ssd_cache_dir": "/Users/someone/.omlx/cache",
+                "ssd_cache_unavailable": False,
+                "ssd_cache_max_size": "auto",
+                # Half of what is free on the disk at this moment.
+                "ssd_cache_auto_size_bytes": time.monotonic_ns(),
+                "hot_cache_only": False,
+                "hot_cache_write_through": False,
+                "ane_compile_cache": False,
+                "gdn_snapshot_storage": "auto",
+                "gdn_ssd_split_enabled": True,
+                "gdn_ssd_pending_max_size": "512MB",
+                "gdn_sidecar_precision": "fp32",
+                "hot_cache_max_size": "0",
+                "initial_cache_blocks": 256,
+            },
+            "network": {
+                "http_proxy": f"http://someone:{SECRETS['proxy password']}@proxy.example.lan",
+            },
+            "sampling": {
+                "max_context_window": 32768,
+                "max_context_window_policy": None,
+                "max_tokens": 32768,
+                "temperature": 1.0,
+                "top_p": 0.95,
+                "top_k": 0,
+                "repetition_penalty": 1.0,
+            },
+            "auth": {
+                "api_key_set": True,
+                "sub_keys": [{"name": "client", "key": SECRETS["sub key"]}],
+            },
+            "integrations": {
+                "web_search_brave_api_key": SECRETS["web search key"],
+                "splash_path": "/Users/someone/splash",
+                "splash_kv_format": "int8",
+                "splash_activations": "bf16",
+                "splash_max_memory_gb": None,
+                "splash_ssd_cache_gb": None,
+                "splash_sparse_kv_memory_gb": None,
+                "splash_ane_prefill": True,
+                "splash_max_concurrent_requests": None,
+                "splash_strict_thinking": False,
+                "splash_exact_cached_states": False,
+            },
+        }
+        return {name: section | self.engine_wide.get(name, {}) for name, section in usual.items()}
+
     def _idle(self, model: Model) -> float | None:
         if not model.loaded:
             return None
@@ -224,7 +383,11 @@ class FakeOmlx:
     def _pool(self) -> dict[str, int]:
         loaded = [model for model in self.models if model.loaded]
         memory = sum(model.size for model in loaded) + self.lingering
-        return {"loaded_count": len(loaded), "current_model_memory": memory}
+        return {
+            "loaded_count": len(loaded),
+            "current_model_memory": memory,
+            "final_ceiling": self.memory_limit,
+        }
 
     def _load(self, model: Model) -> tuple[int, str]:
         pool = self._pool()

@@ -1,0 +1,102 @@
+"""What a model is tested with: its settings, the engine's, the request and the host."""
+
+import hashlib
+import json
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
+from typing import Any, Self
+
+
+@dataclass(frozen=True)
+class Part:
+    """Settings that a provider reports together. Without a problem, both kinds being empty means
+    that nothing is saved."""
+
+    active: Mapping[str, Any] = field(default_factory=dict)
+    """Those that may affect the speed."""
+    inactive: Mapping[str, Any] = field(default_factory=dict)
+    """Those that make no difference, such as a default or a detail of something that is off. Also
+    what only explains the others."""
+    notes: tuple[str, ...] = ()
+    """What a reader of the result has to know about it, in words."""
+    problem: str | None = None
+    """Why it could not be read."""
+
+    def get(self, name: str) -> Any:
+        return self.active.get(name, self.inactive.get(name))
+
+
+@dataclass(frozen=True)
+class Configuration:
+    model: Part
+    """The settings saved for the model."""
+    decided: Part
+    """What the engine decided itself. Some of it is known only once the model is loaded."""
+    engine_wide: Part
+    request: Part
+    """What ModelKnots asks for, beside the model, the prompt and the output length."""
+    host: Part
+
+    @property
+    def settings(self) -> tuple[Part, ...]:
+        """What someone can change while a test runs."""
+        return self.model, self.engine_wide
+
+    @property
+    def notes(self) -> tuple[str, ...]:
+        return self.model.notes + self.decided.notes
+
+    @property
+    def fingerprint(self) -> str | None:
+        """Of everything that may affect the speed, apart from the host. None when some of it could
+        not be read."""
+        counting = (self.model, self.decided, self.engine_wide, self.request)
+        if any(part.problem for part in counting):
+            return None
+        text = json.dumps([part.active for part in counting], sort_keys=True)
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    def completed_by(self, later: Self) -> Self:
+        """The settings as they are here, with what the engine has decided since. Whatever could be
+        read only one of the two times is taken from there."""
+        return type(self)(
+            model=_readable(self.model, later.model),
+            decided=_readable(later.decided, self.decided),
+            engine_wide=_readable(self.engine_wide, later.engine_wide),
+            request=self.request,
+            host=_readable(self.host, later.host),
+        )
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self))
+
+    @classmethod
+    def from_json(cls, text: str) -> Self:
+        return cls(**{
+            name: Part(**part | {"notes": tuple(part["notes"])})
+            for name, part in json.loads(text).items()
+        })
+
+
+def _readable(first: Part, second: Part) -> Part:
+    return second if first.problem else first
+
+
+def edits(before: Configuration, after: Configuration) -> list[str]:
+    """Each setting that may affect the speed and that someone changed, in words, as far as both
+    could be read."""
+    return [
+        f"{name} changed from {in_words(old.get(name))} to {in_words(new.get(name))}"
+        for old, new in zip(before.settings, after.settings, strict=True)
+        if not old.problem and not new.problem
+        for name in dict.fromkeys([*old.active, *new.active])
+        if old.get(name) != new.get(name)
+    ]
+
+
+def in_words(value: Any) -> str:
+    if value is None:
+        return "not set"
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return value if isinstance(value, str) else json.dumps(value)

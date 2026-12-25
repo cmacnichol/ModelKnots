@@ -25,8 +25,16 @@ _Avoid_: session, benchmark; "run" for one request
 One model with one preset in a run, with the configuration it had at that moment.
 _Avoid_: "run" for this
 
+**Configuration**:
+What a test was carried out with: the settings saved for the model, what the engine decided itself, the engine-wide settings, the request and the host. "Nothing saved" for a model is one, and is different from "could not be read".
+_Avoid_: profile, setup
+
+**Fingerprint**:
+A short code that is the same for two configurations when no setting that may affect the speed differs. Names, favourites, settings of a feature that is off and the host stay out of it. A prompt has one too, of its text.
+_Avoid_: hash, checksum
+
 **Sample**:
-One timed request within a test. It is **valid**, **invalid** with a reason, or **unverified** when nobody can confirm that the prompt cache was unused, how many tokens came out or that nothing else was in use. A sample that someone else disturbed is repeated once, as a second **attempt**.
+One timed request within a test. It is **valid**, **invalid** with a reason, or **unverified** when nobody can confirm that the prompt cache was unused, how many tokens came out, that nothing else was in use or that the settings stayed the same. A sample that someone else disturbed is repeated once, as a second **attempt**.
 _Avoid_: measurement, iteration
 
 **First answer**:

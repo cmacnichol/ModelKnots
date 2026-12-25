@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+from modelknots.configuration import Configuration, edits
 from modelknots.providers.base import Answer
 
 
@@ -22,6 +23,9 @@ class Verdict:
 
 VALID = Verdict(State.VALID, None)
 NOT_JUDGED = Verdict(State.UNVERIFIED, "the test ended before it was judged")
+SETTINGS_UNKNOWN = Verdict(
+    State.UNVERIFIED, "nobody could tell whether the settings stayed the same"
+)
 FIRST_ANSWER = 0
 """Its number among the samples of a test."""
 
@@ -40,7 +44,6 @@ class Sample:
     def end_to_end_s(self) -> float | None:
         return None if self.load_s is None else self.load_s + self.answer.total_s
 
-
     @property
     def is_first_answer(self) -> bool:
         return self.number == FIRST_ANSWER
@@ -48,25 +51,44 @@ class Sample:
 
 def judge(answer: Answer, output_tokens: int, others: Verdict) -> Verdict:
     """`others` is what can be said about other requests and models at the same time."""
-    reasons: dict[State, list[str]] = {State.INVALID: [], State.UNVERIFIED: []}
-    if others.reason:
-        reasons[others.state].append(others.reason)
+    return together(others, _cached(answer), _length(answer, output_tokens))
+
+
+def _cached(answer: Answer) -> Verdict:
     if answer.cached_tokens is None:
-        reasons[State.UNVERIFIED].append("the provider does not say how many tokens were cached")
-    elif answer.cached_tokens:
-        of = "" if answer.prompt_tokens is None else f" of {answer.prompt_tokens:,}"
-        reasons[State.INVALID].append(
-            f"{answer.cached_tokens:,}{of} prompt tokens came from the cache"
-        )
+        reason = "the provider does not say how many tokens were cached"
+        return Verdict(State.UNVERIFIED, reason)
+    if not answer.cached_tokens:
+        return VALID
+    of = "" if answer.prompt_tokens is None else f" of {answer.prompt_tokens:,}"
+    reason = f"{answer.cached_tokens:,}{of} prompt tokens came from the cache"
+    return Verdict(State.INVALID, reason)
+
+
+def _length(answer: Answer, output_tokens: int) -> Verdict:
     if answer.output_tokens is None:
-        reasons[State.UNVERIFIED].append("the provider does not say how many tokens came out")
-    elif answer.output_tokens != output_tokens:
-        reasons[State.INVALID].append(
-            f"{answer.output_tokens:,} tokens came out instead of {output_tokens:,}"
-        )
-    for state, found in reasons.items():
-        if found:
-            return Verdict(state, ", ".join(found))
+        return Verdict(State.UNVERIFIED, "the provider does not say how many tokens came out")
+    if answer.output_tokens == output_tokens:
+        return VALID
+    reason = f"{answer.output_tokens:,} tokens came out instead of {output_tokens:,}"
+    return Verdict(State.INVALID, reason)
+
+
+def judge_settings(before: Configuration, after: Configuration) -> Verdict:
+    """For every sample taken between the two."""
+    if found := edits(before, after):
+        return Verdict(State.INVALID, f"{', '.join(found)} during the test")
+    if any(part.problem for part in (*before.settings, *after.settings)):
+        return SETTINGS_UNKNOWN
+    return VALID
+
+
+def together(*verdicts: Verdict) -> Verdict:
+    """The worst of them, with every reason for it."""
+    for state in (State.INVALID, State.UNVERIFIED):
+        reasons = [found.reason for found in verdicts if found.state == state and found.reason]
+        if reasons:
+            return Verdict(state, ", ".join(reasons))
     return VALID
 
 
@@ -83,7 +105,7 @@ TOLERANCE = 0.02
 
 
 @dataclass(frozen=True)
-class _Part:
+class _TimedPart:
     """A part of an answer that both ModelKnots and the engine time. Times are compared and not
     speeds, because engines count the tokens of a speed differently."""
 
@@ -97,18 +119,18 @@ class _Part:
 PARTS = (
     # An engine may start its clock later. oMLX first makes the prompt ready, which a client waits
     # for too.
-    _Part(
+    _TimedPart(
         "time to first token",
         lambda answer: answer.first_token_s,
         lambda answer: answer.engine_figures.get("first_token_s"),
         allowance_s=0.1,
     ),
-    _Part(
+    _TimedPart(
         "generation",
         lambda answer: answer.generation_s,
         lambda answer: answer.engine_generation_s,
     ),
-    _Part(
+    _TimedPart(
         "total time",
         lambda answer: answer.total_s,
         lambda answer: answer.engine_figures.get("total_s"),
@@ -144,7 +166,7 @@ def differences(samples: Sequence[Sample]) -> list[Difference]:
     return found
 
 
-def _difference(part: _Part, sample: Sample) -> Difference | None:
+def _difference(part: _TimedPart, sample: Sample) -> Difference | None:
     measured_s, engine_s = part.measured_s(sample.answer), part.engine_s(sample.answer)
     if engine_s is None or measured_s <= 0:
         return None

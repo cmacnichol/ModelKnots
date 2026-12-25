@@ -87,7 +87,8 @@ def test_without_the_counts_samples_are_unverified_and_used_with_a_word_about_it
 
     shown = run("show")
     assert shown.line("Samples") == "Samples 3 unverified, used because none is valid"
-    assert shown.line("Sample 1:") == f"Sample 1: unverified, {why}"
+    # The first answer too, so one line says it for all.
+    assert shown.line("All:") == f"All: unverified, {why}"
     assert shown.line("End to end").endswith(" s unverified")
     assert "Median of 3" in shown.out
 
@@ -203,9 +204,7 @@ def test_older_results_are_kept_and_unverified(old_results, start, run):
     assert shown.line("End to end") == "End to end 14.25 s unverified"
     assert shown.line("Load") == "Load 4.33 s"
     assert shown.line("Samples") == "Samples 3 unverified, used because none is valid"
-    assert shown.line("Sample 2:") == (
-        "Sample 2: unverified, it was stored before samples were judged"
-    )
+    assert shown.line("All:") == "All: unverified, it was stored before samples were judged"
     assert "4.00 s         3.50 s         3.00 s to 4.00 s" in shown.out
     assert shown.line("Cache") == "Cache how it was kept out was not recorded"
     assert re.findall(r"--- (.+)\n(.+)", shown.out) == [

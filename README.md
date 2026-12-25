@@ -2,11 +2,11 @@
 
 # ModelKnots
 
-ModelKnots records the end-to-end performance of local models. It will also store the configuration each was tested with and compare results over time. The name comes from knots, the measure of a ship's speed.
+ModelKnots records the end-to-end performance of local models. It stores the configuration each was tested with, and will compare results over time. The name comes from knots, the measure of a ship's speed.
 
 ## Status
 
-**Early.** It can test one model at a time, judge its samples and store the result. It does not store the configuration or compare results yet, and it has been tried with one model on a real oMLX (0.8.9). Everything else is tested with a simulated one. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test one model at a time, judge its samples and store the result with the configuration. It does not compare results yet, and it has been tried with one model on a real oMLX (0.8.9). Everything else is tested with a simulated one. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -78,28 +78,51 @@ uv run modelknots show
 ```
 
 ```text
-Run       1, 2026-12-24 16:43
+Run       1, 2026-12-24 19:09
 Engine    oMLX 0.8.9, through studio
 Prompt    three-men-in-a-boat.txt, 512 tokens out, sha256 816cce51175c
 
 Model     Qwen3-30B-4bit, default preset
+Settings  max_context_window 65536, dflash_draft_model Qwen3-30B-DFlash, dflash_enabled on
+Config    sha256 8c13661f2d78 (all of it: --configuration)
 Tokens    15,760 in, 512 out
 Cache     kept out with X-oMLX-Cache: off
 Samples   3 valid, 1 invalid
   Sample 2, attempt 1: invalid, Gemma-4 was in memory or in use at the same time
 
-End to end             3.06 s
+End to end             3.04 s
   Load                 1.50 s  longest
   Time to first token  0.60 s
-  Generation           0.96 s
+  Generation           0.93 s
 
                          First answer    Median of 3        Lowest to highest    oMLX's median
-Prompt tokens/s              26,148.2       26,153.0     26,151.3 to 26,167.6         26,690.0
-Generation tokens/s             533.8          535.5           529.4 to 536.1            568.0
+Prompt tokens/s              26,130.4       26,148.1     26,131.9 to 26,150.3         26,690.0
+Generation tokens/s             549.2          554.5           535.6 to 557.7            568.0
 Time to first token            0.60 s         0.60 s         0.60 s to 0.60 s           0.60 s
 ```
 
-These numbers come from the simulated oMLX. All times are ModelKnots' own, and the speeds are calculated from them and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote.
+These numbers come from the simulated oMLX. All times are ModelKnots' own, and the speeds are calculated from them and the token counts. The last column is what the engine says itself. `--answers` also shows what the model wrote, and `--configuration` what it was tested with.
+
+### The configuration
+
+ModelKnots reads the configuration before the load and again after the samples, and stores it with the test:
+
+| Part | What it holds |
+|---|---|
+| Saved for the model | Its settings, such as the context window, drafting with its draft model, KV compression and reasoning. "Nothing saved for this model" is stored as that, and is different from "could not be read" |
+| Decided by the engine | The engine type, the model's type and native context length, and whether a draft model failed to load |
+| Engine-wide settings | Memory guard, scheduler, cache, sampling defaults and what else affects speed |
+| Request | The temperature, and what keeps the prompt cache out and the answer at its full length |
+| Host | Chip, GPU cores and memory |
+| Memory limit | How much memory the engine allowed itself right before the load |
+
+The fingerprint after `Config` is the same for two tests when nothing in the first four parts differs that may affect the speed. The model's name, favourites, the details of a feature that is off and a saved temperature do not change it. `--configuration` lists such settings as "without effect".
+
+**A setting that is changed during a test makes the results invalid**, and the reason names it. If the settings cannot be read before or after the samples, these are unverified.
+
+Models are always asked for temperature 0. With oMLX's `force_sampling` on, the model uses its own temperature instead, and the result has a note about it. There is also a note when a draft model could not be loaded, or when a part of the model may have been read from the SSD during the answers.
+
+Only named parts of the engine's answers are stored, because they also hold keys. oMLX often gets new settings for models. ModelKnots stores one it does not know when it is a number or a switch. If it is a text, only its fingerprint is stored. An error message of the engine is stored as it is.
 
 ### Which samples count
 
@@ -107,7 +130,7 @@ ModelKnots looks for other models and requests before and after each sample, and
 
 | | When |
 |---|---|
-| Valid | No token came from the prompt cache, the answer has exactly the length asked for, and nothing else was in memory or in use |
+| Valid | No token came from the prompt cache, the answer has exactly the length asked for, nothing else was in memory or in use, and the settings stayed the same |
 | Invalid | One of these is known to be wrong, or the engine had to load the model within the sample. The reason is stored with it |
 | Unverified | Nothing is known to be wrong, but one of these could not be confirmed |
 

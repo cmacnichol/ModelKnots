@@ -1,9 +1,12 @@
 """A stored run as text."""
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from statistics import median
+from textwrap import wrap
+from typing import Any
 
+from modelknots.configuration import Configuration, Part, in_words
 from modelknots.judging import Sample, State, differences, for_median
 from modelknots.providers.base import Answer, engine_name
 from modelknots.results import StoredRun, StoredTest
@@ -14,7 +17,7 @@ NOT_MEASURED = "not measured"
 """For a part that was there, but that the provider gave no way to measure."""
 
 
-def show(run: StoredRun, *, answers: bool) -> str:
+def show(run: StoredRun, *, configuration: bool = False, answers: bool = False) -> str:
     lines = [
         f"Run       {run.id}, {run.started.astimezone():%Y-%m-%d %H:%M}",
         f"Engine    {engine_name(run.engine, run.engine_version)}, through {run.provider}",
@@ -23,6 +26,8 @@ def show(run: StoredRun, *, answers: bool) -> str:
     ]
     for test in run.tests:
         lines += ["", *_test(run, test)]
+        if configuration and test.configuration:
+            lines += ["", *_configuration(run, test.configuration, test.memory_limit_bytes)]
         if answers:
             lines += _answers(test)
     return "\n".join(lines)
@@ -34,6 +39,7 @@ def _test(run: StoredRun, test: StoredTest) -> list[str]:
         lines.append(f"Failed    {test.error}")
     elif not test.ended:
         lines.append("Failed    it never came to an end")
+    lines += _settings(test.configuration)
     if test.first_answer:
         answer = test.first_answer.answer
         lines.append(f"Tokens    {_count(answer.prompt_tokens)} in, "
@@ -44,6 +50,67 @@ def _test(run: StoredRun, test: StoredTest) -> list[str]:
     if test.first_answer:
         lines += ["", *_speeds(run, test, test.first_answer)]
     return lines
+
+
+def _settings(configuration: Configuration | None) -> list[str]:
+    if configuration is None:
+        return ["Settings  not recorded"]
+    model = configuration.model
+    if model.problem:
+        shown = f"could not be read: {model.problem}"
+    elif model.active:
+        shown = _in_a_row(model.active)
+    else:
+        shown = "none that affects the speed" if model.inactive else "nothing saved for this model"
+    fingerprint = configuration.fingerprint
+    known = (
+        f"sha256 {fingerprint[:12]}"
+        if fingerprint
+        else "no fingerprint, because a part of it could not be read"
+    )
+    return [
+        f"Settings  {shown}",
+        f"Config    {known} (all of it: --configuration)",
+        *(f"Note      {note}" for note in configuration.notes),
+    ]
+
+
+def _configuration(
+    run: StoredRun, configuration: Configuration, memory_limit: int | None
+) -> list[str]:
+    lines = []
+    parts = (
+        ("Saved for the model", configuration.model),
+        (f"What {run.engine} decided", configuration.decided),
+        ("Engine-wide settings", configuration.engine_wide),
+        ("Request", configuration.request),
+        ("Host", configuration.host),
+    )
+    for title, part in parts:
+        lines += [title, *_part(part)]
+    limit = (
+        "not reported"
+        if memory_limit is None
+        else f"{memory_limit / 1024**3:,.1f} GiB before the test"
+    )
+    return [*lines, f"Memory limit  {limit}"]
+
+
+def _part(part: Part) -> list[str]:
+    if part.problem:
+        return [f"  could not be read: {part.problem}"]
+    if not part.active and not part.inactive:
+        return ["  nothing"]
+    width = max((len(name) for name in part.active), default=0)
+    lines = [f"  {name:{width}}  {in_words(value)}" for name, value in part.active.items()]
+    if part.inactive:
+        text = f"Without effect: {_in_a_row(part.inactive)}"
+        lines += wrap(text, 100, initial_indent="  ", subsequent_indent="    ")
+    return lines
+
+
+def _in_a_row(settings: Mapping[str, Any]) -> str:
+    return ", ".join(f"{name} {in_words(value)}" for name, value in settings.items())
 
 
 def _cache(answer: Answer) -> str:
@@ -64,11 +131,16 @@ def _verdicts(test: StoredTest) -> list[str]:
                 else ", so there is no median"
             )
         lines.append(f"Samples   {states}")
-    for sample in test.samples:
-        if sample.verdict.state != State.VALID:
-            lines.append(f"  {_name(test, sample)}: {sample.verdict.state}, "
-                         f"{sample.verdict.reason}")
-    return lines
+    verdicts = {sample.verdict for sample in test.samples}
+    if len(verdicts) == 1 < len(test.samples):
+        named = [("All", test.samples[0])]
+    else:
+        named = [(_name(test, sample), sample) for sample in test.samples]
+    return lines + [
+        f"  {name}: {sample.verdict.state}, {sample.verdict.reason}"
+        for name, sample in named
+        if sample.verdict.state != State.VALID
+    ]
 
 
 def _warnings(run: StoredRun, test: StoredTest) -> list[str]:

@@ -3,20 +3,22 @@ what it has."""
 
 import json
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from modelknots import __version__
 from modelknots.config import ProviderConfig
-from modelknots.judging import Sample, State, Verdict
+from modelknots.configuration import Configuration
+from modelknots.judging import Sample, State, Verdict, together
 from modelknots.problems import Problem
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
 
 DEFAULT_PATH = Path("data/modelknots.db")
-LAYOUT = 2
+LAYOUT = 3
 """Kept in the file as `user_version`. Raise it with every change of the tables, and add the way
 from the one before to `CHANGES`."""
 TABLES = f"""
@@ -43,7 +45,10 @@ CREATE TABLE test (
     started TEXT NOT NULL,
     ended TEXT,
     load_s REAL,
-    error TEXT
+    error TEXT,
+    configuration TEXT,
+    configuration_fingerprint TEXT,
+    memory_limit_bytes INTEGER
 );
 CREATE TABLE sample (
     id INTEGER PRIMARY KEY,
@@ -69,7 +74,8 @@ PRAGMA user_version = {LAYOUT};
 COMMIT;
 """
 """A sample has the number 0 when it is a first answer, and `load_s` is then the load before it. A
-test has a `load_s` only for a load after which the first answer never came."""
+test has a `load_s` only for a load after which the first answer never came. The fingerprint is
+there for queries: ModelKnots itself makes it from the configuration again."""
 CHANGES = {
     1: (
         "ALTER TABLE sample RENAME TO old_sample",
@@ -124,6 +130,11 @@ CHANGES = {
         "DROP TABLE old_sample",
         "ALTER TABLE test DROP COLUMN end_to_end_s",
     ),
+    2: (
+        "ALTER TABLE test ADD COLUMN configuration TEXT",
+        "ALTER TABLE test ADD COLUMN configuration_fingerprint TEXT",
+        "ALTER TABLE test ADD COLUMN memory_limit_bytes INTEGER",
+    ),
 }
 """What turns a file with this layout into one with the next. These stay as they are when `TABLES`
 changes."""
@@ -137,6 +148,10 @@ class StoredTest:
     load_s: float | None
     """Of a load after which the first answer never came."""
     error: str | None
+    configuration: Configuration | None
+    """None when it was stored before this was recorded, or ended before it was read."""
+    memory_limit_bytes: int | None
+    """The engine's, right before the load."""
     samples: tuple[Sample, ...]
     """In the order they were taken."""
 
@@ -187,9 +202,7 @@ class Results:
         self._db.row_factory = sqlite3.Row
 
     def _convert(self) -> int:
-        """All or nothing: when it fails, the file stays as it was."""
-        self._db.execute("BEGIN IMMEDIATE")
-        try:
+        with self._all_or_nothing():
             # Someone else may have converted it since.
             layout: int = self._db.execute("PRAGMA user_version").fetchone()[0]
             while layout in CHANGES:
@@ -197,11 +210,18 @@ class Results:
                     self._db.execute(change)
                 layout += 1
             self._db.execute(f"PRAGMA user_version = {layout}")
+        return layout
+
+    @contextmanager
+    def _all_or_nothing(self) -> Iterator[None]:
+        """When something within it fails, the file stays as it was."""
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
         except BaseException:
             self._db.execute("ROLLBACK")
             raise
         self._db.execute("COMMIT")
-        return layout
 
     def close(self) -> None:
         self._db.close()
@@ -228,6 +248,15 @@ class Results:
 
     def start_test(self, run: int, model: str, preset: str) -> int:
         return self._insert("test", run_id=run, model=model, preset=preset, started=_now())
+
+    def set_configuration(self, test: int, configuration: Configuration) -> None:
+        self._db.execute(
+            "UPDATE test SET configuration = ?, configuration_fingerprint = ? WHERE id = ?",
+            (configuration.to_json(), configuration.fingerprint, test),
+        )
+
+    def set_memory_limit(self, test: int, limit: int | None) -> None:
+        self._db.execute("UPDATE test SET memory_limit_bytes = ? WHERE id = ?", (limit, test))
 
     def set_load(self, test: int, seconds: float) -> None:
         self._db.execute("UPDATE test SET load_s = ? WHERE id = ?", (seconds, test))
@@ -265,6 +294,16 @@ class Results:
             (verdict.state, verdict.reason, sample),
         )
 
+    def add_to_verdicts(self, test: int, verdict: Verdict) -> None:
+        """What is found out later about all samples of a test."""
+        with self._all_or_nothing():
+            samples = self._db.execute(
+                "SELECT id, state, reason FROM sample WHERE test_id = ?", (test,)
+            )
+            for row in samples.fetchall():
+                known = Verdict(State(row["state"]), row["reason"])
+                self.set_verdict(row["id"], together(known, verdict))
+
     def read(self, number: int | None) -> StoredRun:
         """That run, or the latest."""
         run = self._db.execute(
@@ -289,12 +328,15 @@ class Results:
         samples = self._db.execute(
             "SELECT * FROM sample WHERE test_id = ? ORDER BY id", (row["id"],)
         ).fetchall()
+        stored = row["configuration"]
         return StoredTest(
             model=row["model"],
             preset=row["preset"],
             ended=row["ended"] is not None,
             load_s=row["load_s"],
             error=row["error"],
+            configuration=stored and Configuration.from_json(stored),
+            memory_limit_bytes=row["memory_limit_bytes"],
             samples=tuple(_sample(row) for row in samples),
         )
 

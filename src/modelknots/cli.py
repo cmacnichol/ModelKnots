@@ -70,6 +70,9 @@ def _parser() -> argparse.ArgumentParser:
     description = "show a stored run"
     show = commands.add_parser("show", help=description, description=description)
     show.add_argument("run", type=_number, nargs="?", help="its number, or else the latest")
+    show.add_argument(
+        "--configuration", action="store_true", help="also show what the model was tested with"
+    )
     show.add_argument("--answers", action="store_true", help="also show what the model wrote")
     for command in (run, show):
         command.add_argument(
@@ -134,7 +137,7 @@ def _run(arguments: argparse.Namespace) -> int:
         plan = measure.Plan(model.id, text, arguments.output_tokens)
         outcome = measure.test(provider, store, test_id, plan, _say)
         store.end_run(run)
-        print(f"\n{report.show(store.read(run), answers=False)}")
+        print(f"\n{report.show(store.read(run))}")
     if outcome.left_loaded:
         print(f"\nnote: {outcome.left_loaded}")
     return 1 if outcome.error else 0
@@ -142,7 +145,10 @@ def _run(arguments: argparse.Namespace) -> int:
 
 def _show(arguments: argparse.Namespace) -> int:
     with closing(results.Results(arguments.results, create=False)) as store:
-        print(report.show(store.read(arguments.run), answers=arguments.answers))
+        run = store.read(arguments.run)
+        print(report.show(
+            run, configuration=arguments.configuration, answers=arguments.answers
+        ))
     return 0
 
 

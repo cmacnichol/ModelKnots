@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
+from modelknots.configuration import Configuration
+
 DEFAULT = "default"
 """The preset a provider uses when none is named."""
 
@@ -64,7 +66,9 @@ class Memory:
 
     models: int
     bytes: int | None
-    """None when the provider does not tell."""
+    limit: int | None
+    """How many bytes it allows itself at this moment. Each of the two is None when the provider
+    does not tell."""
 
     @property
     def is_free(self) -> bool:
@@ -125,6 +129,10 @@ class Provider(Protocol):
 
     def memory(self) -> Memory:
         """Reads only."""
+        ...
+
+    def configuration(self, model: str) -> Configuration:
+        """Reads only. What cannot be read is marked in it."""
         ...
 
     def unload(self, model: str) -> None:
