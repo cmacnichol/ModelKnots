@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/modelknots/web/static/style.css"
+        ],
+        "createdAt": "2026-12-25T19:06:46.409Z",
+        "reason": "Claude decided: false positive. The borders are the rounded ends of the segmented control, in the colour of its own background"
+      }
+    ]
+  }
+}
