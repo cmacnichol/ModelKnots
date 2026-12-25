@@ -88,7 +88,7 @@ class Grafana:
 @pytest.fixture
 def grafana(run, monkeypatch) -> Iterator[Grafana]:
     # The login can only be made when there are tables.
-    monkeypatch.setattr(results, "_now", lambda: "2026-01-01T12:00:00+00:00")
+    monkeypatch.setattr(results, "now", lambda: "2026-01-01T12:00:00+00:00")
     past_run(provider="elsewhere")
     with login_for_charts() as charts:
         yield Grafana(charts)
@@ -99,7 +99,7 @@ def each_day(monkeypatch):
     """Every run is a day after the one before."""
     days = iter(range(1, 31))
     today = [""]
-    monkeypatch.setattr(results, "_now", lambda: today[0])
+    monkeypatch.setattr(results, "now", lambda: today[0])
 
     def each_day(*tests: Past, **how) -> int:
         today[0] = f"2026-12-{next(days):02}T12:00:00+00:00"

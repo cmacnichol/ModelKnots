@@ -293,7 +293,7 @@ On Linux, add `--user "$(id -u):$(id -g)"` when the folder `data` belongs to you
    docker stack deploy -c docker/stack.yml modelknots
    ```
 
-The container of ModelKnots waits for commands. Run them on the node that `docker service ps modelknots_modelknots` names:
+The container of ModelKnots is [the service that starts jobs](#jobs). Every other command runs in it too, on the node that `docker service ps modelknots_modelknots` names:
 
 ```bash
 docker exec -it $(docker ps -q -f name=modelknots_modelknots) modelknots run studio
@@ -310,6 +310,7 @@ The dashboard is then on port 13000 of any node, at `/d/modelknots`. Log in as `
 - **The ports are open to the whole network.** Swarm ignores an address such as `127.0.0.1` in front of a port. So never deploy `docker/temporary-servers.yml` there.
 - **After a change of `modelknots.yml`**, raise the number in the name `modelknots-config-1` in `stack.yml` and deploy again. Swarm refuses to change a config that exists. This also restarts ModelKnots, so a run in progress ends.
 - **To bring your results along**, [move them](#temporary-servers) before the first run there. The user and the empty database exist already.
+- **Each result names the node it was tested from,** and `compare` and `series` name it when it differs. The way through the network is a part of every time.
 - **Let a run end before `docker stack rm modelknots`,** because that also stops the database that the run needs. The results stay in the volume `modelknots_results`.
 
 ## Listing a provider's models
@@ -721,6 +722,66 @@ A sample that someone else disturbed is repeated once, and both attempts are sto
 The median and the range are made of the valid samples. If there are none, the unverified ones are used and the result says so. A request that begins and ends within one sample is not noticed when it goes to the model being tested.
 
 The result has a warning when ModelKnots' time for the generation or the whole answer is more than 2% away from the engine's own. For the time to the first token, the two must also be more than 0.1 s apart, because oMLX starts its clock only after it has made the prompt ready.
+
+## Jobs
+
+A job is what a run is to test, saved under a name. Start it by hand, or have it started at set times:
+
+```powershell
+uv run modelknots job add nightly studio Qwen3-30B-4bit glm-5-4bit --prompt prompts/three-men-in-a-boat.txt --at 23:00 --every mon,thu --until 06:00
+```
+
+It takes the same models and options as `run`, without a model for every chat model. The text of the prompt is saved with it, so a job always asks the same. A job cannot be changed: remove it and add it again.
+
+| Option | What it does |
+|---|---|
+| `--at 23:00 --every mon,thu` | Starts it on these days. `--every day` is all of them |
+| `--at "2026-12-31 23:00"` | Starts it once |
+| Neither | It is only started by hand |
+| `--until 06:00` | No further test begins after that, and no model is copied for one. The test in progress goes on to its end. The tests that are left are stored as skipped. `run` has this option too |
+| `--wait 60` | How many minutes it waits at a set time while the provider is in use, 60 unless given, but never past `--until` |
+| `--note TEXT` | The [note](#a-note-about-a-run) of each of its runs |
+
+```powershell
+uv run modelknots job list
+```
+
+```text
+Service   on worker-01 since 2026-12-25 10:02, by the time zone CET
+  nightly  studio, 2 tests, every mon, thu at 23:00, until 06:00, next 2026-12-28 23:00
+  presets  studio, 3 tests, by hand
+```
+
+`job show NAME` also says what became of its last times, `job start NAME` starts it now, and `job remove NAME` removes it. Its runs stay.
+
+### The service
+
+Set times need a ModelKnots that stays at work:
+
+```powershell
+uv run modelknots serve
+```
+
+It stays until you press Ctrl+C. A run that is going on cleans up first. The examples for [Docker](#in-docker) have it in a container.
+
+- **At a set time, a run starts without asking.** It unloads every model of the provider, like any run. Saving the time is your go-ahead. A job that you start by hand asks, and no other command can do without the question.
+- **It starts as soon as the provider is idle.** While that is in use, cannot be reached or refuses the run for any other reason, the service tries again every 30 seconds. When the wait is over, the time is skipped, and `job show` says why.
+- **Nothing is made up for.** A time that passed while no service was at work is skipped too.
+- Jobs run one after the other. One that is due while another one runs waits for it, within its own wait.
+- Times go by the clock and the time zone of the computer with the service. In a container, set `TZ`.
+- There is one service for all that share the results. A second one waits until the first has ended.
+- What the run of an earlier job [left on the SSD](#a-model-that-is-not-on-the-ssd) is undone, because nobody is there to answer. What a run that you started by hand has left is only named, and waits for the next run that can ask you.
+- Jobs are stored with the results, so a job that you add on one computer is started by a service on another one when both use the same database. [Taking over](#results-from-before) a results file leaves its jobs behind.
+
+### One run at a time
+
+Two runs at once would unload each other's models. So a run does not start while another ModelKnots with the same results tests the provider, by its name or its address:
+
+```text
+error: studio is being tested by run 12 since 23:04. Nothing was started
+```
+
+**ModelKnots knows only of runs that go into the same results.** One with a file of its own and one with the database do not see each other. That is a reason to use the [database](#results-in-postgresql) on every computer once a service starts jobs.
 
 ## Comparing results
 

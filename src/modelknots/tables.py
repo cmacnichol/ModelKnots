@@ -7,7 +7,7 @@ from contextlib import suppress
 from modelknots.problems import Problem
 from modelknots.storage import NoResults, Storage
 
-LAYOUT = 11
+LAYOUT = 12
 """Kept with the tables, in a file as its `user_version`. Raise it with every change of them, and
 add the way from the one before to `CHANGES`."""
 TABLES = (
@@ -26,7 +26,9 @@ TABLES = (
         output_tokens INTEGER NOT NULL,
         modelknots_version TEXT NOT NULL,
         ssd_bytes_per_s REAL,
-        note TEXT
+        note TEXT,
+        computer TEXT,
+        job TEXT
     )
     """,
     """
@@ -152,6 +154,49 @@ TABLES = (
         end_to_end_is_incomplete INTEGER
     )
     """,
+    """
+    CREATE TABLE prompt (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        text TEXT NOT NULL,
+        stored TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE job (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        provider TEXT NOT NULL,
+        models TEXT NOT NULL,
+        prompt_id INTEGER NOT NULL REFERENCES prompt (id),
+        output_tokens INTEGER NOT NULL,
+        note TEXT,
+        starts_at TEXT,
+        days TEXT,
+        latest_end TEXT,
+        wait_min INTEGER NOT NULL,
+        saved TEXT NOT NULL,
+        next_due TEXT
+    )
+    """,
+    """
+    CREATE TABLE job_start (
+        id INTEGER PRIMARY KEY,
+        job TEXT NOT NULL,
+        due TEXT NOT NULL,
+        run_id INTEGER REFERENCES run (id),
+        reason TEXT,
+        given_up TEXT
+    )
+    """,
+    """
+    CREATE TABLE service (
+        id INTEGER PRIMARY KEY,
+        computer TEXT NOT NULL,
+        zone TEXT NOT NULL,
+        started TEXT NOT NULL
+    )
+    """,
 )
 """A sample has the number 0 when it is a first answer, and `load_s` is then the load before it. A
 test has a `load_s` only for a load after which the first answer never came. With `load_within`, the
@@ -163,14 +208,16 @@ had for the SSD. The speed of a load and the fingerprint are there for queries: 
 calculates them again. `host_before` and `host_after` are what Berth saw on the host, as JSON. They
 are empty without a Berth, and `problem` in them says why nothing could be checked.
 `memory_used_bytes` is what the engine measured for the model after its load, so without the memory
-that a long prompt takes besides. `note` is what the user wrote about the run. A `copy` is stored
-before ModelHarbor, at the address in `modelharbor`, is asked to make it. Until `put_back`, when its
-assigned tier needed no restoring any more, the model may still be assigned to `tier` instead of
-`tier_before`. Without a `tier_before` it had no assigned tier: ModelHarbor was asked to move it to
-`tier` once, and `put_back` is when it accepted to move it back to `goes_back_to`, or need not.
-Until `taken_off`, it may still be on `tier`. `brings` is what came along, as JSON: for each the
-`artifact`, `name` and `bytes`, and in `stays` whether ModelHarbor leaves it on `tier`. When a run
-ends before `put_back` or `taken_off`, the next one sees to it, so both can be later than the run.
+that a long prompt takes besides. `note` is what the user wrote about the run, `computer` the name
+of the one that ModelKnots ran on, and `job` the one that the run was started for. A `copy` is
+stored before ModelHarbor, at the address in `modelharbor`, is asked to make it. Until `put_back`,
+when its assigned tier needed no restoring any more, the model may still be assigned to `tier`
+instead of `tier_before`. Without a `tier_before` it had no assigned tier: ModelHarbor was asked to
+move it to `tier` once, and `put_back` is when it accepted to move it back to `goes_back_to`, or
+need not. Until `taken_off`, it may still be on `tier`. `brings` is what came along, as JSON: for
+each the `artifact`, `name` and `bytes`, and in `stays` whether ModelHarbor leaves it on `tier`.
+When a run ends before `put_back` or `taken_off`, the next one sees to it, so both can be later than
+the run.
 It finds the request among ModelHarbor's by the `request_note`. Neither matters any more once the
 copy is `forgotten`, because the request changed nothing, someone else has decided about the model
 since, or the user has dismissed it. `copy_s` is what the transfer took with the check of the files,
@@ -184,7 +231,14 @@ its model copied for an earlier test of the run has no `copy`.
 says what is in it. A login for charts may read this table and nothing else, so it holds no answer,
 no prompt and no address. **Never drop it to make it again:** the rights to a table go with it, and
 the charts would have no access any more. Add a column with `ALTER TABLE`, and empty the table with
-`DELETE FROM figures`. The next command then fills it again."""
+`DELETE FROM figures`. The next command then fills it again.
+A `job` has in `models` the names as the command `run` takes them, as JSON. `starts_at` is empty for
+one that is only started by hand, a date with a time for one that starts once, and a time for one
+that starts on certain `days`, such as `mon,thu`. These and `latest_end` go by the clock of the
+computer with the service, which stores when a job is `next_due`. A `prompt` never changes, because
+that would begin a new series. `job_start` has each time at which a job was due, and the name of the
+job, also of one that is gone. Without a `run_id` it is still waiting, unless it was `given_up`. The
+`reason` says why there is no run. `service` has one row, for the service that had the jobs last."""
 NAMES = tuple(name for table in TABLES for name in re.findall(r"CREATE TABLE (\w+)", table))
 CHANGES = {
     1: (
@@ -369,6 +423,53 @@ CHANGES = {
             end_to_end_s REAL,
             end_to_end_without_copy_s REAL,
             end_to_end_is_incomplete INTEGER
+        )
+        """,
+    ),
+    11: (
+        "ALTER TABLE run ADD COLUMN computer TEXT",
+        "ALTER TABLE run ADD COLUMN job TEXT",
+        """
+        CREATE TABLE prompt (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            text TEXT NOT NULL,
+            stored TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE job (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            provider TEXT NOT NULL,
+            models TEXT NOT NULL,
+            prompt_id INTEGER NOT NULL REFERENCES prompt (id),
+            output_tokens INTEGER NOT NULL,
+            note TEXT,
+            starts_at TEXT,
+            days TEXT,
+            latest_end TEXT,
+            wait_min INTEGER NOT NULL,
+            saved TEXT NOT NULL,
+            next_due TEXT
+        )
+        """,
+        """
+        CREATE TABLE job_start (
+            id INTEGER PRIMARY KEY,
+            job TEXT NOT NULL,
+            due TEXT NOT NULL,
+            run_id INTEGER REFERENCES run (id),
+            reason TEXT,
+            given_up TEXT
+        )
+        """,
+        """
+        CREATE TABLE service (
+            id INTEGER PRIMARY KEY,
+            computer TEXT NOT NULL,
+            zone TEXT NOT NULL,
+            started TEXT NOT NULL
         )
         """,
     ),

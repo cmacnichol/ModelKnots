@@ -4,6 +4,7 @@ server is in its storage, so the rest knows only one kind of SQL."""
 import glob
 import shutil
 import sqlite3
+import zlib
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
@@ -12,6 +13,8 @@ from typing import Any, Protocol
 from modelknots.lock import Lock
 from modelknots.problems import Problem
 
+type Locked = int | str
+"""What only one ModelKnots at a time has: a run by its number, or anything else by a name."""
 ROOM = 10_000_000
 """How many bytes have to be free for a results file before a run. Most runs take far less."""
 
@@ -45,14 +48,14 @@ class NumberTaken(StorageFailed):
 
 
 class TakenOver(StorageFailed):
-    """The storage is there, but the lock of a run ended meanwhile, and someone else had it."""
+    """The storage is there, but a lock ended meanwhile, and someone else had it."""
 
-    def __init__(self, what: str, run: int) -> None:
-        super().__init__(
-            what,
-            f"while the connection to it was lost, another ModelKnots took run {run} for a "
-            "stopped one",
+    def __init__(self, what: str, locked: Locked) -> None:
+        did = (
+            f"took run {locked} for a stopped one" if isinstance(locked, int)
+            else f"took over {locked}"
         )
+        super().__init__(what, f"while the connection to it was lost, another ModelKnots {did}")
 
 
 class Row(Protocol):
@@ -103,12 +106,12 @@ class Storage(Protocol):
 
     def set_layout(self, layout: int) -> None: ...
 
-    def lock(self, run: int) -> bool:
+    def lock(self, what: Locked) -> bool:
         """Shows every other ModelKnots until `close` that this run is still going on, or is taken
         care of. False when another one has it. Whoever kept it and was stopped has it no more."""
 
-    def is_locked_by_others(self, run: int) -> bool:
-        """Whether another ModelKnots has the lock of this run. It takes none."""
+    def is_locked_by_others(self, what: Locked) -> bool:
+        """Whether another ModelKnots has this lock. It takes none."""
 
     def close(self) -> None: ...
 
@@ -119,7 +122,7 @@ class FileStorage:
     def __init__(self, path: Path, *, create: bool) -> None:
         self.where = path.as_posix()
         self._path = path
-        self._locks: dict[int, Lock] = {}
+        self._locks: dict[Locked, Lock] = {}
         if not create and not path.is_file():
             # Connecting would make one.
             raise NoResults(self.where)
@@ -188,25 +191,26 @@ class FileStorage:
     def set_layout(self, layout: int) -> None:
         self.execute(f"PRAGMA user_version = {layout}")
 
-    def lock(self, run: int) -> bool:
-        if run not in self._locks:
+    def lock(self, what: Locked) -> bool:
+        if what not in self._locks:
             with self._failing():
-                lock = Lock.take(self._path_of_lock(run))
+                lock = Lock.take(self._path_of_lock(what))
             if not lock:
                 return False
-            self._locks[run] = lock
+            self._locks[what] = lock
         return True
 
-    def _path_of_lock(self, run: int) -> Path:
+    def _path_of_lock(self, what: Locked) -> Path:
         """Where SQLite keeps the files it needs beside this one, also when this is a link."""
         path = self._path.resolve()
-        return path.with_name(f"{path.name}-run{run}")
+        ending = f"run{what}" if isinstance(what, int) else f"lock{number_of(what):08x}"
+        return path.with_name(f"{path.name}-{ending}")
 
-    def is_locked_by_others(self, run: int) -> bool:
-        if run in self._locks:
+    def is_locked_by_others(self, what: Locked) -> bool:
+        if what in self._locks:
             return False
         with self._failing():
-            lock = Lock.take(self._path_of_lock(run))
+            lock = Lock.take(self._path_of_lock(what))
         if lock:
             lock.release()
         return not lock
@@ -242,6 +246,11 @@ class FileStorage:
             is_busy = getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY
             kind = StorageAway if is_busy else StorageFailed
             raise kind("the results file", error) from None
+
+
+def number_of(name: str) -> int:
+    """The same on every computer, from 0 to 2 to the power of 32."""
+    return zlib.crc32(name.encode())
 
 
 def insertion(table: str, columns: Collection[str], rows: int = 1) -> str:

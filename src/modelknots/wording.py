@@ -2,6 +2,7 @@
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from datetime import datetime
 
 from modelknots import comparing
 from modelknots.berth import LOADED, HostCheck, OtherModel
@@ -55,7 +56,11 @@ def not_stored(run: int, cut_off: Choice | None) -> str:
 
 
 def when(run: StoredRun) -> str:
-    return f"{run.started.astimezone():%Y-%m-%d %H:%M}"
+    return moment(run.started)
+
+
+def moment(at: datetime) -> str:
+    return f"{at.astimezone():%Y-%m-%d %H:%M}"
 
 
 def trouble(test: StoredTest) -> str | None:

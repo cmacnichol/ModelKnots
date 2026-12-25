@@ -15,7 +15,6 @@ RUN uv sync --locked --no-dev --extra postgres --no-editable
 
 FROM python:3.12-slim-bookworm
 COPY --from=build /opt/modelknots /opt/modelknots
-COPY docker/stand-by.py /opt/modelknots/stand-by.py
 WORKDIR /var/lib/modelknots
 COPY prompts prompts
 # Any user may write here, so the container can run as whoever owns the folder that is mounted.

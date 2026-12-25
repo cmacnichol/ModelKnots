@@ -22,15 +22,27 @@ _Avoid_: static model, single model
 ## Testing
 
 **Run**:
-One pass through one provider over the models and presets chosen for it, confirmed by the user before it starts.
+One pass through one provider over the models and presets chosen for it, confirmed by the user before it starts. A **job** at a set time is the one exception: the user has confirmed its runs by saving the time.
 _Avoid_: session, benchmark; "run" for one request
+
+**Job**:
+What a run is to test, saved under a name: the provider, the models and presets, the prompt and the output length. It is started by hand, or by the service at its **set times**. A job is **due** when such a time has come. It then waits until its provider is idle, and is **skipped** when that takes too long.
+_Avoid_: task, schedule; in ModelHarbor, a job is one copy or removal
+
+**Service**:
+The ModelKnots that stays at work and starts jobs at their set times. There is one for all that share the results.
+_Avoid_: daemon, server, scheduler
+
+**Latest end**:
+The time after which a run begins no further test. The one in progress goes on to its end, so the run can end later.
+_Avoid_: deadline, timeout
 
 **Run note**:
 What the user wrote about a run, such as that the host was busy. It changes no verdict and is no change in a series.
 _Avoid_: "note" alone where one about the settings could be meant; comment, label
 
 **Test**:
-One model with one preset in a run, with the configuration it had at that moment. A test is **failed** when it ended with an error or never came to an end, and **skipped** when it did not load the model, because the provider stayed in use, ModelHarbor did not get to a pending refresh or to a copy for the test, the model once copied does not have that preset, or the run was interrupted before it. Otherwise it is **tested**, whatever its samples are worth.
+One model with one preset in a run, with the configuration it had at that moment. A test is **failed** when it ended with an error or never came to an end, and **skipped** when it did not load the model, because the provider stayed in use, ModelHarbor did not get to a pending refresh or to a copy for the test, the model once copied does not have that preset, or the run was interrupted or had reached its latest end before it. Otherwise it is **tested**, whatever its samples are worth.
 _Avoid_: "run" for this
 
 **Configuration**:
@@ -77,7 +89,7 @@ _Avoid_: reload; that is a model being loaded again
 All tests with the same provider, model, preset, prompt and output length, in order of time. What the user chooses defines the series. Where a series needs a name, it is that of its first test, such as `1/Qwen3-30B-4bit`.
 
 **Change**:
-Something that differs between two tests of a series without having been chosen: the engine or its version, the provider's address, the host, the other models on it, the model's revision or its name in the engine, or an edited setting. It is marked in the series and does not start a new one.
+Something that differs between two tests of a series without having been chosen: the engine or its version, the provider's address, the computer that ModelKnots ran on, the host, the other models on it, the model's revision or its name in the engine, or an edited setting. It is marked in the series and does not start a new one.
 
 **Model**:
 What a series follows through time: one source repository in one quantization. When either is unknown for one of two tests, both go by the name the engine uses. A series also holds such tests under any other name its model has had in the same provider.

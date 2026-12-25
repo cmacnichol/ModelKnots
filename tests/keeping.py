@@ -117,11 +117,12 @@ def locked_runs(folder: Path) -> list[int]:
     if SERVER:
         with opened(folder) as db:
             rows = db.execute(
-                "SELECT objid FROM pg_locks WHERE locktype = 'advisory' AND database = "
+                "SELECT objid FROM pg_locks WHERE locktype = 'advisory' "
+                f"AND classid = {0x4D4B4E54} AND database = "
                 "(SELECT oid FROM pg_database WHERE datname = current_database())"
             )
             return sorted(run for run, in rows)
-    files = (folder / FILE).parent.glob(f"{FILE.name}?*")
+    files = (folder / FILE).parent.glob(f"{FILE.name}-run*")
     return sorted(int(path.name.removeprefix(f"{FILE.name}-run")) for path in files)
 
 

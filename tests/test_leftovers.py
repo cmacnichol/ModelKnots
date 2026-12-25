@@ -1062,8 +1062,8 @@ def test_a_run_that_is_still_going_on_is_not_taken_for_a_stopped_one(
 
     result = again()
 
-    assert start.questions == [START] and "Leftover" not in result.out
-    assert result.code == 0 and "3 valid" in result.out
+    assert start.questions == [] and result.out == ""
+    assert result.code == 1 and "studio is being tested by run 1 since " in result.err
     assert glm.assigned == SSD and moves() == [(8, SSD)]
     assert run("show").code == 0
     assert locked_runs(tmp_path) == [1]

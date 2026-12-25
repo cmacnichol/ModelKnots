@@ -8,14 +8,15 @@
 # name, and deploy again.
 
 services:
-  # It waits, and does nothing by itself. Commands are run in it with `docker exec`.
+  # The service that starts jobs at their set times. Other commands are run in it with `docker exec`.
   modelknots:
     image: registry.example.lan/modelknots:0.0.1
-    entrypoint: [python, /opt/modelknots/stand-by.py]
+    command: [serve]
+    hostname: "{{.Node.Hostname}}"  # so that each result names the node it was tested from
     # A stopped run waits for answers to end, and gives a copied model its tier back.
     stop_grace_period: 20m
     environment:
-      TZ: Etc/UTC  # such as Europe/Berlin
+      TZ: Etc/UTC  # such as Europe/Berlin. The times of jobs go by it
       MODELKNOTS_DB_PASSWORD_FILE: /run/secrets/modelknots_db_password
       # One for each key that your config names, each with a secret of its own.
       MODELKNOTS_STUDIO_KEY_FILE: /run/secrets/modelknots_studio_key

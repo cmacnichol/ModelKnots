@@ -10,6 +10,7 @@ from pathlib import Path
 from modelknots.problems import Problem
 from modelknots.storage import (
     FileStorage,
+    Locked,
     NumberTaken,
     Row,
     Storage,
@@ -138,8 +139,11 @@ class LastingStorage:
             raise self.failure
         return do(self._storage)
 
-    def lock(self, run: int) -> bool:
-        return self._try(lambda: self._storage.lock(run))
+    def lock(self, what: Locked) -> bool:
+        return self._try(lambda: self._storage.lock(what))
+
+    def is_locked_by_others(self, what: Locked) -> bool:
+        return self._try(lambda: self._storage.is_locked_by_others(what))
 
     def stay(self) -> None:
         """Notices when the storage has gone away, which ends the locks."""

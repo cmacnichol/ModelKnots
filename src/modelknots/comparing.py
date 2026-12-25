@@ -273,6 +273,11 @@ ENGINE_VERSION = "engine version"
 SSD = "ssd_read_gb_per_s"
 """What the user had set. It changes no speed, but decides which loads came from memory."""
 ON_HOST = "other models on the host"
+COMPUTER = "computer of ModelKnots"
+"""Its own clock is the official one, and holds the way to the provider too."""
+NEVER_NAMED = (SSD, COMPUTER)
+"""What nobody has to be told when it is unknown. The second one is in every result from before it
+was recorded."""
 type Conditions = dict[str, Part | None]
 """Whatever a test was carried out with that may affect its speed, and `SSD`. What is unknown is
 None."""
@@ -287,6 +292,7 @@ def conditions(entry: Entry) -> Conditions:
         "engine": run.engine,
         ENGINE_VERSION: run.engine_version,
         SSD: test.ssd_bytes_per_s and f"{test.ssd_bytes_per_s / 1e9:g}",
+        COMPUTER: run.computer,
         "name in the engine": test.choice.model,
         "preset": test.choice.preset,
     }
@@ -354,7 +360,7 @@ def differences(first: Conditions, second: Conditions) -> list[Difference]:
 
 def unknown(entry: Entry, *, with_host: bool) -> list[str]:
     """`with_host` is whether to name the other models on the host too."""
-    left_out = (SSD,) if with_host else (SSD, ON_HOST)
+    left_out = NEVER_NAMED if with_host else (*NEVER_NAMED, ON_HOST)
     names = [
         name
         for name, part in conditions(entry).items()

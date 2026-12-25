@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 
 from modelknots.berth import HostCheck, Moment
 from modelknots.choosing import Choice, check
@@ -81,6 +82,14 @@ class Plan:
 
     leftovers: Sequence[CopyForTest]
     """What earlier runs had copied and ModelHarbor may be at work on during this one."""
+    latest_end: datetime | None = None
+    """No test begins after it, and no copy for one. What is in progress goes on to its end."""
+
+    def why_too_late(self) -> str | None:
+        """For a test that is about to begin."""
+        if not self.latest_end or datetime.now(UTC) < self.latest_end:
+            return None
+        return f"it was past {self.latest_end.astimezone():%H:%M}, the latest end of the run"
 
     def each_copy(self) -> list[CopyForTest]:
         return list(dict.fromkeys(self.copies.values()))
@@ -154,7 +163,7 @@ def _test(
     skip_reason = None
     test = _TestInProgress(provider, results, test_id, plan, choice, say)
     try:
-        if reason := plan.refused.get(choice):
+        if reason := plan.refused.get(choice) or plan.why_too_late():
             raise _Skipped(reason)
         if copy := plan.copies.get(choice):
             test = replace(test, choice=test.get_copied(copy))

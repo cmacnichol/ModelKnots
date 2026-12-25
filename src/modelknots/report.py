@@ -21,6 +21,7 @@ def show(run: StoredRun, *, configuration: bool = False, answers: bool = False) 
         f"{'' if run.ended else ', not ended'}",
         f"Engine    {engine_name(run.engine, run.engine_version)}, through {run.provider}",
         wording.prompt(run),
+        *_started(run),
         *wording.note(run.note),
     ]
     for test in run.tests:
@@ -32,6 +33,14 @@ def show(run: StoredRun, *, configuration: bool = False, answers: bool = False) 
     if len(run.tests) > 1:
         lines += ["", *_summary(run.tests)]
     return "\n".join(lines)
+
+
+def _started(run: StoredRun) -> list[str]:
+    known = [
+        f"on {run.computer}" if run.computer else "",
+        f"for the job {run.job}" if run.job else "",
+    ]
+    return [f"Started   {', '.join(filter(None, known))}"] if any(known) else []
 
 
 def _summary(tests: Sequence[StoredTest]) -> list[str]:

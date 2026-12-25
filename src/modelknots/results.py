@@ -2,6 +2,8 @@
 what it has."""
 
 import json
+import platform
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
@@ -15,6 +17,7 @@ from modelknots.berth import HostCheck, Moment
 from modelknots.choosing import Choice
 from modelknots.config import PostgresConfig, ProviderConfig
 from modelknots.configuration import Configuration
+from modelknots.jobs import Jobs
 from modelknots.judging import Sample, State, Verdict, for_median, together
 from modelknots.lasting import LastingStorage
 from modelknots.modelharbor import (
@@ -181,6 +184,8 @@ class StoredCopy:
 
     id: int
     run: int
+    job: str | None
+    """The one that its run was started for, if it was."""
     modelharbor: str
     """The address of the one that was asked."""
     loan: Loan
@@ -206,6 +211,10 @@ class StoredRun:
     output_tokens: int
     note: str | None
     """What the user wrote about it."""
+    computer: str | None
+    """The one that ModelKnots ran on. None when it was stored before this was recorded."""
+    job: str | None
+    """The one it was started for, if it was."""
     tests: tuple[StoredTest, ...]
 
 
@@ -279,6 +288,33 @@ class Results:
     def close(self) -> None:
         self._storage.close()
 
+    @property
+    def jobs(self) -> Jobs:
+        """They are stored beside the results."""
+        return Jobs(self._storage)
+
+    def check_that_nobody_tests(self, provider: ProviderConfig) -> None:
+        """Before anything is asked or changed. Raises who does."""
+        if any(map(self._storage.is_locked_by_others, _locks(provider))):
+            raise Problem(f"{self._who_tests(provider)}. Nothing was started")
+
+    def have_to_ourselves(self, provider: ProviderConfig) -> None:
+        """Until `close`, no other ModelKnots with these results tests it. Two of them would unload
+        each other's models. Raises who does when that is so already."""
+        if not all(map(self._storage.lock, _locks(provider))):
+            raise Problem(f"{self._who_tests(provider)}. Nothing was started")
+
+    def _who_tests(self, provider: ProviderConfig) -> str:
+        for run in self._storage.read(
+            "SELECT id, started FROM run WHERE ended IS NULL AND (provider = ? OR address = ?) "
+            "ORDER BY started DESC, id DESC",
+            (provider.name, provider.address),
+        ):
+            if self._storage.is_locked_by_others(run["id"]):
+                since = datetime.fromisoformat(run["started"]).astimezone()
+                return f"{provider.name} is being tested by run {run['id']} since {since:%H:%M}"
+        return f"another ModelKnots is testing {provider.name}"
+
     def start_run(
         self,
         provider: ProviderConfig,
@@ -286,10 +322,11 @@ class Results:
         prompt: Prompt,
         output_tokens: int,
         note: str | None = None,
+        job: str | None = None,
     ) -> int:
         """From now on until `close`, other windows see that the run is going on."""
         return self._storage.begin_run(dict(
-            started=_now(),
+            started=now(),
             provider=provider.name,
             provider_type=provider.type,
             address=provider.address,
@@ -301,6 +338,8 @@ class Results:
             modelknots_version=__version__,
             ssd_bytes_per_s=provider.ssd_bytes_per_s,
             note=note,
+            computer=this_computer(),
+            job=job,
         ))
 
     def set_note(self, run: int, note: str | None) -> None:
@@ -308,7 +347,7 @@ class Results:
 
     def end_run(self, run: int) -> None:
         self._storage.execute(
-            "UPDATE run SET ended = ? WHERE id = ?", (_now(), run), stops=False
+            "UPDATE run SET ended = ? WHERE id = ?", (now(), run), stops=False
         )
         self.has_all = not self.failure
 
@@ -318,7 +357,7 @@ class Results:
             run_id=run,
             model=choice.model,
             preset=choice.preset,
-            started=_now(),
+            started=now(),
             was_loaded=was_loaded,
         ))
         self._in_progress = test
@@ -338,7 +377,7 @@ class Results:
             bytes=loan.model.bytes,
             tier=loan.tier,
             tier_before=loan.tier_before,
-            asked=_now(),
+            asked=now(),
             request_note=request_note,
             goes_back_to=loan.goes_back_to,
             brings=json.dumps([asdict(each) for each in loan.model.brings]),
@@ -380,10 +419,10 @@ class Results:
 
     def _mark(self, copy: int, what: str) -> None:
         """Stops nothing when it fails: the next run asks ModelHarbor what became of the copy."""
-        now = _now()
-        self._marks.setdefault(copy, set()).add(now)
+        when = now()
+        self._marks.setdefault(copy, set()).add(when)
         self._storage.execute(
-            f"UPDATE copy SET {what} = ? WHERE id = ?", (now, copy), stops=False
+            f"UPDATE copy SET {what} = ? WHERE id = ?", (when, copy), stops=False
         )
 
     def _check_that_nobody_took_over(self, storage: Storage) -> None:
@@ -403,7 +442,8 @@ class Results:
         going on, or that another window takes care of, is left out. The others are this one's to
         take care of until `close`."""
         rows = self._storage.read(
-            "SELECT copy.*, test.run_id FROM copy JOIN test ON test.id = copy.test_id "
+            "SELECT copy.*, test.run_id, run.job FROM copy JOIN test ON test.id = copy.test_id "
+            "JOIN run ON run.id = test.run_id "
             "WHERE forgotten IS NULL AND (put_back IS NULL OR taken_off IS NULL) "
             "ORDER BY copy.asked DESC, copy.id DESC"
         )
@@ -468,7 +508,7 @@ class Results:
     ) -> None:
         self._storage.execute(
             "UPDATE test SET ended = ?, error = ?, skip_reason = ? WHERE id = ?",
-            (_now(), error, skip_reason, test),
+            (now(), error, skip_reason, test),
             stops=False,
         )
         if not self.failure:
@@ -609,6 +649,17 @@ def _name(where: Place | Storage) -> str:
     return str(where) if isinstance(where, PostgresConfig) else where.where
 
 
+def this_computer() -> str:
+    """Its name. A container has another one each time, unless it was given one."""
+    name = platform.node()
+    return "a container" if not name or re.fullmatch(r"[0-9a-f]{12}", name) else name
+
+
+def _locks(provider: ProviderConfig) -> tuple[str, str]:
+    """On another computer, it may have another name or another address."""
+    return f"provider {provider.name}", f"address {provider.address.lower()}"
+
+
 @dataclass(frozen=True)
 class _Rows:
     """What belongs to some runs, each by the number of what it is a part of."""
@@ -672,6 +723,8 @@ def _run(run: Row, rows: _Rows) -> StoredRun:
         prompt_fingerprint=run["prompt_fingerprint"],
         output_tokens=run["output_tokens"],
         note=run["note"],
+        computer=run["computer"],
+        job=run["job"],
         tests=tuple(tests),
     )
 
@@ -783,6 +836,7 @@ def _stored_copy(row: Row) -> StoredCopy:
     return StoredCopy(
         id=row["id"],
         run=row["run_id"],
+        job=row["job"],
         modelharbor=row["modelharbor"],
         loan=Loan(model, row["tier"], None, before, row["goes_back_to"], None),
         asked=datetime.fromisoformat(row["asked"]),
@@ -816,5 +870,5 @@ def _sample(row: Row) -> Sample:
     )
 
 
-def _now() -> str:
+def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")

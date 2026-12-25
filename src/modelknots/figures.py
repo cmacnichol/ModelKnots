@@ -172,6 +172,7 @@ def _in_words(step: Step) -> list[str]:
     said = [
         # A version can look like one.
         str(change) if change.name == comparing.ENGINE_VERSION
+        else "ModelKnots ran on another computer" if change.name == comparing.COMPUTER
         else _without_address(str(change), f"{change.name} changed")
         for change in step.changes
     ]

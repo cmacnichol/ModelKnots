@@ -10,12 +10,14 @@ from typing import Any
 from modelknots.config import PostgresConfig
 from modelknots.problems import Problem
 from modelknots.storage import (
+    Locked,
     NumberTaken,
     Row,
     StorageAway,
     StorageFailed,
     TakenOver,
     insertion,
+    number_of,
 )
 
 try:
@@ -30,7 +32,9 @@ except ImportError as error:
 SCHEMA = "modelknots"
 """Of its own, because the names of the tables are common ones."""
 LOCKS = 0x4D4B4E54
-"""What all locks of ModelKnots have as their first number. The second one is the run."""
+"""What the locks of runs have as their first number. The second one is the run."""
+NAMED_LOCKS = LOCKS + 1
+"""The same for those that go by a name."""
 ONE_AT_A_TIME = 0
 """No run has this number."""
 TYPES = {
@@ -78,7 +82,7 @@ class PostgresStorage:
     def __init__(self, config: PostgresConfig) -> None:
         self.where = str(config)
         self._config = config
-        self._locks: set[int] = set()
+        self._locks: set[Locked] = set()
         self._name = f"modelknots {secrets.token_hex(4)}"
         """By which the server lists its connections, and those of nobody else."""
         self._connect()
@@ -185,9 +189,9 @@ class PostgresStorage:
             if time.monotonic() >= until:
                 raise StorageAway(self.where, "the server does not end the lost connection")
             time.sleep(0.05)
-        for run in self._locks:
-            if not self._try_lock(run):
-                raise TakenOver(self.where, run)
+        for what in self._locks:
+            if not self._try_lock(what):
+                raise TakenOver(self.where, what)
 
     def layout(self) -> int | None:
         [found] = self.execute(
@@ -223,24 +227,26 @@ class PostgresStorage:
         self.execute("DELETE FROM layout")
         self.execute("INSERT INTO layout VALUES (?)", (layout,))
 
-    def lock(self, run: int) -> bool:
+    def lock(self, what: Locked) -> bool:
         """The server has it as long as this connection lasts."""
-        if run not in self._locks:
-            if not self._try_lock(run):
+        if what not in self._locks:
+            if not self._try_lock(what):
                 return False
-            self._locks.add(run)
+            self._locks.add(what)
         return True
 
-    def is_locked_by_others(self, run: int) -> bool:
+    def is_locked_by_others(self, what: Locked) -> bool:
         return bool(self.execute(
             "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = ? AND objid = ? "
             "AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) "
             "AND pid != pg_backend_pid()",
-            (LOCKS, run),
+            _numbers(what),
         ))
 
-    def _try_lock(self, run: int) -> bool:
-        [row] = self.execute("SELECT pg_try_advisory_lock(?, ?) AS is_ours", (LOCKS, run))
+    def _try_lock(self, what: Locked) -> bool:
+        # These two numbers may be below 0, and those in `pg_locks` never are.
+        first, second = (number - 2**32 if number >= 2**31 else number for number in _numbers(what))
+        [row] = self.execute("SELECT pg_try_advisory_lock(?, ?) AS is_ours", (first, second))
         is_ours: bool = row["is_ours"]
         return is_ours
 
@@ -254,6 +260,10 @@ class PostgresStorage:
         except psycopg.Error as error:
             kind = StorageAway if self._db.closed else StorageFailed
             raise kind(self.where, error) from None
+
+
+def _numbers(what: Locked) -> tuple[int, int]:
+    return (LOCKS, what) if isinstance(what, int) else (NAMED_LOCKS, number_of(what))
 
 
 def _value(value: object) -> object:

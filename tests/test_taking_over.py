@@ -66,7 +66,7 @@ def at(monkeypatch):
     """What time it is for the results stored from now on."""
 
     def at(day: int) -> None:
-        monkeypatch.setattr(results, "_now", lambda: f"2026-12-{day:02}T12:00:00+00:00")
+        monkeypatch.setattr(results, "now", lambda: f"2026-12-{day:02}T12:00:00+00:00")
 
     return at
 

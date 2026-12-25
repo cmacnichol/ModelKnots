@@ -2,10 +2,12 @@
 
 import argparse
 import io
+import signal
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, time
 from pathlib import Path
 
 from modelknots import (
@@ -13,12 +15,15 @@ from modelknots import (
     config,
     copying,
     figures,
+    jobs,
     measure,
     prompt,
     providers,
     report,
     report_comparison,
+    report_jobs,
     results,
+    service,
     taking_over,
     wording,
 )
@@ -26,7 +31,7 @@ from modelknots.berth import Berth, HostCheck
 from modelknots.choosing import Choice, choose, find, is_listed
 from modelknots.comparing import Entry, is_same_request
 from modelknots.config import ProviderConfig
-from modelknots.leftovers import Leftovers
+from modelknots.leftovers import DISMISS, Leftovers
 from modelknots.modelharbor import Artifact, Catalog, Library, Loan, ModelHarbor
 from modelknots.problems import Problem
 from modelknots.providers.base import Active, Snapshot, engine_name
@@ -40,8 +45,12 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(errors="backslashreplace")
 
+    if sys.platform == "win32":
+        # The service stops a run with it there, because Ctrl+C reaches no other process group.
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
     commands = {"models": _models, "run": _run, "show": _show, "compare": _compare,
-                "series": _series, "note": _note, "take-over": _take_over}
+                "series": _series, "note": _note, "take-over": _take_over, "job": _job,
+                "serve": _serve}
     try:
         return commands[arguments.command](arguments)
     except Problem as problem:
@@ -69,29 +78,8 @@ def _parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help=description, description=description)
     for command in (models, run):
         command.add_argument("provider", help="its name in the config file")
-    run.add_argument(
-        "model",
-        nargs="*",
-        help="its name as `modelknots models` lists it, or NAME:PRESET. Without any, every chat "
-        "model with its default preset. For one that ModelHarbor has to copy to the SSD first, it "
-        "is ModelHarbor's name",
-    )
-    run.add_argument(
-        "--prompt", type=Path, required=True, metavar="PATH", help="a text file every answer reads"
-    )
-    run.add_argument(
-        "--output-tokens",
-        type=_count,
-        default=512,
-        metavar="N",
-        help="the length of every answer, 512 unless given",
-    )
-    run.add_argument(
-        "--note",
-        type=_one_line,
-        metavar="TEXT",
-        help="what to remember about this run. `modelknots note` adds or changes it later",
-    )
+    _add_what_to_test(run, "what to remember about this run. `modelknots note` adds or changes it "
+                      "later")
 
     description = "show a stored run"
     show = commands.add_parser("show", help=description, description=description)
@@ -136,14 +124,20 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help=f"the results file, such as {results.DEFAULT_PATH.as_posix()}",
     )
-    for command in (models, run, show, compare, series, note, take_over):
+    of_jobs = _add_jobs(commands)
+    description = (
+        "stay at work and start each job at its set times, without asking. Only one service has "
+        "the jobs at a time. Ctrl+C ends it, after a run that is going on has cleaned up"
+    )
+    serve = commands.add_parser("serve", help=description, description=description)
+    for command in (models, run, show, compare, series, note, take_over, serve, *of_jobs):
         command.add_argument(
             "--config",
             type=Path,
             metavar="PATH",
             help=f"the config file, {config.DEFAULT_PATH.as_posix()} unless given",
         )
-    for command in (run, show, compare, series, note):
+    for command in (run, show, compare, series, note, serve, *of_jobs):
         command.add_argument(
             "--results",
             type=Path,
@@ -152,6 +146,88 @@ def _parser() -> argparse.ArgumentParser:
             f"else {results.DEFAULT_PATH.as_posix()}",
         )
     return parser
+
+
+def _add_what_to_test(command: argparse.ArgumentParser, about_the_note: str) -> None:
+    """Of a run, or of a job, which has it for its runs."""
+    command.add_argument(
+        "model",
+        nargs="*",
+        help="its name as `modelknots models` lists it, or NAME:PRESET. Without any, every chat "
+        "model with its default preset. For one that ModelHarbor has to copy to the SSD first, it "
+        "is ModelHarbor's name",
+    )
+    command.add_argument(
+        "--prompt", type=Path, required=True, metavar="PATH", help="a text file every answer reads"
+    )
+    command.add_argument(
+        "--output-tokens",
+        type=_count,
+        default=512,
+        metavar="N",
+        help="the length of every answer, 512 unless given",
+    )
+    command.add_argument("--note", type=_one_line, metavar="TEXT", help=about_the_note)
+    command.add_argument(
+        "--until",
+        type=_clock_time,
+        metavar="HH:MM",
+        help="the latest end: no further test begins after it. The one in progress goes on",
+    )
+
+
+def _add_jobs(
+    commands: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> list[argparse.ArgumentParser]:
+    description = "save what a run is to test, and start it by hand or at set times"
+    job = commands.add_parser("job", help=description, description=description)
+    actions = job.add_subparsers(dest="action", metavar="action", required=True)
+    description = (
+        "save a job. With a time, the service starts it then without asking, as soon as the "
+        "provider is idle"
+    )
+    add = actions.add_parser("add", help=description, description=description)
+    add.add_argument("name", type=_one_line, help="how to call it")
+    add.add_argument("provider", help="its name in the config file")
+    _add_what_to_test(add, "what to remember about each of its runs")
+    add.add_argument(
+        "--at",
+        metavar="TIME",
+        help='when to start it: HH:MM together with --every, or "YYYY-MM-DD HH:MM" for once. It '
+        "goes by the clock of the computer with the service",
+    )
+    add.add_argument(
+        "--every", metavar="DAYS", help="on which days: `day` for all, or some such as mon,thu"
+    )
+    add.add_argument(
+        "--wait",
+        type=_number,
+        default=jobs.WAIT_MIN,
+        metavar="MINUTES",
+        help="how long to wait at a set time while the provider is in use, "
+        f"{jobs.WAIT_MIN} unless given",
+    )
+    description = "list the jobs, and when each is due"
+    found = [add, actions.add_parser("list", help=description, description=description)]
+    for name, description in (
+        ("show", "show a job and what became of its set times"),
+        ("remove", "remove a job. Its runs stay"),
+        ("start", "start a job now. It asks like every run"),
+    ):
+        action = actions.add_parser(name, help=description, description=description)
+        action.add_argument("name", type=_one_line, help="its name")
+        if name == "start":
+            # Only the service knows a number to put here.
+            action.add_argument("--due", type=_number, help=argparse.SUPPRESS)
+        found.append(action)
+    return found
+
+
+def _clock_time(text: str) -> time:
+    try:
+        return jobs.clock_time(text)
+    except Problem as problem:
+        raise argparse.ArgumentTypeError(str(problem)) from None
 
 
 def _number(text: str) -> int:
@@ -207,25 +283,74 @@ def _models(arguments: argparse.Namespace) -> int:
     return 0
 
 
+@dataclass(frozen=True)
+class _Order:
+    """What the user wants to have tested."""
+
+    provider: str
+    models: Sequence[str]
+    prompt: prompt.Prompt
+    output_tokens: int
+    note: str | None
+    latest_end: datetime | None
+    job: str | None = None
+    due: jobs.Start | None = None
+    """The set time that it is started for. Then nobody is there to answer a question."""
+
+    def agrees_to_undo(self, question: str, copy: results.StoredCopy) -> bool:
+        if not self.due:
+            return _agrees(question)
+        # What a job had copied is to leave the SSD again, and the user has agreed to that with the
+        # job. Whatever else was left behind waits until somebody is there.
+        agrees = copy.job is not None and question != DISMISS
+        why = "a job has left it" if agrees else "nobody is there to answer"
+        print(f"{question} {'Yes' if agrees else 'No'}, because {why}")
+        return agrees
+
+    def agrees_to_start(self) -> bool:
+        if not self.due:
+            return _agrees("Start?")
+        print(f"Start? Yes, because {self.job} was due at {wording.moment(self.due.due)}")
+        return True
+
+
+def _place(arguments: argparse.Namespace, settings: config.Config) -> results.Place:
+    place: results.Place = arguments.results or settings.postgresql or results.DEFAULT_PATH
+    return place
+
+
 def _run(arguments: argparse.Namespace) -> int:
-    with ExitStack() as at_the_end:
-        return _run_until(arguments, at_the_end)
-
-
-def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
-    """What has to be closed however it ends goes into `at_the_end`."""
     settings = config.load(arguments.config or config.DEFAULT_PATH)
-    place = arguments.results or settings.postgresql or results.DEFAULT_PATH
-    setup = settings.provider(arguments.provider)
-    text = prompt.read(arguments.prompt)
+    settings.provider(arguments.provider)
+    until = arguments.until
+    order = _Order(
+        arguments.provider,
+        arguments.model,
+        prompt.read(arguments.prompt),
+        arguments.output_tokens,
+        arguments.note or None,
+        jobs.next_at(until, datetime.now(UTC)) if until else None,
+    )
+    with ExitStack() as at_the_end:
+        return _run_until(order, settings, _place(arguments, settings), at_the_end)
+
+
+def _run_until(
+    order: _Order, settings: config.Config, place: results.Place, at_the_end: ExitStack
+) -> int:
+    """What has to be closed however it ends goes into `at_the_end`."""
+    setup = settings.provider(order.provider)
+    text = order.prompt
     provider = providers.connect(setup)
     snapshot = provider.look()
     harbor = ModelHarbor(settings.modelharbor, setup)
     store = results.Results.for_a_run(place, _say)
     if store:
         at_the_end.enter_context(closing(store))
+        store.check_that_nobody_tests(setup)
     leftovers = at_the_end.enter_context(closing(Leftovers(
-        store, harbor, provider, arguments.model, _say, _agrees, is_fixed=snapshot.is_fixed,
+        store, harbor, provider, order.models, _say, order.agrees_to_undo,
+        is_fixed=snapshot.is_fixed,
     )))
     if leftovers.see_to():
         snapshot = provider.look()
@@ -233,9 +358,9 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
         raise store.failure
     snapshot = providers.mark_skipped(snapshot, setup, leftovers.leaving)
     if settings.modelharbor and not snapshot.is_fixed:
-        chosen = _look_up(harbor, snapshot, arguments.model, setup)
+        chosen = _look_up(harbor, snapshot, order.models, setup)
     else:
-        chosen = _Chosen(choose(snapshot, arguments.model, setup.name))
+        chosen = _Chosen(choose(snapshot, order.models, setup.name))
     choices = chosen.choices
     shared = copying.shared_by(choices, chosen.loans)
     if busy := snapshot.busy():
@@ -251,9 +376,13 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
 
     width = len(str(len(choices)))
     print(f"Provider  {setup.name} at {setup.address}")
-    print(f"Prompt    {text.name}, {arguments.output_tokens:,} tokens out, "
+    if order.job:
+        print(f"Job       {order.job}")
+    print(f"Prompt    {text.name}, {order.output_tokens:,} tokens out, "
           f"a first answer and {measure.SAMPLES} samples for each test")
-    for line in wording.note(arguments.note):
+    if order.latest_end:
+        print(f"Until     {wording.moment(order.latest_end)}. No further test begins after that")
+    for line in wording.note(order.note):
         print(line)
     print(f"Tests     {len(choices)}, in this order")
     for number, choice in enumerate(choices, 1):
@@ -280,7 +409,7 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
     if not store:
         results.Results.check_that_they_can_begin(place)
     print(f"\n{meaning}")
-    if not _agrees("Start?"):
+    if not order.agrees_to_start():
         print("Nothing was started.")
         return 1
 
@@ -293,7 +422,12 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
     loaded = provider.look().loaded()
     if not store:
         store = at_the_end.enter_context(closing(results.Results(place, create=True, say=_say)))
-    run_id = store.start_run(setup, snapshot, text, arguments.output_tokens, arguments.note or None)
+    store.have_to_ourselves(setup)
+    run_id = store.start_run(
+        setup, snapshot, text, order.output_tokens, order.note, order.job
+    )
+    if order.due:
+        store.jobs.set_run(order.due, run_id)
     copies: dict[Choice, copying.CopyForTest] = {}
     for tests in shared:
         copy = copying.CopyForTest(harbor, store, chosen.loans[tests[0]], _say)
@@ -301,7 +435,7 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
     plan = measure.Plan(
         choices,
         text,
-        arguments.output_tokens,
+        order.output_tokens,
         identify=lambda model, earlier: harbor.look().artifact(
             model, began, earlier, [copy.artifact for copy in copies.values()]
         ),
@@ -312,6 +446,7 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
         copies=copies,
         refused=chosen.refused,
         leftovers=leftovers.during_the_run(),
+        latest_end=order.latest_end,
     )
     left: list[str | None] = []
     undone = [*plan.each_copy(), *leftovers.undone]
@@ -448,6 +583,86 @@ def _note(arguments: argparse.Namespace) -> int:
     print(f"Run {run.id} {has}")
     if run.note and run.note != arguments.text:
         print(f"Before it was: {run.note}")
+    return 0
+
+
+def _job(arguments: argparse.Namespace) -> int:
+    settings = config.load(arguments.config or config.DEFAULT_PATH)
+    place = _place(arguments, settings)
+    if arguments.action == "start":
+        return _start_job(arguments, settings, place)
+    is_new = arguments.action == "add"
+    if is_new:
+        job = _new_job(arguments, settings)
+    with closing(results.Results(place, create=is_new)) as store:
+        if is_new:
+            store.jobs.add(job)
+            print(f"{job.name} is saved")
+            seen = store.jobs.service()
+            if job.schedule and not (seen and seen.is_at_work):
+                print("note: no service is at work, so nothing starts it at its time. "
+                      "`modelknots serve` does")
+        elif arguments.action == "list":
+            print(report_jobs.list_all(store.jobs.all(), store.jobs.service()))
+        elif arguments.action == "show":
+            print(report_jobs.show(store, store.jobs.find(arguments.name)))
+        else:
+            store.jobs.remove(arguments.name)
+            print(f"{arguments.name} is removed. Its runs stay")
+    return 0
+
+
+def _new_job(arguments: argparse.Namespace, settings: config.Config) -> jobs.Job:
+    settings.provider(arguments.provider)
+    if arguments.every and not arguments.at:
+        raise Problem("a job that starts on certain days needs a time too, such as --at 23:00")
+    schedule = jobs.Schedule.read(arguments.at, arguments.every) if arguments.at else None
+    if schedule and not schedule.after(datetime.now(UTC)):
+        raise Problem(f"{arguments.at} has passed already")
+    return jobs.Job(
+        arguments.name,
+        arguments.provider,
+        tuple(arguments.model),
+        prompt.read(arguments.prompt),
+        arguments.output_tokens,
+        arguments.note or None,
+        schedule,
+        arguments.until,
+        arguments.wait,
+    )
+
+
+def _start_job(
+    arguments: argparse.Namespace, settings: config.Config, place: results.Place
+) -> int:
+    with closing(results.Results(place, create=False)) as store:
+        job = store.jobs.find(arguments.name)
+        due = store.jobs.start(arguments.due) if arguments.due else None
+        seen = store.jobs.service()
+        if due and not (due.job == job.name and due.is_waiting and seen and seen.is_at_work):
+            # Without a question only at a set time, which the service has noticed.
+            raise Problem(f"{job.name} is not due. Nothing was started")
+    order = _Order(
+        job.provider,
+        job.models,
+        job.prompt,
+        job.output_tokens,
+        job.note,
+        job.ends_by(due.due if due else datetime.now(UTC)),
+        job.name,
+        due,
+    )
+    with ExitStack() as at_the_end:
+        return _run_until(order, settings, place, at_the_end)
+
+
+def _serve(arguments: argparse.Namespace) -> int:
+    settings = config.load(arguments.config or config.DEFAULT_PATH)
+    options = []
+    for name in ("config", "results"):
+        if path := getattr(arguments, name):
+            options += [f"--{name}", str(path)]
+    service.serve(_place(arguments, settings), options, _say)
     return 0
 
 

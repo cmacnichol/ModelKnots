@@ -32,7 +32,7 @@ def test_only_what_the_image_needs_can_get_into_it():
 
     assert rules[0] == "*"
     assert {rule for rule in rules if rule.startswith("!")} == {
-        "!pyproject.toml", "!uv.lock", "!README.md", "!src", "!prompts", "!docker/stand-by.py",
+        "!pyproject.toml", "!uv.lock", "!README.md", "!src", "!prompts",
     }
 
 
@@ -129,8 +129,10 @@ def test_grafana_in_the_stack_finds_the_figures_and_the_dashboard():
     assert secret in service["secrets"]
 
 
-def test_the_stack_waits_with_the_script_that_is_in_the_image():
-    [python, script] = STACK["services"]["modelknots"]["entrypoint"]
+def test_the_stack_has_one_service_that_starts_the_jobs():
+    """Two would only wait for each other, and a second one could not take over the volume."""
+    service = STACK["services"]["modelknots"]
 
-    assert python == "python"
-    assert f"\nCOPY docker/stand-by.py {script}\n" in IMAGE
+    assert service["command"] == ["serve"] and "entrypoint" not in service
+    assert service["deploy"] == {"replicas": 1, "update_config": {"order": "stop-first"}}
+    assert service["hostname"] == "{{.Node.Hostname}}"

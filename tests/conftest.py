@@ -47,6 +47,7 @@ ADDED = {
         ),
     },
     11: {"figures": ()},
+    12: {"run": ("computer", "job"), "job_start": (), "job": (), "prompt": (), "service": ()},
 }
 """The columns that came with each layout of the results file. A table without any is new itself."""
 
@@ -56,14 +57,27 @@ def to_layout(layout: int, path: Path) -> None:
     if SERVER and not path.exists():
         pytest.skip("only files had this layout")
     with closing(sqlite3.connect(path)) as db:
-        for newer in range(max(ADDED), layout, -1):
-            for table, columns in ADDED[newer].items():
-                if not columns:
-                    db.execute(f"DROP TABLE {table}")
-                for column in columns:
-                    db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        _take_out(db, layout)
         db.execute(f"PRAGMA user_version = {layout}")
         db.commit()
+
+
+def to_layout_anywhere(layout: int) -> None:
+    """The same for the results of this test, also in a database. Those began with layout 10."""
+    with opened(Path()) as db:
+        _take_out(db, layout)
+        db.execute(
+            f"UPDATE layout SET number = {layout}" if SERVER else f"PRAGMA user_version = {layout}"
+        )
+
+
+def _take_out(db, layout: int) -> None:
+    for newer in range(max(ADDED), layout, -1):
+        for table, columns in ADDED[newer].items():
+            if not columns:
+                db.execute(f"DROP TABLE {table}")
+            for column in columns:
+                db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
 
 
 @dataclass

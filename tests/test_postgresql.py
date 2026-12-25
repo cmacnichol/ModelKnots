@@ -25,6 +25,7 @@ from modelknots import results, tables
 from modelknots.config import PostgresConfig
 from modelknots.modelharbor import Copied, CopiedModel
 from modelknots.results import Results
+from modelknots.storage import StorageFailed
 
 SECRET = "pasted-Secret-1234567890"
 AWAY = """
@@ -154,7 +155,7 @@ def test_the_address_may_leave_out_the_port(run, address, shown):
 
 @only_in_postgresql
 def test_both_kinds_show_the_same(run, monkeypatch):
-    monkeypatch.setattr(results, "_now", lambda: "2026-12-25T12:00:00+00:00")
+    monkeypatch.setattr(results, "now", lambda: "2026-12-25T12:00:00+00:00")
     copied = Copied((CopiedModel("qwen3-30b", "nas", "ready", 17 * 10**9),), 60.5, 12.25, None)
     for where in (place(), Path("mine.db")):
         past_run(Past(), Past(GEMMA, artifact=None), where=where)
@@ -350,3 +351,21 @@ def test_the_lock_of_a_run_ends_with_its_connection():
                        "locktype = 'advisory' AND database = "
                        "(SELECT oid FROM pg_database WHERE datname = current_database())")
         assert any(other.lock(12) or time.sleep(0.05) for _ in range(100))
+
+
+@only_in_postgresql
+def test_what_a_name_locks_ends_with_the_connection_too():
+    """The number of a name can be above what PostgreSQL takes for a positive one."""
+    from modelknots.postgresql import PostgresStorage
+
+    names = [f"provider {number}" for number in range(8)]
+    with closing(PostgresStorage(place())) as one, closing(PostgresStorage(place())) as other:
+        assert all(one.lock(name) for name in names)
+        assert not any(one.is_locked_by_others(name) for name in names)
+        assert all(other.is_locked_by_others(name) for name in names)
+        assert not any(other.lock(name) for name in names) and other.lock("provider 9")
+
+        one._db.close()
+        assert any(other.lock(names[0]) or time.sleep(0.05) for _ in range(100))
+        with pytest.raises(StorageFailed, match="another ModelKnots took over provider 0"):
+            one.come_back()

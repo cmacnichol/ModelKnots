@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from conftest import to_layout_anywhere
 from keeping import (
     DATABASE,
     FILE,
@@ -101,7 +102,7 @@ def test_each_test_has_one_row_with_what_it_was_carried_out_with(run, charted, s
 
 def test_its_time_is_when_the_test_itself_began(run, charted, monkeypatch):
     times = iter(f"2026-12-25T12:00:{second:02}+00:00" for second in range(60))
-    monkeypatch.setattr(results, "_now", lambda: next(times))
+    monkeypatch.setattr(results, "now", lambda: next(times))
     past_run(Past(), Past(GEMMA))
     run("show")
 
@@ -642,17 +643,10 @@ def test_many_tests_take_no_more_statements_than_a_few(run, monkeypatch):
 # Older results
 
 
-def test_older_tests_get_theirs_after_an_update(run, charted, monkeypatch):
-    with monkeypatch.context() as earlier:
-        earlier.setattr(tables, "LAYOUT", 10)
-        earlier.setattr(tables, "TABLES", [
-            table for table in tables.TABLES if "CREATE TABLE figures" not in table
-        ])
-        earlier.setattr(tables, "CHANGES", {
-            layout: change for layout, change in tables.CHANGES.items() if layout < 10
-        })
-        past_run(Past(), failed(GEMMA))
-        past_run(version="0.9.0")
+def test_older_tests_get_theirs_after_an_update(run, charted):
+    past_run(Past(), failed(GEMMA))
+    past_run(version="0.9.0")
+    to_layout_anywhere(10)
     with pytest.raises(Exception, match="figures"):
         charted()
 
@@ -768,7 +762,9 @@ def test_the_login_of_the_readme_reads_them_and_nothing_else(run, charted, chang
             "SELECT tablename FROM pg_tables WHERE schemaname = 'modelknots' "
             "AND tablename != 'figures'"
         )]
-    assert {"run", "test", "sample", "copy", "copied", "layout"} == set(others)
+    assert {
+        "run", "test", "sample", "copy", "copied", "layout", "prompt", "job", "job_start", "service"
+    } == set(others)
     with login_for_charts() as charts:
         rows = charts.execute("SELECT * FROM modelknots.figures ORDER BY test_id").fetchall()
         assert rows == [tuple(vars(row).values()) for row in charted()] and len(rows) == 4

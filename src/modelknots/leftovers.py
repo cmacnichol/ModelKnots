@@ -31,6 +31,10 @@ class _Left:
     """What the engine calls it. It may begin to list it at any time."""
 
 
+DISMISS = "Dismiss it?"
+"""The only question that undoes nothing."""
+
+
 class Leftovers:
     def __init__(
         self,
@@ -39,12 +43,12 @@ class Leftovers:
         provider: Provider,
         names: Sequence[str],
         say: Callable[[str], None],
-        agrees: Callable[[str], bool],
+        agrees: Callable[[str, StoredCopy], bool],
         *,
         is_fixed: bool,
     ) -> None:
         """`results` are those so far. `names` is what the user named for this run,
-        `agrees` asks the user something, and
+        `agrees` asks the user something about a copy, and
         `is_fixed` says that the provider has only one model, which nobody can unload."""
         self._results = results
         self._harbor = harbor
@@ -127,7 +131,7 @@ class Leftovers:
             "Once you dismiss it, no run names it or offers to undo it any more, even when the "
             "config file names that ModelHarbor again",
         ))
-        if self._agrees("Dismiss it?"):
+        if self._agrees(DISMISS, copy):
             results.forget_copy(copy.id)
         else:
             self._say_that_it_stays(copy.loan.model.alias)
@@ -141,7 +145,7 @@ class Leftovers:
             if not left.question:
                 self.leaving.update(left.names)
                 return
-            if not self._agrees(left.question):
+            if not self._agrees(left.question, copy):
                 self._say_that_it_stays(copy.loan.model.alias)
                 self._left_alone.append(self._watched(results, left.copy, left.request))
                 return
