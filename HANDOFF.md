@@ -1,6 +1,6 @@
 # ModelKnots handoff
 
-Updated 2026-12-24. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> [model[:preset] ...]` with `modelknots show`, which test models and show the stored results ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). One run covers every chat model, or the models and presets that are named ([issue 7](https://github.com/cmacnichol/ModelKnots/issues/7)). Each sample is judged valid, invalid or unverified ([issue 5](https://github.com/cmacnichol/ModelKnots/issues/5)), and each test keeps its configuration ([issue 6](https://github.com/cmacnichol/ModelKnots/issues/6)) and, with ModelHarbor, the exact revision of its model ([issue 9](https://github.com/cmacnichol/ModelKnots/issues/9)). `modelknots compare` compares two runs or two tests, and `modelknots series` shows one model over time with every change marked ([issue 11](https://github.com/cmacnichol/ModelKnots/issues/11)). Loads from memory are marked and left out of comparisons ([issue 8](https://github.com/cmacnichol/ModelKnots/issues/8)). With Berth, no run starts while the host has other requests, and each test names what else was loaded ([issue 10](https://github.com/cmacnichol/ModelKnots/issues/10)). `llama-server` is the second type of provider, beside oMLX ([issue 12](https://github.com/cmacnichol/ModelKnots/issues/12)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). `models`, `run` and `show` worked on the real oMLX 0.8.9 on 2026-12-24, with one model ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)). Everything else, the judging, the configuration, presets, runs over several models, comparing, loads from memory and the host check included, is tested with a simulated oMLX only. All commands were tried that day with a real `llama-server` too, on the workstation, with one model file under several names and as a fixed model. The host check was also tried with a real Berth in front of simulated engines. The lookup in ModelHarbor was tried that day on a real one, outside of a run. Setup and commands are in [README.md](README.md). **Step 1, the script, is split into [issues](https://github.com/cmacnichol/ModelKnots/issues). Take one whose blockers are closed.** The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
+Updated 2026-12-25. The design questions are answered. Built so far: `modelknots models <provider>`, which lists what a provider offers ([issue 1](https://github.com/cmacnichol/ModelKnots/issues/1)), and `modelknots run <provider> [model[:preset] ...]` with `modelknots show`, which test models and show the stored results ([issue 2](https://github.com/cmacnichol/ModelKnots/issues/2)). One run covers every chat model, or the models and presets that are named ([issue 7](https://github.com/cmacnichol/ModelKnots/issues/7)). Each sample is judged valid, invalid or unverified ([issue 5](https://github.com/cmacnichol/ModelKnots/issues/5)), and each test keeps its configuration ([issue 6](https://github.com/cmacnichol/ModelKnots/issues/6)) and, with ModelHarbor, the exact revision of its model ([issue 9](https://github.com/cmacnichol/ModelKnots/issues/9)). `modelknots compare` compares two runs or two tests, and `modelknots series` shows one model over time with every change marked ([issue 11](https://github.com/cmacnichol/ModelKnots/issues/11)). Loads from memory are marked and left out of comparisons ([issue 8](https://github.com/cmacnichol/ModelKnots/issues/8)). With Berth, no run starts while the host has other requests, and each test names what else was loaded ([issue 10](https://github.com/cmacnichol/ModelKnots/issues/10)). `llama-server` is the second type of provider, beside oMLX ([issue 12](https://github.com/cmacnichol/ModelKnots/issues/12)). The prompt text is chosen ([issue 3](https://github.com/cmacnichol/ModelKnots/issues/3)). With the real oMLX 0.8.9, one model was tested on 2026-12-24 ([issue 4](https://github.com/cmacnichol/ModelKnots/issues/4)) and every chat model the day after, with the judging, the configuration and the lookup in ModelHarbor, and one model was checked against oMLX's own benchmark ([issue 13](https://github.com/cmacnichol/ModelKnots/issues/13)). Presets, failed and skipped tests, loads from memory and the host check are tested with a simulated oMLX only. All commands were tried on 2026-12-24 with a real `llama-server` too, on the workstation, with one model file under several names and as a fixed model. The host check was also tried with a real Berth in front of simulated engines. Setup and commands are in [README.md](README.md). **The issues of step 1, the script, are done. Still missing from its plan are the memory a model uses and a note for each run.** Later steps have no issues yet. The rules for working in this repository are in [AGENTS.md](AGENTS.md), and its terms (provider, preset, run, test, sample, series) in [CONTEXT.md](CONTEXT.md).
 
 ## Goal
 
@@ -69,10 +69,11 @@ Made by the user on 2026-12-24:
 | ModelKnots' own clock is the official one | It works the same for every engine. Store the engine's figures beside it and warn when the times for the generation or the whole answer differ by more than 2%. For the time to the first token they must also differ by more than 0.1 s, because oMLX starts its clock later. Times are compared and not speeds, since engines count the tokens of a speed differently |
 | OCR models are skipped unless named | A long text prompt says little about them |
 | Prompt cache kept out | The engine's own switch, else a short unique line at the start of each prompt. Record which |
+| Runs on Docker Swarm later | Added on 2026-12-25: a Docker image that tests the inference host over the network, with jobs that start by hand or at a set time. At a set time they start without asking. See [step 4](#step-4-a-service-on-docker-swarm-with-jobs) |
 | Providers in a file, results in SQLite | `config/modelknots.yml` and `data/modelknots.db`, both kept out of Git. No keys in either, only the names of environment variables |
 | Answers are stored | The prompt is a public text. An answer shows whether a fast result was repetition or nonsense |
 | Faster or slower only when samples do not overlap | Three measured samples against three. Otherwise "no clear difference" |
-| A copied model stays on the SSD | ModelHarbor's storage rules decide what happens to it. ModelKnots never triggers a removal |
+| A model copied for a test leaves the SSD again | Changed on 2026-12-25: it was to stay there. When ModelKnots had ModelHarbor copy a model for a test, it also asks ModelHarbor to take it off the SSD afterwards, so that the space is free again. A model that was already there stays. For this, ModelKnots may change the model's assigned tier in ModelHarbor for the time of the test. See [step 2](#step-2-choosing-models-through-modelharbor) |
 | First release public, MIT licence | Like Berth |
 
 Proposed during the discussion, open to change:
@@ -251,17 +252,55 @@ How this works since issue 11:
 - A test that was skipped marks no change, since nothing was carried out. A failed one does: the change may be why it failed.
 - The memory limit is shown by `compare` beside the speeds. It is no change, because it varies by itself, and `series` leaves it out. The version of ModelKnots is stored but not compared.
 
+Of issue 13, the run of every chat model is done (2026-12-25): five tests, each with three valid samples and its configuration, in 6 minutes. The comparison with the first trial found nothing different in what is known, and no clear difference in speed. It named what the trial had not recorded: artifact and configuration.
+
+The check against oMLX's own benchmark, with a model of 16 GB without drafting. The user accepted it as passed on 2026-12-25, with the one slow run explained as below:
+
+- With a quiet host (4 to 10% CPU), three benchmarks lay within 2.5% of each other. ModelKnots' generation speed in four runs was 3.0% above, 1.5% below, 9.8% below and 0.5% above their median. The last run had a quiet benchmark right before and after it.
+- **Something else on the host slows both down now and then.** Four earlier benchmarks had 13 to 88% CPU and were up to 17% slower the busier it was. What used the CPU is not known. The run that was 9.8% below lay between two quiet benchmarks, but was as slow as those with about 55% CPU, in reading as well as in generation, and got faster toward its end. So a short burst is likely, but was not seen.
+- In every measured sample, ModelKnots' generation speed and the one oMLX gives for the same answer differed by at most 1.2%, also in the slow run. So its clock is right.
+- Two builds of one model that gave the same answer were 9% apart in one run, without an overlap, and equal in the last. **One run is not enough to call one of two models faster.**
+
 `llama-server` is the second provider of this step, built with issue 12. Berth follows after it.
 
 **Done when** one confirmed run covers every chat model oMLX holds, a run works through a `llama-server` provider too, each test has results with its configuration or a stored error, a command compares two runs and names any configuration difference, and one model has passed the check against oMLX's own benchmark.
 
 ### Step 2: choosing models through ModelHarbor
 
-Let the user pick any model from ModelHarbor's catalog. If it is not on the SSD, ModelKnots asks ModelHarbor to copy it, waits until the engine lists it, then tests it with origin `copied`.
+Let the user pick any number of models from ModelHarbor's catalog for one run. ModelKnots works through them one at a time, so a copy never slows down a test:
 
-ModelHarbor alone copies files, applies its own guards and may refuse or wait for the user's approval. Show its reason.
+1. If the model is not on the SSD, unload everything, ask ModelHarbor to copy it, and wait until the copy is verified and the engine lists it.
+2. Test it, with origin `copied`.
+3. If ModelKnots had it copied, ask ModelHarbor to take it off the SSD again. Wait until that is done, then go on with the next model, which may need the space.
 
-**Done when** a model that was only on a colder tier has been chosen, copied and tested, and its result shows the tier, the copy time and the full end-to-end time.
+ModelHarbor alone copies and removes files, applies its own guards and may refuse or wait for the user's approval. Show its reason. A model that cannot be copied is skipped with that reason, and the run goes on.
+
+**Before the run**, show for each model whether it is on the SSD or has to be copied, its size, and whether the free space is enough for it.
+
+**Taking a model off the SSD again** (decided by the user on 2026-12-25):
+
+- Only a model that this run had copied. One that was on the SSD before stays, whatever becomes of its test.
+- Also after a failed test, a skipped one and an interrupted run. So store that a copy was asked for before asking. When ModelKnots itself was stopped, the next run names what is left on the SSD and offers to have it removed.
+- **Never use `POST /api/catalog/artifacts/{id}/remove`. It deletes every copy of the model, the one in the archive included.** Moves and assignments leave the archive's copy alone.
+- When ModelHarbor refuses or waits, for example because the model is in use, it stays for now. The run says so at its end, with the reason.
+
+**How to ask for the copy and its removal** (decided by the user on 2026-12-25). ModelKnots may change a model's assigned tier in ModelHarbor for the time of its test, and restores it afterwards. ModelHarbor needs no new function for this:
+
+| Storage of the model in ModelHarbor | To the SSD | Off it again |
+|---|---|---|
+| Assigned to a ready tier or to the archive | Assign it to the serving tier | Assign it to the tier it had before |
+| Automatic | One-time move to the serving tier | One-time move to the hottest ready tier that holds a copy |
+| Assigned to the serving tier | Nothing to do, it belongs there | Never |
+
+- A one-time move alone is not enough: ModelHarbor refuses it for every assigned model, and most models are assigned.
+- Both ways were tried on 2026-12-25 with ModelHarbor's own code and made-up models in a temporary folder. Afterwards each model had exactly the copies it had before, also one that was only in the archive. Not tried with a real model, nor from the archive to the inference host.
+- A draft model comes along. With an assignment it also leaves again. **After a one-time move it stays on the SSD**, and ModelHarbor refuses to move it alone.
+- An assignment never takes other models off the SSD to make room. A one-time move does so only while ModelHarbor's `pressure` rule is automatic. Without room the copy is blocked with a reason, so skip the model.
+- An assignment lasts. When ModelKnots is stopped in between, the model stays assigned to the SSD. So store the tier it had before asking, and assign it back only while it is still assigned to the serving tier, because the user may have changed it meanwhile.
+- Assigning a retired model back through the API clears ModelHarbor's note that the user retired it (`retired_by_user`). That note only allows a front door to unload the model.
+- A function in ModelHarbor that removes a copy from one tier would not help: its rules would copy an assigned model back to the serving tier, and take one assigned elsewhere off it anyway. What could help later is a temporary copy that ends by itself and leaves the assignment alone.
+
+**Done when** one run has tested at least two models that were only on a colder tier. Each result shows the tier, the copy time and the full end-to-end time, and afterwards the SSD holds the same models as before the run.
 
 ### Step 3: charts
 
@@ -269,11 +308,41 @@ Store the results in PostgreSQL and chart them in the existing Grafana: end-to-e
 
 **Done when** a change between two oMLX versions is visible in a chart.
 
-### Step 4: the web app
+### Step 4: a service on Docker Swarm, with jobs
 
-Choose models, start runs, manage prompts and compare results in a browser. Begin only after step 3 has compared at least two oMLX versions and the user finds the results useful.
+Added by the user on 2026-12-25. ModelKnots runs as a Docker image on the user's Docker Swarm and tests the inference host over the network, as it does from the workstation today. A **job** is a saved, named choice of provider, models and presets, prompt and output length. It is started by hand or at a set time, once or repeatedly, and works through its models as in step 2.
 
-### Step 5: changes in the sister projects
+**Order:** after the PostgreSQL part of step 3. A SQLite file would tie the service to one node of the Swarm. And only a database that the service and the workstation share can stop both from testing the same host at once. SQLite stays the default for use without a server, as in ModelHarbor's ADR 0002. The results so far have to be taken over.
+
+**The image** follows ModelHarbor's: a slim Python image built in stages with the locked dependencies, any user ID, no secret inside. It stays in a private registry until the first release.
+
+**The service** watches the clock itself, because Swarm has no timer for jobs. It runs as exactly one replica, and an update stops the old one before it starts the new one. The commands of step 1 keep working, on the workstation and in the container.
+
+**What ModelKnots lacks for this:**
+
+- **A clean stop.** Swarm stops a container with SIGTERM, and ModelKnots cleans up only after Ctrl+C. Without that, models stay loaded, the test has no end and a model copied for its test stays assigned to the SSD. Treat both alike, allow enough time before Swarm kills the container, and clean up at the next start what was left.
+- **Keys from files.** Swarm hands over secrets as files, and ModelKnots reads keys only from environment variables. Extend the rule in `AGENTS.md` with it.
+- **One run at a time for each provider.** Nothing prevents two today, and each would unload the other's models. The lock belongs in the shared database and has to end by itself when its holder is gone.
+- **A start without the question,** for a job at a set time. Every run asks today.
+- **Where it ran.** A run does not store where ModelKnots ran. ModelKnots' own clock includes the network, so store it and mark it in a series as a change.
+- **A time zone** in the config, because a container usually runs in UTC.
+
+**Rules for a job at a set time:**
+
+- It starts without asking, once the provider is idle (decided by the user on 2026-12-25). Saving its time is the user's go-ahead for these runs, and only for these. Every other run still asks. When this is built, add the exception to `AGENTS.md` and to the meaning of "run" in `CONTEXT.md`. Until then every run against the inference host needs the user's go-ahead.
+- When the provider is in use, wait for it to become idle. When that takes too long, skip the job and store why.
+- A latest end: no further model is copied or tested after it. The one in progress is finished and cleaned up.
+- A time that passed while the service was down is skipped and not made up for.
+
+**Needed around it:** the service must reach the engine's admin API and ModelHarbor over the network. An address on the workstation's loopback does not work from a container, and ModelHarbor wants its admin token for moves. A Berth that listens on loopback only stays out of reach.
+
+**Done when** a job with at least two models has run at its set time from the Swarm without anyone present, one of them copied for it. Its results are beside those from the workstation. The same model tested from both places shows no clear difference, or the difference is explained. Stopping the service in the middle of a test leaves nothing loaded, and no model assigned to the SSD that was not before.
+
+### Step 5: the web app
+
+The service of step 4 serves it. Choose models, start runs, manage prompts and compare results in a browser. Begin only after step 3 has compared at least two oMLX versions and the user finds the results useful.
+
+### Step 6: changes in the sister projects
 
 - **ModelHarbor** shows the latest results and a link on a model's page, read-only, and leaves benchmark traffic out of its usage counts.
 - **ModelHarbor's plan** still lists "benchmark records" under phase 4. Remove that and record the decision for a dedicated app.
@@ -285,18 +354,18 @@ Choose models, start runs, manage prompts and compare results in a browser. Begi
 
 ### oMLX
 
-Read in the source and API schema of **0.8.9**, the version running on 2026-12-24. One test of one model was run against it that day, from a Windows PC on the same network. The last column says what that run confirmed. Nothing it used behaved differently from the source. oMLX releases every few days, so check these again if the version has changed.
+Read in the source and API schema of **0.8.9**, the version running on 2026-12-24. One test of one model was run against it that day, from a Windows PC on the same network, and a run of every chat model (five) the day after. The last column says what these runs confirmed. Nothing they used behaved differently from the source. oMLX releases every few days, so check these again if the version has changed.
 
 | Need | How | Tried |
 |---|---|---|
 | Version | `info.version` in `GET /openapi.json`, no key | Yes |
 | Loaded models and memory | `GET /health`, no key: `engine_pool.loaded_count` and `current_model_memory` | Yes. The memory goes back to exactly 0 |
 | Models, types and per-model settings | `GET /admin/api/models`, main key. Test those with `model_type` `llm` or `vlm` and without `is_helper`, which marks every kind of draft model (`is_dflash_draft` marks one kind). It is also set on a model that another model's settings name as its draft. `settings` appears only once some were saved for the model | Yes |
-| Engine-wide settings | `GET /admin/api/global-settings`, main key. Save only the settings named in `ENGINE_WIDE` in `omlx.py`: from the sections `memory`, `scheduler`, `cache` and `sampling`, and three from `server` (burst decoding and keeping the GPU warm) | No |
-| Chip, GPU cores and memory | `GET /admin/api/device-info`, main key. Leave out `owner_hash`, which is derived from the hardware ID | No |
+| Engine-wide settings | `GET /admin/api/global-settings`, main key. Save only the settings named in `ENGINE_WIDE` in `omlx.py`: from the sections `memory`, `scheduler`, `cache` and `sampling`, and three from `server` (burst decoding and keeping the GPU warm) | Yes |
+| Chip, GPU cores and memory | `GET /admin/api/device-info`, main key. Leave out `owner_hash`, which is derived from the hardware ID | Yes |
 | Active requests | `GET /admin/api/activity`, main key: `active_requests` and `waiting_requests` for each of `active_models.models`. **It counts none for a model that is still loading**, so take a model with `is_loading` in the model list as busy too. Nor does it count a request whose prompt is still being made ready: `idle_seconds` is then exactly 0 | Only without any request |
 | Load | `POST /v1/models/{id}/load` answers when loading is finished. For a loaded model it answers at once with `Already loaded`, so unload first and treat that answer as an error. `507` means there is not enough memory | Yes, for a model that was not loaded |
-| Size of a model | `GET /v1/models/status`: `estimated_size` is all its weight files times 1.05, and for a GGUF file (`model_format`) exactly the files, a projector included. `resident_estimated_size` is the same until the model is loaded. Then it is what oMLX planned to hold: less when it leaves out the part that sees images or keeps a part on the SSD, more when it needs memory besides. Experts that stay on the SSD (`moe_expert_offload.py`) are subtracted without the 5%, the part that sees images with it. So ModelKnots takes the smaller one and subtracts the 5% of all files. That is exact for the former, and a little too small for the latter | No |
+| Size of a model | `GET /v1/models/status`: `estimated_size` is all its weight files times 1.05, and for a GGUF file (`model_format`) exactly the files, a projector included. `resident_estimated_size` is the same until the model is loaded. Then it is what oMLX planned to hold: less when it leaves out the part that sees images or keeps a part on the SSD, more when it needs memory besides. Experts that stay on the SSD (`moe_expert_offload.py`) are subtracted without the 5%, the part that sees images with it. So ModelKnots takes the smaller one and subtracts the 5% of all files. That is exact for the former, and a little too small for the latter | Yes, for five models from 16 to 63 GB: within 0.1 GB of ModelHarbor's size of the files |
 | Unload | `POST /v1/models/{id}/unload`. **It aborts requests the model is answering.** `202` means it is still unloading, `400` that the model is not loaded, `409` that it is still loading | Yes, for idle models |
 | Timings | `POST /v1/chat/completions`, streamed with `stream_options: {"include_usage": true}`. The last `usage` has `time_to_first_token`, `total_time`, `prompt_tokens_per_second`, `generation_tokens_per_second` and `prompt_tokens_details.cached_tokens` | Yes |
 | Exact output length | `max_tokens` with `ignore_eos: true` | Yes, 512 of 512. No answer ended early, so `ignore_eos` had nothing to prevent |
@@ -310,6 +379,8 @@ Pitfalls:
 - **An unload waits for every load.** oMLX holds one lock for the whole of a load, whichever model it is. An unload that is asked for meanwhile waits for it, possibly for minutes, and then aborts what the model is answering by then. So unload nothing while `is_loading` is on for any model. What cannot be seen: while oMLX stops a model to load it with another preset, which takes a moment, the list still shows it as loaded and idle.
 - oMLX sends characters such as U+2028 in an answer as they are. Split the stream at line feeds only.
 - **ModelKnots' time to first token is a little longer than oMLX's own**, by 0.05 to 0.08 s of 3.4 s (1.6 to 2.1%). oMLX starts its clock only after it has filled in the chat template and split the prompt into tokens. A client waits for that too, so ModelKnots' time is the right one.
+- **In a first answer, the first text can arrive up to 0.7 s after the moment that oMLX calls its first token.** The total times agreed within 0.12 s, so only the border between reading and generation moves, and `show` warns about both parts. It was 0.4 and 0.7 s for two of five models, and never more than 0.08 s in a measured sample. The reason is not known.
+- **At temperature 0, the two of five models that draft with parts of themselves (`mtp_enabled`) gave different answers to the same prompt**: 3 and 4 different ones of 4. The three without drafting gave the same answer each time. The samples stay valid, but the speed of a model that drafts depends on the text, so its samples may lie further apart.
 - **Small packets can arrive up to 46 ms late on Windows.** The network took 0.7 ms, but a small answer in two packets took 47 ms: the second one seems to wait until Windows acknowledges the first. In the trial, generation speeds were 0.04 to 0.9% below oMLX's own. Another computer may delay less, so compare only results measured from the same one.
 - Temperature 0 in the request overrides the temperature saved for the model: with 1.0 saved, four answers were identical.
 - An error during an answer comes inside the stream, with status `200`: a chunk with `error` instead of `choices`.
@@ -336,6 +407,8 @@ Pitfalls:
 - A prompt above the context limit gets `400` with the code `context_length_exceeded`. Only the prompt counts, not the output. The limit is the model's saved `max_context_window`, else its native length (capped by `max_context_window_policy` when set), else 32,768.
 - **oMLX slows prompt reading when memory is short.** With `prefill_priority` at its default, `context`, it reads the prompt in smaller steps as memory runs low. Other programs on the host cause this too. `final_ceiling` in `GET /health` is oMLX's memory limit at that moment.
 - **oMLX's own benchmark uploads its results to the public omlx.ai site at its default output length of 128 tokens.** Use another length, such as 512. It also loads some vision models as text-only, so its numbers can differ from what clients get. It also switches prompt reading to `speed` for its own duration, so its prompt speed can be higher than a chat request gets. It is still useful for peak memory, CPU, GPU and thermal readings.
+- How to start that benchmark for the check of step 1, tried three times with 0.8.9 on 2026-12-25: `POST /admin/api/bench/start` with `model_id`, `prompt_lengths`, `generation_length` and `context_profile`. Any `generation_length` but 128 ends the run before the upload: `upload_state` in `GET /admin/api/bench/{id}/results` then says `skipped`, `custom_generation_length`. Take 512, a prompt length of 16384, which is close to ModelKnots' own prompt, and the profile `novel_en`, which is a novel too. `GET /admin/api/bench/active` says whether one is running. **It unloads every model without looking whether one is answering.**
+- Take a model without drafting for that check. How many drafted tokens are right depends on the text, so the speeds of two different texts would differ for that reason alone. Such a model is loaded as text-only.
 
 ### llama-server
 
@@ -418,6 +491,7 @@ Reads need no admin token, though a proxy in front may ask for a login. Requests
 | Alias, repository, revision, quantization, size, copies per tier | `GET /api/catalog/artifacts`: `alias`, `repo`, `revision`, `quantization`, `format`, `total_bytes` and `copies[]` with `tier` and `state`. Superseded revisions are listed too. The `repo` of a local artifact is `local/<name>`, without a revision |
 | Tier names, levels and roles | `GET /api/tiers`: `name`, `level` and `role`. At most one has the role `serving` |
 | Copy a model to the SSD (step 2) | `POST /api/moves` with `artifact`, `tier`, `source: "api"` and `assign: false` for a one-time move. The tier is the one with the role `serving` |
+| Take it off the SSD again (step 2) | The same call with a colder tier as `tier`. Copies on faster tiers are removed once the one there is verified. With `assign: true` for an assigned model, see step 2 |
 | Follow that request | `GET /api/moves/{id}`: `phase`, `reason` and `progress` |
 | Copy time and source tier | `GET /api/jobs`: `source_tier`, `started`, `finished`, `bytes_total`. The time includes checking the files |
 
@@ -428,6 +502,9 @@ Reads need no admin token, though a proxy in front may ask for a login. Requests
 
 - Clients or Berth can load another model at any moment. Check what is loaded before and after each model.
 - ModelHarbor's agent may reload an idle oMLX after files change on the serving tier. Run while no other transfers are queued.
+- **Other programs on the host slow a test down, and ModelKnots cannot see them.** Neither oMLX's requests nor ModelHarbor's transfers showed anything while the CPU was 88% busy. oMLX reports the CPU, GPU and thermal state only in `system_metrics` of a benchmark result, averaged over the test. So a benchmark right before and after a run tells whether the host was quiet.
+- **When ModelHarbor's Engines page shows a pending refresh, have it done before a run** ("Refresh now", which unloads every model). Until then, oMLX still lists models whose files are gone and does not list new ones. The agent looks every 15 s and does the refresh by itself as soon as nothing is loaded. That is also so between two tests of a run, where it could hit a load.
 - oMLX reports only itself. Berth can run `llama-server` and `mlx-serve` beside it, on the same GPU and memory. Berth's `GET /api/v1/state` lists its loads and requests, with the admin key.
+- A Berth runs on the inference host since 2026-12-24, but does not use the oMLX to be tested: three unused models stayed loaded there for 40 minutes, and Berth would have unloaded them at once. It listens on loopback only, so ModelKnots cannot ask it from another computer, and a run does not see what it loads.
 - **Once oMLX is behind Berth, step 1's direct calls stop working from another machine.** oMLX then listens on loopback only, and Berth unloads any model it did not load itself. Berth's documented API has no call that only loads a model: the first request does it. Berth passes the `X-oMLX-Cache` header on.
 - Requests count as real use in ModelHarbor, so every tested model looks recently used to its idle and demand rules.
