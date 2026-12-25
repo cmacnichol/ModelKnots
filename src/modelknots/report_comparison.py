@@ -165,6 +165,8 @@ def _why_not(first: Entry, second: Entry) -> str | None:
     for place, entry in (("the first", first), ("the second", second)):
         if entry.test.skip_reason:
             return f"{place} was skipped: {entry.test.skip_reason}"
+        if entry.test.is_going_on:
+            return f"{place} has not ended yet"
         if entry.test.error:
             return f"{place} failed: {entry.test.error}"
         if not entry.test.usable:

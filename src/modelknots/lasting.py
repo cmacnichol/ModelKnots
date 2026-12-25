@@ -145,6 +145,11 @@ class LastingStorage:
     def is_locked_by_others(self, what: Locked) -> bool:
         return self._try(lambda: self._storage.is_locked_by_others(what))
 
+    def is_at_work_elsewhere(self, run: int) -> bool:
+        """Whether another ModelKnots is at work on this run. One that is at work itself only reads
+        its own, also when the storage has failed."""
+        return not self._memory and self.is_locked_by_others(run)
+
     def stay(self) -> None:
         """Notices when the storage has gone away, which ends the locks."""
         self._try(lambda: self._storage.execute("SELECT 1"))

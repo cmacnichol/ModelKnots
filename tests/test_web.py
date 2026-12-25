@@ -6,8 +6,10 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -181,7 +183,7 @@ def test_a_login_leads_to_no_other_site(app, with_password, wanted):
     assert sent.headers["location"] == "/"
 
 
-def test_the_token_of_another_program_only_reads_the_latest_results(
+def test_the_token_of_another_program_only_reads_what_is_meant_for_one(
     app, with_password, monkeypatch, tmp_path
 ):
     (tmp_path / "token").write_text("for-the-harbor\n", encoding="utf-8")
@@ -194,6 +196,7 @@ def test_the_token_of_another_program_only_reads_the_latest_results(
         return browser.client.get(path, headers=shown, follow_redirects=False).status_code
 
     assert ask("/api/latest", "for-the-harbor") == 200
+    assert ask("/api/tests", "for-the-harbor") == 200
     assert ask("/api/latest", "another") == 401
     assert ask("/runs", "for-the-harbor") == 303
     assert ask("/live.json", "for-the-harbor") == 401
@@ -388,6 +391,92 @@ def test_another_program_reads_the_latest_results(app):
         "url": "/runs/1", "series_url": "/series?test=1%2FQwen3-30B-4bit",
     }
     assert browser.get(latest["series_url"]).code == browser.get(latest["url"]).code == 200
+
+
+def test_another_program_reads_how_many_requests_were_tests(app):
+    past_run(Past(), skipped(GEMMA), Past(GEMMA, artifact=None, error="it was gone"))
+    tests = app().client.get("/api/tests").json()["tests"]
+    assert [test.pop("ended") >= test["started"] for test in tests] == [True, True]
+    assert all(test.pop("started") for test in tests)
+    assert tests == [
+        {
+            "model": QWEN, "alias": artifact().alias, "requests": 4,
+            "source_repository": "mlx-community/Qwen3-30B-4bit",
+            "revision": "0123456789abcdef0123456789abcdef01234567",
+        },
+        {
+            "model": GEMMA, "alias": None, "requests": 4, "source_repository": None,
+            "revision": None,
+        },
+    ]
+
+
+def test_a_test_has_no_end_only_while_it_goes_on(app, omlx):
+    browser = app()
+
+    def tests():
+        found = browser.client.get("/api/tests").json()["tests"]
+        return [(test["ended"] is not None, test["requests"]) for test in found]
+
+    seen = []
+    omlx.on_chat = lambda number: seen.append(tests())
+    browser.press(browser.get("/new"), "Show the plan", model=[QWEN])
+    browser.press(browser.wait_for("Start this run?"), "Start")
+    browser.wait_for("See run 1")
+    assert seen == [[(False, answered)] for answered in range(4)]
+    assert tests() == [(True, 4)]
+
+
+def test_a_test_that_goes_on_has_not_failed(app, omlx, run):
+    browser = app()
+    begun, looked = threading.Event(), threading.Event()
+
+    def wait(_):
+        begun.set()
+        looked.wait(30)
+
+    omlx.on_chat = wait
+    browser.press(browser.get("/new"), "Show the plan", model=[QWEN])
+    browser.press(browser.wait_for("Start this run?"), "Start")
+    assert begun.wait(30)
+    status, runs, page, shown = (
+        browser.get("/").text, browser.get("/runs").text, browser.get("/runs/1").text,
+        " ".join(run("show").out.split()),
+    )
+    looked.set()
+    browser.wait_for("See run 1")
+    assert "Run 1 , going on" in status and "going on" in runs
+    assert "going on it has not ended yet" in page and "Going on it has not ended yet" in shown
+    assert not any("ailed" in each for each in (status, runs, page, shown))
+    assert "Run 1 , 1 tested" in browser.get("/").text
+
+
+def test_a_run_that_broke_off_says_so(app):
+    past_run(ended=False)
+    assert "Run 1 , 1 tested, not ended" in app().get("/").text
+
+
+def test_the_end_of_a_test_that_broke_off_is_about_right(app, monkeypatch):
+    began = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
+    monkeypatch.setattr("modelknots.results.now", began.isoformat)
+    monkeypatch.setattr(Results, "end_test", lambda *_, **__: None)
+    past_run(ended=False)
+    [test] = app().client.get("/api/tests").json()["tests"]
+    # A load of 1.5 s and four answers, of 1.8 s and three times 1.5 s.
+    assert datetime.fromisoformat(test["ended"]) - began == timedelta(seconds=7.8)
+
+
+@pytest.mark.parametrize("days", ["0", "367", "-1", "1.5", "x", "", "٣"])
+def test_a_wrong_number_of_days_is_refused(app, days):
+    past_run()
+    answer = app().client.get("/api/tests", params={"days": days})
+    assert answer.status_code == 400 and "from 1 to 366" in answer.json()["error"]
+
+
+def test_another_program_gets_an_empty_answer_before_the_first_run(app):
+    client = app().client
+    assert client.get("/api/tests").json() == {"tests": []}
+    assert client.get("/api/latest").json() == {"results": []}
 
 
 # Starting a run
@@ -709,7 +798,8 @@ def test_nobody_answering_is_a_no(app, omlx, monkeypatch):
     at_work._take_no_for_an_answer()
     assert at_work.command.question
 
-    monkeypatch.setattr(service, "ANSWER_S", 0)
+    # Less than 0, because a clock may show the same time twice.
+    monkeypatch.setattr(service, "ANSWER_S", -1)
     at_work._take_no_for_an_answer()
     assert at_work.command.wait(30) and not omlx.log
     assert any("So it is no" in line for line in browser.said)
