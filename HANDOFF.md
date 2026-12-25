@@ -565,6 +565,17 @@ An earlier trial on the same day, with a throwaway image:
 
 **Done when** a job with at least two models has run at its set time from the Swarm without anyone present, one of them copied for it. Its results are beside those from the workstation. The same model tested from both places shows no clear difference, or the difference is explained. Stopping the service in the middle of a test leaves nothing loaded, and no model assigned to the SSD that was not before.
 
+### The first release
+
+It is public, under the MIT licence. Prepared on 2026-12-25:
+
+- `LICENSE`, with the same words as Berth's.
+- `.github/workflows/ci.yml` runs the linter, the types and all tests on Linux and Windows, again with PostgreSQL 18, and builds the image. `image.yml` publishes the image as `ghcr.io/cmacnichol/modelknots` when a tag such as `v0.1.0` is pushed. **Neither has run yet,** because nothing was pushed since.
+- The whole history and all 28 issues were searched for hosts, addresses, tiers, shares and account names of the real environment: none. Two things do become public with the history: the email address in the author line of each commit, and in one early commit the name and speed of a public model.
+- Built-in prompts can be listed and chosen by name ([issue 28](https://github.com/cmacnichol/ModelKnots/issues/28)). Its code prompt and its story are still to be made, because the user approves each text before it is used.
+
+**What only the user can do:** push, look at the first CI run, decide about the email address in the history, make the repository public, push the tag, and move the results from the temporary servers to the real ones.
+
 ### Step 5: the web app
 
 The service of step 4 serves it. Choose models, start runs, manage prompts and compare results in a browser. Begin only after step 3 has compared at least two oMLX versions and the user finds the results useful.

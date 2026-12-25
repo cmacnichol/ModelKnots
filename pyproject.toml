@@ -32,9 +32,13 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/modelknots"]
 
+[tool.hatch.build.targets.wheel.force-include]
+# In a checkout they are at the top, where one finds them.
+"prompts" = "modelknots/prompts"
+
 [tool.hatch.build.targets.sdist]
 # By name: a checkout can hold private files that .gitignore does not name.
-only-include = ["src/modelknots", "tests", "config/modelknots.example.yml", "uv.lock"]
+only-include = ["src/modelknots", "tests", "prompts", "config/modelknots.example.yml", "uv.lock"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -35,7 +35,7 @@ from modelknots.leftovers import DISMISS, Leftovers
 from modelknots.modelharbor import Artifact, Catalog, Library, Loan, ModelHarbor
 from modelknots.problems import Problem
 from modelknots.providers.base import Active, Snapshot, engine_name
-from modelknots.storage import StorageFailed
+from modelknots.storage import NoResults, StorageFailed
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -50,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGBREAK, signal.default_int_handler)
     commands = {"models": _models, "run": _run, "show": _show, "compare": _compare,
                 "series": _series, "note": _note, "take-over": _take_over, "job": _job,
-                "serve": _serve}
+                "prompts": _prompts, "serve": _serve}
     try:
         return commands[arguments.command](arguments)
     except Problem as problem:
@@ -125,19 +125,22 @@ def _parser() -> argparse.ArgumentParser:
         help=f"the results file, such as {results.DEFAULT_PATH.as_posix()}",
     )
     of_jobs = _add_jobs(commands)
+    description = "list the prompts that a run or a job can take by name"
+    prompts = commands.add_parser("prompts", help=description, description=description)
     description = (
         "stay at work and start each job at its set times, without asking. Only one service has "
         "the jobs at a time. Ctrl+C ends it, after a run that is going on has cleaned up"
     )
     serve = commands.add_parser("serve", help=description, description=description)
-    for command in (models, run, show, compare, series, note, take_over, serve, *of_jobs):
+    for command in (models, run, show, compare, series, note, take_over, prompts, serve,
+                    *of_jobs):
         command.add_argument(
             "--config",
             type=Path,
             metavar="PATH",
             help=f"the config file, {config.DEFAULT_PATH.as_posix()} unless given",
         )
-    for command in (run, show, compare, series, note, serve, *of_jobs):
+    for command in (run, show, compare, series, note, prompts, serve, *of_jobs):
         command.add_argument(
             "--results",
             type=Path,
@@ -158,7 +161,11 @@ def _add_what_to_test(command: argparse.ArgumentParser, about_the_note: str) -> 
         "is ModelHarbor's name",
     )
     command.add_argument(
-        "--prompt", type=Path, required=True, metavar="PATH", help="a text file every answer reads"
+        "--prompt",
+        required=True,
+        metavar="NAME",
+        help="what every answer reads: the name of a built-in prompt, or the path of a text file. "
+        "`modelknots prompts` lists the names",
     )
     command.add_argument(
         "--output-tokens",
@@ -319,6 +326,32 @@ def _place(arguments: argparse.Namespace, settings: config.Config) -> results.Pl
     return place
 
 
+def _stored_prompts(place: results.Place) -> list[prompt.Prompt]:
+    try:
+        with closing(results.Results(place, create=False)) as store:
+            return store.jobs.prompts()
+    except NoResults:
+        return []
+
+
+def _prompts(arguments: argparse.Namespace) -> int:
+    place = arguments.results
+    if not place and (arguments.config or config.DEFAULT_PATH.exists()):
+        place = config.load_postgresql(arguments.config or config.DEFAULT_PATH)
+    stored = _stored_prompts(place or results.DEFAULT_PATH)
+    width = max(len(name) for name in [
+        *(each.name for each in prompt.BUILT_IN), *(f"{prompt.STORED}{one.name}" for one in stored)
+    ])
+    print("Built in")
+    for each in prompt.BUILT_IN:
+        print(f"  {each.name:{width}}  about {each.tokens:,} tokens  {each.about}")
+    if stored:
+        print("\nStored, with a job or in the web app")
+        for one in stored:
+            print(f"  {prompt.STORED + one.name:{width}}  {len(one.text):,} characters")
+    return 0
+
+
 def _run(arguments: argparse.Namespace) -> int:
     settings = config.load(arguments.config or config.DEFAULT_PATH)
     settings.provider(arguments.provider)
@@ -326,7 +359,7 @@ def _run(arguments: argparse.Namespace) -> int:
     order = _Order(
         arguments.provider,
         arguments.model,
-        prompt.read(arguments.prompt),
+        prompt.find(arguments.prompt, lambda: _stored_prompts(_place(arguments, settings))),
         arguments.output_tokens,
         arguments.note or None,
         jobs.next_at(until, datetime.now(UTC)) if until else None,
@@ -623,7 +656,7 @@ def _new_job(arguments: argparse.Namespace, settings: config.Config) -> jobs.Job
         arguments.name,
         arguments.provider,
         tuple(arguments.model),
-        prompt.read(arguments.prompt),
+        prompt.find(arguments.prompt, lambda: _stored_prompts(_place(arguments, settings))),
         arguments.output_tokens,
         arguments.note or None,
         schedule,

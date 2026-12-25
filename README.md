@@ -365,16 +365,25 @@ These are ModelHarbor's names (aliases), with the size and the tier a copy would
 This tests every chat model with its default preset, but none of those listed under "Skipped":
 
 ```powershell
-uv run modelknots run studio --prompt prompts/three-men-in-a-boat.txt
+uv run modelknots run studio --prompt three-men-in-a-boat
 ```
 
 Or name what to test, in the order you want. A name alone is the model with its default preset, and `NAME:PRESET` is another preset. One of those under "Skipped" that can chat, such as an OCR model, is tested when you name it:
 
 ```powershell
-uv run modelknots run studio Qwen3-30B-4bit Qwen3-30B-4bit:fast --prompt prompts/three-men-in-a-boat.txt
+uv run modelknots run studio Qwen3-30B-4bit Qwen3-30B-4bit:fast --prompt three-men-in-a-boat
 ```
 
-Each test loads the model, sends the prompt for a first answer, then sends it three more times. Every answer is 512 tokens long unless `--output-tokens` says otherwise. The prompt in [prompts](prompts/README.md) is about 16,000 tokens of a public-domain novel with a task at the end. Any other text file works too, but results can only be compared when the prompt is the same.
+Each test loads the model, sends the prompt for a first answer, then sends it three more times. Every answer is 512 tokens long unless `--output-tokens` says otherwise.
+
+**The prompt** is the same for every test of a run. `--prompt` takes the name of a built-in one, or the path of a text file of yours. `modelknots prompts` lists the names:
+
+```text
+Built in
+  three-men-in-a-boat  about 16,000 tokens  English prose, to be retold at length
+```
+
+[prompts](prompts/README.md) says where each is from. Results can only be compared when the prompt is the same, so each has a series of its own.
 
 To remember something about a run, such as what you changed before it, add `--note "TEXT"`. A [note](#a-note-about-a-run) can also be written later.
 
@@ -526,7 +535,7 @@ When Berth does not answer, the run goes on. The output and the result then say 
 Name it as ModelHarbor does, which is the alias that `modelknots models` lists under "ModelHarbor can copy to". ModelHarbor then copies it to the SSD for its test and takes it off again:
 
 ```powershell
-uv run modelknots run studio glm-5-4bit --prompt prompts/three-men-in-a-boat.txt
+uv run modelknots run studio glm-5-4bit --prompt three-men-in-a-boat
 ```
 
 A name that the engine lists always means that model. A run without names tests what is on the SSD and copies nothing. Before you agree to the run, it says what will happen:
@@ -728,7 +737,7 @@ The result has a warning when ModelKnots' time for the generation or the whole a
 A job is what a run is to test, saved under a name. Start it by hand, or have it started at set times:
 
 ```powershell
-uv run modelknots job add nightly studio Qwen3-30B-4bit glm-5-4bit --prompt prompts/three-men-in-a-boat.txt --at 23:00 --every mon,thu --until 06:00
+uv run modelknots job add nightly studio Qwen3-30B-4bit glm-5-4bit --prompt three-men-in-a-boat --at 23:00 --every mon,thu --until 06:00
 ```
 
 It takes the same models and options as `run`, without a model for every chat model. The text of the prompt is saved with it, so a job always asks the same. A job cannot be changed: remove it and add it again.

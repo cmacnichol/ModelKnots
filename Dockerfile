@@ -11,12 +11,12 @@ ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 \
 WORKDIR /src
 COPY pyproject.toml uv.lock README.md ./
 COPY src src
+COPY prompts prompts
 RUN uv sync --locked --no-dev --extra postgres --no-editable
 
 FROM python:3.12-slim-bookworm
 COPY --from=build /opt/modelknots /opt/modelknots
 WORKDIR /var/lib/modelknots
-COPY prompts prompts
 # Any user may write here, so the container can run as whoever owns the folder that is mounted.
 RUN mkdir config data && chmod 1777 . config data
 ENV PATH=/opt/modelknots/bin:$PATH PYTHONUNBUFFERED=1 HOME=/tmp

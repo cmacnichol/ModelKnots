@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --all-extras
+      - name: Lint
+        run: uv run ruff check
+      - name: Types
+        run: uv run --with mypy --with types-PyYAML mypy --strict src
+      - name: Test
+        run: uv run pytest -q
+
+  # The same tests with the results in PostgreSQL. The server lives only for this job, and its
+  # password is used nowhere else.
+  test-postgresql:
+    name: test (PostgreSQL 18)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: modelknots
+          POSTGRES_PASSWORD: throwaway
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U modelknots"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      MODELKNOTS_TEST_POSTGRES: postgresql://modelknots:throwaway@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --all-extras
+      - name: Test
+        run: uv run pytest -q
+
+  # Nothing is published here.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t modelknots .
+      - name: Its service starts and ends as asked
+        run: |
+          docker run -d --name service -v "$PWD/config/modelknots.example.yml:/var/lib/modelknots/config/modelknots.yml:ro" modelknots serve
+          for _ in $(seq 1 30); do docker logs service 2>&1 | grep -q "is at work" && break; sleep 1; done
+          docker logs service
+          docker logs service 2>&1 | grep -q "is at work"
+          docker stop --time 30 service
+          test "$(docker inspect -f '{{.State.ExitCode}}' service)" = 0
