@@ -6,11 +6,18 @@ import threading
 from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from keeping import DATABASE, SERVER, only_in_postgresql, opened, place
+from keeping import (
+    DATABASE,
+    SERVER,
+    login_for_charts,
+    on_the_server,
+    only_in_postgresql,
+    opened,
+    place,
+)
 from past import (
     CONFIGURATION,
     GEMMA,
@@ -694,47 +701,30 @@ def test_they_hold_no_answer_no_prompt_and_no_address(run, charted, change, stor
 
 @only_in_postgresql
 def test_the_login_of_the_readme_reads_them_and_nothing_else(run, charted, change):
-    import psycopg
-    from keeping import on_the_server
-    from psycopg.conninfo import make_conninfo
+    from psycopg.errors import InsufficientPrivilege
 
     past_with_secrets(change)
     run("show")
-    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
-    [statements] = re.findall(r"```sql\n(.*?)```", readme, re.DOTALL)
-    login, password = f"{DATABASE}_charts", "for-Charts-1234567890"
-    statements = statements.replace("modelknots_charts", login).replace(
-        "DATABASE modelknots", f"DATABASE {DATABASE}"
-    ).replace("'choose one'", f"'{password}'")
-    try:
-        change(statements)
-        with on_the_server(DATABASE) as owner:
-            others = [name for name, in owner.execute(
-                "SELECT tablename FROM pg_tables WHERE schemaname = 'modelknots' "
-                "AND tablename != 'figures'"
-            )]
-            known = make_conninfo(owner.info.dsn, user=login, password=password, options="")
-        assert {"run", "test", "sample", "copy", "copied", "layout"} == set(others)
-        with psycopg.connect(known, autocommit=True) as charts:
-            assert charts.info.user == login
-            rows = charts.execute("SELECT * FROM modelknots.figures ORDER BY test_id").fetchall()
-            assert rows == [tuple(vars(row).values()) for row in charted()] and len(rows) == 4
-            for statement in (
-                *(f"SELECT * FROM modelknots.{name}" for name in others),
-                "UPDATE modelknots.figures SET load_s = 1",
-                "DELETE FROM modelknots.figures",
-                "INSERT INTO modelknots.figures (test_id) VALUES (99)",
-                "CREATE TABLE modelknots.mine (a INTEGER)",
-            ):
-                with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                    charts.execute(statement)
-            # And still does once they were calculated again.
-            run("note", "1", BUSY)
-            assert charts.execute(
-                "SELECT count(*) FROM modelknots.figures WHERE run_note = %s", (BUSY,)
-            ).fetchone() == (1,)
-    finally:
-        with on_the_server(DATABASE) as db:
-            if db.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (login,)).fetchone():
-                db.execute(f"DROP OWNED BY {login}")
-                db.execute(f"DROP ROLE {login}")
+    with on_the_server(DATABASE) as owner:
+        others = [name for name, in owner.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'modelknots' "
+            "AND tablename != 'figures'"
+        )]
+    assert {"run", "test", "sample", "copy", "copied", "layout"} == set(others)
+    with login_for_charts() as charts:
+        rows = charts.execute("SELECT * FROM modelknots.figures ORDER BY test_id").fetchall()
+        assert rows == [tuple(vars(row).values()) for row in charted()] and len(rows) == 4
+        for statement in (
+            *(f"SELECT * FROM modelknots.{name}" for name in others),
+            "UPDATE modelknots.figures SET load_s = 1",
+            "DELETE FROM modelknots.figures",
+            "INSERT INTO modelknots.figures (test_id) VALUES (99)",
+            "CREATE TABLE modelknots.mine (a INTEGER)",
+        ):
+            with pytest.raises(InsufficientPrivilege):
+                charts.execute(statement)
+        # And still does once they were calculated again.
+        run("note", "1", BUSY)
+        assert charts.execute(
+            "SELECT count(*) FROM modelknots.figures WHERE run_note = %s", (BUSY,)
+        ).fetchone() == (1,)

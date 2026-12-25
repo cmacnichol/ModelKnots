@@ -683,6 +683,22 @@ A note about a run is stored as you wrote it, so keep out of it what the readers
 SELECT DISTINCT ON (series) * FROM modelknots.figures ORDER BY series, started DESC, test_id DESC;
 ```
 
+### The dashboard for Grafana
+
+[grafana/modelknots.json](grafana/modelknots.json) is a dashboard that draws these figures. It needs the results [in PostgreSQL](#results-in-postgresql) and the [login for charts](#a-login-for-charts):
+
+1. In Grafana, add a data source of the type PostgreSQL under "Connections", "Data sources". Give it the address of the database as "Host URL", such as `db-01.example.lan:5432`, the name of the database, and the login for charts with its password. Set "TLS/SSL Mode" to what your server offers. "Save & test" tries it.
+2. Under "Dashboards", "New", "Import", upload the file. At "ModelKnots" choose the data source, then import it. A later version of the file overwrites the dashboard in the same way.
+
+At the top you choose provider, model, preset, prompt and output length. Together they are one [series](#one-series-over-time), and "Series" has its name. There are several to choose from when the text of the prompt or the source of the model has changed.
+
+- **One model over time:** the end-to-end time, the time to first token and both speeds. A dashed line marks each change, such as a new engine version, at the test where it begins. Point at its foot to read what changed. The table below has the same tests in numbers, and those that failed or were skipped. A chart does not draw these.
+- **Latest test of every model:** all models of the provider beside each other, with the same prompt and output length. When the latest test of a model failed or was skipped, the one before it is shown.
+
+A blue point is a valid test, and an orange one is unverified. In the end-to-end time, a big point holds a [copy](#what-the-copy-took), so it is not on the line of the others. A gray one is incomplete, because nobody can tell how long the copy took.
+
+It was tried with Grafana 11.5.2.
+
 ## Development
 
 ```powershell

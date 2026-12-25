@@ -6,6 +6,7 @@
 Its user has to be allowed to make databases. Each process of the tests makes one and drops it."""
 
 import os
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -66,6 +67,34 @@ def on_the_server(database: str):
         host=server.hostname, port=server.port, user=server.username, password=server.password,
         dbname=database, autocommit=True, options="-c search_path=modelknots",
     )
+
+
+@contextmanager
+def login_for_charts() -> Iterator:
+    """A connection of the login that the README makes for a chart program."""
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    [statements] = re.findall(r"```sql\n(.*?)```", readme, re.DOTALL)
+    # Of its own for each test process, since logins belong to the whole server.
+    login, password = f"{DATABASE}_charts", "for-Charts-1234567890"
+    for theirs, ours in (
+        ("modelknots_charts", login),
+        ("DATABASE modelknots", f"DATABASE {DATABASE}"),
+        ("'choose one'", f"'{password}'"),
+    ):
+        assert theirs in statements
+        statements = statements.replace(theirs, ours)
+    with on_the_server(DATABASE) as owner:
+        owner.execute(statements)
+        try:
+            known = make_conninfo(owner.info.dsn, user=login, password=password, options="")
+            with psycopg.connect(known, autocommit=True) as charts:
+                yield charts
+        finally:
+            owner.execute(f"DROP OWNED BY {login}")
+            owner.execute(f"DROP ROLE {login}")
 
 
 def everything(folder: Path) -> str:

@@ -1,0 +1,1121 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_MODELKNOTS",
+      "label": "ModelKnots",
+      "description": "Choose the data source with the results of ModelKnots",
+      "type": "datasource",
+      "pluginId": "grafana-postgresql-datasource",
+      "pluginName": "PostgreSQL"
+    }
+  ],
+  "__requires": [
+    {
+      "type": "grafana",
+      "id": "grafana",
+      "name": "Grafana",
+      "version": "11.5.2"
+    },
+    {
+      "type": "datasource",
+      "id": "grafana-postgresql-datasource",
+      "name": "PostgreSQL",
+      "version": "1.0.0"
+    }
+  ],
+  "id": null,
+  "uid": "modelknots",
+  "title": "ModelKnots",
+  "description": "How fast local models are over time, and what changed",
+  "tags": [
+    "modelknots"
+  ],
+  "schemaVersion": 40,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "timezone": "browser",
+  "time": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "refresh": "",
+  "annotations": {
+    "list": [
+      {
+        "name": "Changes",
+        "enable": true,
+        "hide": false,
+        "iconColor": "#d28e05",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${DS_MODELKNOTS}"
+        },
+        "target": {
+          "refId": "Changes",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_MODELKNOTS}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT started AS time,\n  replace(replace(replace(changes, '&', '&amp;'), '<', '&lt;'), E'\\n', '<br>') AS text\nFROM modelknots.figures\nWHERE series = '$series' AND $__timeFilter(started) AND changes IS NOT NULL\nORDER BY started"
+        }
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "provider",
+        "label": "Provider",
+        "description": "The one tested last comes first",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${DS_MODELKNOTS}"
+        },
+        "query": "SELECT provider FROM modelknots.figures GROUP BY provider ORDER BY max(started) DESC",
+        "definition": "SELECT provider FROM modelknots.figures GROUP BY provider ORDER BY max(started) DESC",
+        "refresh": 2,
+        "regex": "",
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "hide": 0,
+        "options": [],
+        "current": {}
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "description": "Its name in the engine",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${DS_MODELKNOTS}"
+        },
+        "query": "SELECT DISTINCT model FROM modelknots.figures WHERE provider = '$provider' ORDER BY model",
+        "definition": "SELECT DISTINCT model FROM modelknots.figures WHERE provider = '$provider' ORDER BY model",
+        "refresh": 2,
+        "regex": "",
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "hide": 0,
+        "options": [],
+        "current": {}
+      },
+      {
+        "name": "preset",
+        "label": "Preset",
+        "description": "",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${DS_MODELKNOTS}"
+        },
+        "query": "SELECT preset FROM modelknots.figures WHERE provider = '$provider' AND model = '$model' GROUP BY preset ORDER BY preset != 'default', preset",
+        "definition": "SELECT preset FROM modelknots.figures WHERE provider = '$provider' AND model = '$model' GROUP BY preset ORDER BY preset != 'default', preset",
+        "refresh": 2,
+        "regex": "",
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "hide": 0,
+        "options": [],
+        "current": {}
+      },
+      {
+        "name": "prompt",
+        "label": "Prompt",
+        "description": "The name of its file",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${DS_MODELKNOTS}"
+        },
+        "query": "SELECT prompt FROM modelknots.figures WHERE provider = '$provider' AND model = '$model' AND preset = '$preset' GROUP BY prompt ORDER BY max(started) DESC",
+        "definition": "SELECT prompt FROM modelknots.figures WHERE provider = '$provider' AND model = '$model' AND preset = '$preset' GROUP BY prompt ORDER BY max(started) DESC",
+        "refresh": 2,
+        "regex": "",
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "hide": 0,
+        "options": [],
+        "current": {}
+      },
+      {
+        "name": "length",
+        "label": "Output length",
+        "description": "In tokens",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${DS_MODELKNOTS}"
+        },
+        "query": "SELECT CAST(output_tokens AS text) FROM modelknots.figures WHERE provider = '$provider' AND model = '$model' AND preset = '$preset' AND prompt = '$prompt' GROUP BY output_tokens ORDER BY max(started) DESC",
+        "definition": "SELECT CAST(output_tokens AS text) FROM modelknots.figures WHERE provider = '$provider' AND model = '$model' AND preset = '$preset' AND prompt = '$prompt' GROUP BY output_tokens ORDER BY max(started) DESC",
+        "refresh": 2,
+        "regex": "",
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "hide": 0,
+        "options": [],
+        "current": {}
+      },
+      {
+        "name": "series",
+        "label": "Series",
+        "description": "What the charts show, by the name that `modelknots series` takes. There are several when the text of the prompt or the source of the model has changed. The latest comes first",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${DS_MODELKNOTS}"
+        },
+        "query": "SELECT series FROM modelknots.figures WHERE provider = '$provider' AND model = '$model' AND preset = '$preset' AND prompt = '$prompt' AND CAST(output_tokens AS text) = '$length' GROUP BY series ORDER BY max(started) DESC",
+        "definition": "SELECT series FROM modelknots.figures WHERE provider = '$provider' AND model = '$model' AND preset = '$preset' AND prompt = '$prompt' AND CAST(output_tokens AS text) = '$length' GROUP BY series ORDER BY max(started) DESC",
+        "refresh": 2,
+        "regex": "",
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "hide": 0,
+        "options": [],
+        "current": {}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "One model over time: $series",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "End-to-end time",
+      "description": "The copy to the serving tier if there was one, the load and the first answer. A big point holds a copy. An incomplete one lacks it, because nobody can tell how long the copy took. A test that failed or was skipped has none and is not drawn.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_MODELKNOTS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_MODELKNOTS}"
+          },
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT started AS time, CASE\n    WHEN end_to_end_is_incomplete = 1 THEN 'incomplete'\n    WHEN copy != 'for this test' THEN first_answer\n    WHEN first_answer = 'valid' THEN 'with a copy'\n    ELSE first_answer || ', with a copy'\n  END AS metric, end_to_end_s AS value\nFROM modelknots.figures\nWHERE series = '$series' AND $__timeFilter(started) AND end_to_end_s IS NOT NULL\nORDER BY started, test_id"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:s",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 8,
+            "spanNulls": true,
+            "fillOpacity": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "valid"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unverified"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "with a copy"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 13
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unverified, with a copy"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 13
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "incomplete"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Time to first token",
+      "description": "The median of the samples. A test that failed or was skipped has none and is not drawn.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_MODELKNOTS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_MODELKNOTS}"
+          },
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT started AS time, samples AS metric, time_to_first_token_s AS value\nFROM modelknots.figures\nWHERE series = '$series' AND $__timeFilter(started) AND time_to_first_token_s IS NOT NULL\nORDER BY started, test_id"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:s",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 8,
+            "spanNulls": true,
+            "fillOpacity": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "valid"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unverified"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Prompt processing speed",
+      "description": "The median of the samples. A test that failed or was skipped has none and is not drawn.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_MODELKNOTS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_MODELKNOTS}"
+          },
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT started AS time, samples AS metric, prompt_tokens_per_s AS value\nFROM modelknots.figures\nWHERE series = '$series' AND $__timeFilter(started) AND prompt_tokens_per_s IS NOT NULL\nORDER BY started, test_id"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:tokens/s",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 8,
+            "spanNulls": true,
+            "fillOpacity": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "valid"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unverified"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Generation speed",
+      "description": "The median of the samples. A test that failed or was skipped has none and is not drawn.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_MODELKNOTS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_MODELKNOTS}"
+          },
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT started AS time, samples AS metric, generation_tokens_per_s AS value\nFROM modelknots.figures\nWHERE series = '$series' AND $__timeFilter(started) AND generation_tokens_per_s IS NOT NULL\nORDER BY started, test_id"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:tokens/s",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 8,
+            "spanNulls": true,
+            "fillOpacity": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "valid"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unverified"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Tests of this series",
+      "description": "What the charts show, with the tests that failed or were skipped. `modelknots show RUN` says more about each run.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_MODELKNOTS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_MODELKNOTS}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT started AS \"Tested\", run AS \"Run\", concat_ws(' ', engine, engine_version) AS \"Engine\",\n  end_to_end_s AS \"End to end\", time_to_first_token_s AS \"First token\",\n  prompt_tokens_per_s AS \"Prompt\", generation_tokens_per_s AS \"Generation\",\n  concat_ws(', ',\n    CASE WHEN outcome != 'tested' THEN outcome END,\n    CASE WHEN samples = first_answer AND samples != 'valid' THEN samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND samples != 'valid' THEN 'samples ' || samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND first_answer != 'valid' THEN 'first answer ' || first_answer END,\n    CASE WHEN end_to_end_is_incomplete = 1 THEN 'incomplete' WHEN copy = 'for this test' THEN 'with a copy' END\n  ) AS \"Marks\",\n  replace(changes, E'\\n', '; ') AS \"Changes\"\nFROM modelknots.figures\nWHERE series = '$series' AND $__timeFilter(started)\nORDER BY started DESC, test_id DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tested"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:YYYY-MM-DD HH:mm"
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Engine"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Marks"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Run"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 60
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "End to end"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix:s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "First token"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix:s"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Prompt"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix:tokens/s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Generation"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix:tokens/s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Changes"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 360
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "row",
+      "title": "Latest test of every model of $provider",
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "$prompt, $length tokens",
+      "description": "Only tests with the prompt and the output length chosen above, whenever they were. Each column has a scale of its own. Tests that failed or were skipped are left out, so an earlier one stands for them.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_MODELKNOTS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_MODELKNOTS}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT CASE preset WHEN 'default' THEN model ELSE model || ', ' || preset END AS \"Model\",\n  concat_ws(', ',\n    CASE WHEN outcome != 'tested' THEN outcome END,\n    CASE WHEN samples = first_answer AND samples != 'valid' THEN samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND samples != 'valid' THEN 'samples ' || samples END,\n    CASE WHEN samples IS DISTINCT FROM first_answer AND first_answer != 'valid' THEN 'first answer ' || first_answer END,\n    CASE WHEN end_to_end_is_incomplete = 1 THEN 'incomplete' WHEN copy = 'for this test' THEN 'with a copy' END\n  ) AS \"Marks\",\n  generation_tokens_per_s AS \"Generation\", prompt_tokens_per_s AS \"Prompt\",\n  time_to_first_token_s AS \"First token\", end_to_end_s AS \"End to end\",\n  started AS \"Tested\", concat_ws(' ', engine, engine_version) AS \"Engine\"\nFROM (\n  SELECT DISTINCT ON (model, preset) * FROM (\n    SELECT DISTINCT ON (series) * FROM modelknots.figures\n    WHERE provider = '$provider' AND CAST(output_tokens AS text) = '$length' AND outcome = 'tested'\n      AND prompt_fingerprint = (SELECT prompt_fingerprint FROM modelknots.figures WHERE series = '$series' LIMIT 1)\n    ORDER BY series, started DESC, test_id DESC\n  ) AS latest_of_series\n  ORDER BY model, preset, started DESC, test_id DESC\n) AS latest\nORDER BY generation_tokens_per_s DESC NULLS LAST, model, preset"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 220
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Generation"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix:tokens/s"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "fieldMinMax",
+                "value": true
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Prompt"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix:tokens/s"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "fieldMinMax",
+                "value": true
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "First token"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix:s"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "fieldMinMax",
+                "value": true
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "End to end"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix:s"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "fieldMinMax",
+                "value": true
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tested"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:YYYY-MM-DD HH:mm"
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Engine"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Marks"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    }
+  ]
+}

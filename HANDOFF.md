@@ -476,6 +476,14 @@ The figures of each test for charts, since issue 25 (layout 11, in the file too)
 - For 1,000 tests it takes 18 statements and less than half a second with a server on the same computer. A results file cannot be written to meanwhile: 0.3 s for 1,000 tests and 2.4 s for 5,000. Others wait for up to 5 s.
 - **Never drop the table in a later change,** because the rights of the login for charts go with it. How to add a column is in `tables.py`.
 
+The dashboard for Grafana, since issue 26 (`grafana/modelknots.json`). The README says [how to set it up](README.md#the-dashboard-for-grafana):
+
+- It is one file, written to be imported: the data source is chosen there, and its fixed UID `modelknots` lets a later version take the place of an earlier one. After a change in Grafana's editor, export it "for sharing externally" and check that the file still has no name of your own.
+- `tests/test_grafana.py` asks a real PostgreSQL every query in it, as the login for charts. So a change of the table `figures` that breaks the dashboard is noticed. It cannot see what Grafana makes of the answers, so look at it after a change.
+- **Colour says whether a test is valid, and a bigger point that the time holds a copy.** A fourth colour could not be told apart from these by everyone.
+- The comparison takes only tests with the text of the prompt that the chosen series has, and one per model and preset.
+- Tried with Grafana 11.5.2 and PostgreSQL 18 in containers, with made-up results over eight weeks: two engine versions, a new revision, an edited setting, and tests that failed, were skipped, unverified, copied or incomplete.
+
 **Done when** a change between two oMLX versions is visible in a chart.
 
 ### Step 4: a service on Docker Swarm, with jobs
