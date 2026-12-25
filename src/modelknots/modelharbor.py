@@ -157,9 +157,11 @@ class Library:
     listed: Mapping[str, str]
     """What the engine calls each model that it does list, by the alias."""
 
-    def has(self, alias: str) -> bool:
-        reasons = dict(self.others)
-        return alias in (*(model.alias for model in self.copyable), *reasons, *self.unsuited)
+    @property
+    def aliases(self) -> list[str]:
+        """Of all its models, also of those that the engine does list."""
+        copyable = [model.alias for model in self.copyable]
+        return [*self.listed, *copyable, *dict(self.others), *self.unsuited]
 
     def for_test(self, alias: str) -> "Loan":
         """Raises a problem when it cannot be copied for a test."""
@@ -243,6 +245,8 @@ class Standing:
     """Whether that is a verified one of the revision asked about."""
     progress: object
     """Another one as soon as something got further. None when nothing is going on."""
+    is_moving: bool
+    """Whether files of either are being copied to the tier or removed from it right now."""
     share: float | None
     """How much of it is transferred, from 0 to 1."""
     held_up: str | None
@@ -700,6 +704,7 @@ def _standing(artifact: int, tier: str, goal: Goal, jobs: _Jobs, answer: Any) ->
         has_copy=any(state != "missing" for state in states),
         is_verified=states[0] == "verified",
         progress=progress,
+        is_moving=any(job["state"] in MOVING for job in mine),
         share=share,
         held_up=held_up and held_up.removeprefix("waiting: "),
         failed=failed,
@@ -708,6 +713,8 @@ def _standing(artifact: int, tier: str, goal: Goal, jobs: _Jobs, answer: Any) ->
 
 OPEN = ("proposed", "queued", "running", "cancelling")
 """The states of a job that is not over."""
+MOVING = ("running", "cancelling")
+"""The states of one that an agent is at work on."""
 
 
 def _current(entry: Any, answer: Any) -> Any:

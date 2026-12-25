@@ -101,6 +101,56 @@ def copy_for_test(loan: Loan) -> list[str]:
     ]
 
 
+def copies_for_tests(loans: Sequence[Loan]) -> list[str]:
+    """The same for all models that a run has copied, one for each copy."""
+    models = {loan.model.alias: loan for loan in loans}
+    if len(loans) == 1:
+        return copy_for_test(loans[0])
+    tier, room = loans[0].tier, loans[0].room
+    has_room = "Nobody can tell whether they fit" if room is None else f"It has room for {gb(room)}"
+    rows = [
+        (
+            alias,
+            size(loan.model.bytes),
+            f"from {loan.model.source}",
+            f"assigned to {loan.tier_before}",
+            "nobody can tell whether it fits"
+            if room is not None and loan.model.fits is None
+            else "",
+        )
+        for alias, loan in models.items()
+    ]
+    twice = [
+        f"{alias} is copied {_times(count)}, because the copy of another model comes in between. "
+        "Name its tests one after the other to have it copied once"
+        for alias, count in Counter(loan.model.alias for loan in loans).items()
+        if count > 1
+    ]
+    return [
+        f"{len(models)} models to {tier}, one at a time. {has_room}",
+        *(f"  {line}" for line in _table(rows)),
+        f"For the time of its tests, each is assigned to {tier} in ModelHarbor. Afterwards it gets "
+        f"its own tier back, and ModelHarbor takes it off {tier} before the next one is copied",
+        *twice,
+    ]
+
+
+def _times(count: int) -> str:
+    return "twice" if count == 2 else f"{count} times"
+
+
+def _table(rows: Sequence[Sequence[str]]) -> list[str]:
+    """In columns. The second one holds numbers."""
+    widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
+    return [
+        "  ".join(
+            f"{text:{'>' if at == 1 else ''}{width}}"
+            for at, (text, width) in enumerate(zip(row, widths, strict=True))
+        ).rstrip()
+        for row in rows
+    ]
+
+
 def copying(model: Copyable) -> str:
     """What there is to know before ModelHarbor copies it."""
     parts = []

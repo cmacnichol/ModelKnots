@@ -297,7 +297,7 @@ ModelHarbor alone copies and removes files, applies its own guards and may refus
 - A one-time move alone is not enough: ModelHarbor refuses it for every assigned model, and most models are assigned.
 - Both ways were tried on 2026-12-25 with ModelHarbor's own code and made-up models in a temporary folder. Afterwards each model had exactly the copies it had before, also one that was only in the archive. Not tried with a real model, nor from the archive to the inference host.
 - A draft model comes along. With an assignment it also leaves again. **After a one-time move it stays on the SSD**, and ModelHarbor refuses to move it alone.
-- An assignment never takes other models off the SSD to make room. A one-time move does so only while ModelHarbor's `pressure` rule is automatic. Without room the copy is blocked with a reason, so skip the model.
+- **An assignment can take other models off the SSD to make room**, as a one-time move can: those without an assigned tier, while ModelHarbor's `pressure` rule is automatic and its time window is open. Otherwise the copy is blocked with a reason. So ModelKnots never asks for a model that does not fit.
 - An assignment lasts. When ModelKnots is stopped in between, the model stays assigned to the SSD. So store the tier it had before asking, and assign it back only while it is still assigned to the serving tier, because the user may have changed it meanwhile.
 - Assigning a retired model back through the API clears ModelHarbor's note that the user retired it (`retired_by_user`). That note only allows a front door to unload the model.
 - A function in ModelHarbor that removes a copy from one tier would not help: its rules would copy an assigned model back to the serving tier, and take one assigned elsewhere off it anyway. What could help later is a temporary copy that ends by itself and leaves the assignment alone.
@@ -336,6 +336,18 @@ How a copy for a test works, since issue 16:
 - The tier is given back before anything is unloaded. After that ModelHarbor does the rest by itself, even when ModelKnots is gone.
 - A second Ctrl+C does not keep the tier from being given back, a third one does. The run then says so.
 - Only requests that change something carry the admin token. ModelKnots sends two kinds: `POST /api/moves` and the cancelling of its own request.
+
+How several copies in one run work, since issue 17:
+
+- **The order the user named decides.** A model to be copied is taken off again, or given up on, before the next one is asked for. So the room is needed for one at a time, and it is looked up again for each when its turn comes.
+- Tests of one model share a copy unless another model is copied in between. Models that are on the SSD anyway do not count as in between. Otherwise the model is copied twice, and the question before the run says so and how to avoid it. The row in the table `copy` belongs to the first test that needed the copy. The others have the origin `copied` and no row.
+- A model that cannot be copied is skipped with the reason that the question gave, even when it could be copied by the time its turn comes. When that holds for every test, the command ends with the reasons instead of asking. A name nobody knows is an error, whatever else was named.
+- When a copy did not work after ModelHarbor was asked, it is given back at once, and later tests that would have shared it are skipped with the same reason. When it was not even asked, the next one tries again.
+- Before a later test uses the copy, ModelKnots checks that it is still there, assigned to the serving tier and current.
+- **A removal that ModelKnots gave up on can still begin later.** So before each load and sample it asks whether ModelHarbor is at work on such a model, and waits as long as that gets on. A sample during which it was is invalid and repeated. When the user approves the way back only later, that is noticed the same way.
+- Such a removal can also hold up the next copy, because ModelHarbor begins no copy to a tier while it has a removal from there to do. After 5 minutes the next model is skipped with that reason.
+- The `note` of a request names the model besides the time, because two requests can come within one second.
+- When giving the tier back was given up, it is not tried again in the same run. The note at the end says what to do.
 
 How the list of models to copy works, since issue 15:
 
@@ -560,7 +572,9 @@ Reads need no admin token, though a proxy in front may ask for a login. Requests
 - Jobs are made by the worker's next pass, so right after an assignment there is none. While ModelHarbor's built-in local agent transfers something, there is no pass at all.
 - Why a queued job is held back is in its `detail`, beginning with "waiting: ". `waits_for` only says that no agent can run it.
 - An assignment on ModelHarbor's Library page leaves a request that waits for approval as it is.
-- A copy that is running goes on when the model is assigned back. ModelHarbor removes it afterwards.
+- A copy that is running goes on when the model is assigned back. ModelHarbor removes it afterwards. One that is only queued is not begun any more.
+- **A queued copy waits while any removal from the same tier is open**, also one that no agent can carry out, and whether or not it needs the room ("making room on ssd").
+- A running job whose agent stops reporting becomes `failed`, so it does not stay `running` for good.
 - A model is not taken off the SSD while an engine has it loaded. ModelHarbor learns that it is unloaded with the agent's next report, up to 15 seconds later.
 - When a newer revision comes in, it takes over the assigned tier, and the older one counts as superseded.
 - One-time moves work only for artifacts whose storage is automatic. Others are refused with the reason. The rules are in [Move requests](https://github.com/cmacnichol/ModelHarbor/blob/main/docs/tiering.md#move-requests).

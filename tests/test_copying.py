@@ -881,16 +881,6 @@ def test_a_name_that_nobody_knows(copy, harbor):
     )
 
 
-def test_a_model_to_be_copied_is_named_alone(copy, harbor):
-    result = copy(models=("glm-5", QWEN))
-
-    assert result.err == (
-        "error: name glm-5 alone, because it has to be copied to the SSD first, and a run cannot "
-        "do that beside other models yet\n"
-    )
-    assert copy(models=("glm-5", "glm-5")).code == 0
-
-
 def test_without_an_answer_from_modelharbor_it_says_so(copy, harbor):
     harbor.answers = (503, b"", {})
 

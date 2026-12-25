@@ -1,6 +1,6 @@
 """Which models a run tests, and with which presets."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from modelknots.problems import Problem
@@ -38,24 +38,31 @@ def choose(snapshot: Snapshot, names: Sequence[str], provider: str) -> tuple[Cho
 
 def is_listed(snapshot: Snapshot, name: str) -> bool:
     """Whether it names a model that the provider has."""
-    return _model(snapshot, name) is not None
+    return find(name, _ids(snapshot)) is not None
 
 
-def _named(snapshot: Snapshot, name: str, provider: str) -> Choice:
-    if model := _model(snapshot, name):
-        return _checked(model, name.removeprefix(model.id).removeprefix(":") or DEFAULT)
-    raise Problem(f"{provider} has no model {name}. `modelknots models {provider}` lists them")
-
-
-def _model(snapshot: Snapshot, name: str) -> Model | None:
-    """A model's name, or that with a colon and a preset. Both parts may hold colons themselves."""
-    for model in sorted(snapshot.models, key=lambda model: len(model.id), reverse=True):
-        if name == model.id or name.startswith(f"{model.id}:"):
-            return model
+def find(name: str, models: Iterable[str]) -> Choice | None:
+    """Which of these it names. It is a model's name, or that with a colon and a preset. Both parts
+    may hold colons themselves."""
+    for model in sorted(models, key=len, reverse=True):
+        if name == model or name.startswith(f"{model}:"):
+            return Choice(model, name.removeprefix(model).removeprefix(":") or DEFAULT)
     return None
 
 
-def _checked(model: Model, preset: str) -> Choice:
+def _ids(snapshot: Snapshot) -> dict[str, Model]:
+    return {model.id: model for model in snapshot.models}
+
+
+def _named(snapshot: Snapshot, name: str, provider: str) -> Choice:
+    models = _ids(snapshot)
+    if choice := find(name, models):
+        return check(models[choice.model], choice.preset)
+    raise Problem(f"{provider} has no model {name}. `modelknots models {provider}` lists them")
+
+
+def check(model: Model, preset: str) -> Choice:
+    """Raises a problem when it cannot be tested with this preset."""
     if not model.can_chat:
         raise Problem(f"{model.id} cannot be tested: {model.skip_reason}")
     if preset not in model.presets:

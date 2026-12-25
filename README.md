@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, a model that is not on the SSD can be copied there for its test, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. It works through oMLX and through the `llama-server` of llama.cpp. It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor, and with one model file under several names on a real `llama-server` (b10099). Everything else, such as the presets of oMLX, the memory a model uses and copying a model for its test, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, models that are not on the SSD can be copied there for their tests, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. It works through oMLX and through the `llama-server` of llama.cpp. It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor, and with one model file under several names on a real `llama-server` (b10099). Everything else, such as the presets of oMLX, the memory a model uses and copying a model for its test, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -136,7 +136,7 @@ ModelHarbor also has
   12 more               not known to work with omlx
 ```
 
-These are ModelHarbor's names (aliases), with the size and the tier a copy would come from. The room is what ModelHarbor would still use: up to the high-water mark of the tier's budget, and no more than the disk has free. A draft model that is copied along needs room too. [A run can have one of them copied](#a-model-that-is-not-on-the-ssd).
+These are ModelHarbor's names (aliases), with the size and the tier a copy would come from. The room is what ModelHarbor would still use: up to the high-water mark of the tier's budget, and no more than the disk has free. A draft model that is copied along needs room too. [A run can have them copied](#a-model-that-is-not-on-the-ssd), one at a time.
 
 "ModelHarbor also has" names the models that could not be copied or tested, with the reason. When an older revision of a model is on the SSD, a copy would replace it for good, so such a model is one of them. Whether a model works with the engine is what ModelHarbor says about it.
 
@@ -305,21 +305,46 @@ Copies    glm-5-4bit, 132.0 GB, from nas to ssd, which has room for 250.0 GB
 1. Everything is unloaded, so that the copy slows down no test and oMLX can look for the new model.
 2. ModelKnots stores the tier the model had, then asks ModelHarbor to assign it to the serving tier.
 3. The test begins once the copy is verified and the engine lists the model. Its origin is `copied`.
-4. The model gets its old tier back, also when the test failed or was skipped, or when you press Ctrl+C. The run ends when the copy is off the SSD.
+4. The model gets its old tier back, also when the test failed or was skipped, or when you press Ctrl+C. The run goes on or ends when the copy is off the SSD.
 
 | | |
 |---|---|
 | The copy takes long | ModelKnots waits as long as it makes progress |
 | ModelHarbor holds it back, wants your approval or has no agent for it | ModelKnots waits up to 5 minutes, then withdraws the request and skips the test with ModelHarbor's reason |
+| The engine does not list the model within 5 minutes after its copy | The model is taken off again and the test skipped |
 | A copy fails | The test is skipped with ModelHarbor's reason. ModelHarbor does not try such a copy again until you have it retry the job, so do that before you test the model again |
 | You assign the model to another tier during the run | Your choice stays |
 | The model was on the SSD already, or got there before you agreed to the run | It stays there |
 | ModelHarbor wants its admin token | Put it in an environment variable and name that as `key_env`, see [Setting up](#setting-up). The token goes only with the requests that change something |
+| ModelHarbor does not take the model off again within 5 minutes without progress | The run goes on with less room on the SSD |
 | Something is not as before at the end | The run ends with a `note:` that says what, and what to do |
+
+**Name as many models as you like**, on the SSD or not, each also with a preset as in `glm-5-4bit:fast`. They are tested in that order, and those that have to be copied are on the SSD one at a time:
+
+```text
+Tests     5, in this order
+  1  glm-5-4bit, default preset
+  2  glm-5-4bit, fast preset
+  3  Qwen3-30B-4bit, default preset
+  4  kimi-k3-4bit, default preset
+  5  some-huge-model-8bit, default preset, skipped
+Copies    2 models to ssd, one at a time. It has room for 250.0 GB
+            glm-5-4bit    132.0 GB  from nas      assigned to nas
+            kimi-k3-4bit   98.0 GB  from archive  assigned to archive
+          For the time of its tests, each is assigned to ssd in ModelHarbor. Afterwards it gets its own tier back, and ModelHarbor takes it off ssd before the next one is copied
+Skips     ModelHarbor cannot copy some-huge-model-8bit for a test: it has 310.0 GB, and ssd has room for 250.0 GB
+```
+
+- **Room is needed for the largest of them, not for all together.** A model that does not fit is skipped, and nothing is removed from the SSD for it. ModelKnots looks again when its turn comes.
+- **Name the presets of a model one after the other.** They then need one copy. It also stays while a model that is on the SSD anyway is tested in between. When another model has to be copied in between, the first one is taken off for it and copied again later, and the question before the run says so.
+- Whether a preset exists shows only after the copy. If it does not, that test is skipped.
+- When a copy did not work, the other presets of that model are skipped too, without another try.
+- When you press Ctrl+C, the model in progress gets its tier back, and those after it are never copied.
+- ModelHarbor may get to a removal only after ModelKnots gave up waiting for it. ModelKnots then waits for it before the next load, and repeats a sample that it disturbed.
 
 **If ModelKnots is killed or the computer goes off during the run, the model stays assigned to the SSD.** Assign it to its old tier in ModelHarbor then. The table `copy` in the results file has the tier in `tier_before`. Cleaning up after that is [issue 18](https://github.com/cmacnichol/ModelKnots/issues/18).
 
-For now, such a model is tested alone and with its default preset. It needs an assigned tier in ModelHarbor, and nothing that is copied along, such as a draft model. A model that ModelHarbor counts as in use even when it is not loaded, such as one that a workload of Berth names, is refused, because its copy would stay on the SSD. The other cases are [planned](HANDOFF.md#step-2-choosing-models-through-modelharbor).
+For now, such a model needs an assigned tier in ModelHarbor, and nothing that is copied along, such as a draft model. A model that ModelHarbor counts as in use even when it is not loaded, such as one that a workload of Berth names, is refused, because its copy would stay on the SSD. The other cases are [planned](HANDOFF.md#step-2-choosing-models-through-modelharbor).
 
 ### The artifact
 

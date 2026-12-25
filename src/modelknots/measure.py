@@ -7,7 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 
 from modelknots.berth import HostCheck, Moment
-from modelknots.choosing import Choice
+from modelknots.choosing import Choice, check
 from modelknots.configuration import Configuration
 from modelknots.copying import CopyForTest, minutes
 from modelknots.judging import (
@@ -70,7 +70,13 @@ class Plan:
     is_fixed: bool
     """Whether the provider serves one model from its start to its end. Then no load is measured."""
     copies: Mapping[Choice, CopyForTest]
-    """For what is not on the SSD. Its choice has the alias until the engine lists the model."""
+    """For what is not on the SSD. Its choice has the alias until the engine lists the model. The
+    tests of one model can share a copy."""
+    refused: Mapping[Choice, str]
+    """Those that are skipped, because their model cannot be copied, with the reason."""
+
+    def each_copy(self) -> list[CopyForTest]:
+        return list(dict.fromkeys(self.copies.values()))
 
 
 class _Skipped(Exception):
@@ -92,23 +98,35 @@ def carry_out(
         return results.start_test(run_id, choice, was_loaded=choice.model in plan.loaded)
 
     try:
-        for number, choice in enumerate(plan.choices, 1):
-            say(f"\nTest {number} of {len(plan.choices)}: {choice}")
-            test_id = start_test(choice)
-            stored = number
-            _test(provider, results, test_id, plan, choice, say)
+        try:
+            for number, choice in enumerate(plan.choices, 1):
+                say(f"\nTest {number} of {len(plan.choices)}: {choice}")
+                test_id = start_test(choice)
+                stored = number
+                _test(provider, results, test_id, plan, choice, say)
+                later = [plan.copies.get(each) for each in plan.choices[number:]]
+                copy = plan.copies.get(choice)
+                if copy and copy.is_held and (copy.trouble or copy not in later):
+                    _give_back(provider, copy, say)
+        finally:
+            # One that was to stay for a later test, or whose test was cut off.
+            for copy in plan.each_copy():
+                if copy.is_held:
+                    _give_back(provider, copy, say)
     except KeyboardInterrupt:
         reason = "the run was interrupted before this test"
         for choice in plan.choices[stored:]:
             results.end_test(start_test(choice), skip_reason=reason)
     finally:
         try:
-            for copy in plan.copies.values():
+            for copy in plan.each_copy():
                 # Again, when someone was so impatient as to interrupt that too.
                 copy.put_back()
         finally:
             left_loaded = None if plan.is_fixed else _leave_empty(provider, say)
     results.end_run(run_id)
+    for copy in plan.each_copy():
+        copy.look_again()
     return left_loaded
 
 
@@ -117,10 +135,11 @@ def _test(
 ) -> None:
     error: str | None = "ModelKnots stopped unexpectedly"
     skip_reason = None
-    copy = plan.copies.get(choice)
     test = _TestInProgress(provider, results, test_id, plan, choice, say)
     try:
-        if copy:
+        if reason := plan.refused.get(choice):
+            raise _Skipped(reason)
+        if copy := plan.copies.get(choice):
             test = replace(test, choice=test.get_copied(copy))
         test.carry_out()
         error = None
@@ -134,11 +153,7 @@ def _test(
         error = "interrupted"
         raise
     finally:
-        try:
-            results.end_test(test_id, error=error, skip_reason=skip_reason)
-        finally:
-            if copy and copy.is_asked_for:
-                _give_back(provider, copy, say)
+        results.end_test(test_id, error=error, skip_reason=skip_reason)
 
 
 def _give_back(provider: Provider, copy: CopyForTest, say: Say) -> None:
@@ -163,7 +178,7 @@ class _TestInProgress:
         """Returns what to test, by the name the engine has for it."""
         self._begin()
         try:
-            copy.make(self.test_id)
+            copy.provide(self.test_id)
         except Problem as problem:
             raise _Skipped(str(problem)) from None
         began = time.monotonic()
@@ -175,14 +190,16 @@ class _TestInProgress:
                 if model.id in names:
                     self.say(f"The engine lists it as {model.id}")
                     self.results.set_model(self.test_id, model.id)
-                    if not model.can_chat:
-                        raise _Skipped(f"{model.id} cannot be tested: {model.skip_reason}")
-                    return replace(self.choice, model=model.id)
+                    try:
+                        return check(model, self.choice.preset)
+                    except Problem as problem:
+                        raise _Skipped(str(problem)) from None
             if time.monotonic() - began >= REFRESH_S:
-                raise _Skipped(
+                copy.trouble = (
                     f"the engine did not list {copy.alias} {minutes(REFRESH_S)} after it was "
                     "copied"
                 )
+                raise _Skipped(copy.trouble)
             time.sleep(ASK_MODELHARBOR_S)
 
     def carry_out(self) -> None:
@@ -252,6 +269,7 @@ class _TestInProgress:
         snapshot = self._wait_for_others(only_when_idle=only_when_idle)
         if not self.plan.refresh_is_pending:
             return snapshot
+        self._wait_for_transfers()
         began = time.monotonic()
         is_waiting = False
         while self.plan.refresh_is_pending():
@@ -269,6 +287,14 @@ class _TestInProgress:
             self._wait_for_others(only_when_idle=only_when_idle)
         # Someone may have loaded a model while ModelHarbor was asked.
         return self._wait_for_others(only_when_idle=only_when_idle)
+
+    def _wait_for_transfers(self) -> None:
+        """Until ModelHarbor is at work on nothing that this run had asked for and given up on."""
+        for copy in self.plan.each_copy():
+            try:
+                copy.wait_while_it_moves()
+            except Problem as problem:
+                raise _WaitedTooLong(str(problem)) from None
 
     def _read_configuration_again(self, before: Configuration) -> None:
         verdict = SETTINGS_UNKNOWN
@@ -334,6 +360,9 @@ class _TestInProgress:
         should have finished by now."""
         row = self.results.add_sample(self.test_id, sample)
         others = _what_others_did(self.provider, self.choice.model, sample.answer, loads)
+        if moving := [copy.alias for copy in self.plan.each_copy() if copy.has_moved()]:
+            reason = f"ModelHarbor was copying or removing {', '.join(moving)} at the same time"
+            others = Verdict(State.INVALID, reason)
         is_first = sample.is_first_answer and not self.plan.is_fixed
         verdict = judge(sample.answer, self.plan.output_tokens, others, is_first=is_first)
         self.results.set_verdict(row, verdict)
@@ -344,6 +373,7 @@ class _TestInProgress:
     def _wait_until_ready(self) -> Snapshot:
         """Until the model is in memory with nothing else beside it or in use."""
         model = self.choice.model
+        self._wait_for_transfers()
         snapshot = self._wait_for_others(keep=model)
         if model in snapshot.ready():
             return snapshot

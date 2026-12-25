@@ -40,6 +40,8 @@ class Artifact:
     superseded_by: str | None = None
     used_by: tuple[str, str] | None = None
     """What keeps it in use, as its kind and name, such as a workload of a front door."""
+    presets: tuple[str, ...] = ()
+    """The profiles that an oMLX has for it, all of them exposed as models."""
 
     @property
     def name(self) -> str:
@@ -204,9 +206,12 @@ class FakeModelHarbor:
     steps: int = 3
     """How many passes a transfer takes. It makes one whenever someone asks for its jobs."""
     blocks: dict[str, str] = field(default_factory=dict)
-    """Why it does not begin to `copy` or `remove`."""
+    """Why it does not begin to `copy` or `remove`, or to `remove glm-5` for one model only."""
     fails: dict[str, str] = field(default_factory=dict)
-    """Why the job to `copy` or `remove` fails."""
+    """Why the job for that fails."""
+    makes_room: bool = False
+    """The user has set its `pressure` rule to automatic. Then a copy that does not fit pushes
+    models without an assigned tier off the serving tier, also when it comes from an assignment."""
     no_agent: str | None = None
     holds: str | None = None
     """Why it does not hand out a job that it has queued."""
@@ -363,8 +368,23 @@ class FakeModelHarbor:
         artifact.superseded, artifact.superseded_by = True, newer.label
         return newer
 
+    def _lacks_room(self, artifact: Artifact) -> bool:
+        """For a copy to the serving tier. What is still being removed takes up its space."""
+        if self.budget is None or self.serving in artifact.copies:
+            return False
+        used = self._space(self.serving)["used_bytes"]
+        return used + (artifact.bytes or 0) > int(self.budget * self.high_water)
+
     def _wanted(self) -> Iterator[tuple[str, Artifact]]:
+        lacking = [
+            each for each in self.artifacts
+            if each.assigned == self.serving and not each.superseded and self._lacks_room(each)
+        ]
         for artifact in self.artifacts:
+            if lacking and self.makes_room and artifact.assigned is None:
+                if self.serving in artifact.copies:
+                    yield "remove", artifact
+                continue
             on_serving = artifact.copies.get(self.serving)
             if artifact.superseded or artifact.assigned is None:
                 continue
@@ -375,8 +395,14 @@ class FakeModelHarbor:
                 yield "remove", artifact
 
     def _blocked(self, op: str, artifact: Artifact) -> str | None:
-        if reason := self.blocks.get(op):
+        if reason := self.blocks.get(f"{op} {artifact.alias}") or self.blocks.get(op):
             return reason
+        if op == "copy" and self._lacks_room(artifact):
+            return (
+                f"not enough room on {self.serving} below the high-water mark; a promotion removes "
+                "other models to make room only while the pressure rule is automatic and its time "
+                "window is open"
+            )
         models = self.omlx.models if self.omlx and op == "remove" else []
         is_loaded = any(model.id == artifact.name and model.loaded for model in models)
         return "in use: loaded in omlx" if is_loaded else None
@@ -405,8 +431,8 @@ class FakeModelHarbor:
             if job.state == "queued" and (job.op, job.artifact) not in wanted:
                 job.state, job.detail = "cancelled", "no longer needed, or blocked by a guard"
             elif job.state == "queued":
-                job.waits_for, job.detail = self.no_agent, self.holds
-                if not (self.no_agent or self.holds or self.others_first):
+                job.waits_for, job.detail = self.no_agent, self.holds or self._makes_room_for(job)
+                if not (job.waits_for or job.detail or self.others_first):
                     self._begin(job)
             elif job.state == "running" and not self.stuck:
                 self._go_on(job)
@@ -418,6 +444,16 @@ class FakeModelHarbor:
             if not (is_running or last in (["queued"], ["failed"]) or self._blocked(op, artifact)):
                 self.jobs.append(Job(len(self.jobs) + 1, op, artifact, self.serving))
 
+    def _makes_room_for(self, job: Job) -> str | None:
+        """A copy waits for every removal on its tier, whether or not it needs that room."""
+        is_removing = any(
+            other.op == "remove" and other.artifact is not job.artifact
+            and other.state in ("queued", "running")
+            for other in self.jobs
+        )
+        waits = job.op == "copy" and is_removing
+        return f"waiting: making room on {job.tier}" if waits else None
+
     def _begin(self, job: Job) -> None:
         job.state, job.detail = "running", None
         self.log.append(f"begin to {job.op} {job.artifact.alias}")
@@ -426,8 +462,8 @@ class FakeModelHarbor:
 
     def _go_on(self, job: Job) -> None:
         job.done += 1
-        if job.op in self.fails:
-            job.state, job.detail = "failed", self.fails[job.op]
+        if reason := self.fails.get(f"{job.op} {job.artifact.alias}") or self.fails.get(job.op):
+            job.state, job.detail = "failed", reason
             if job.op == "copy":
                 del job.artifact.copies[job.tier]
         elif job.done >= self.steps:
@@ -453,7 +489,8 @@ class FakeModelHarbor:
         for artifact in self.artifacts:
             is_there = artifact.copies.get(self.serving) == "verified"
             if is_there and artifact.name not in listed and self.lists_new:
-                omlx.models.append(OmlxModel(artifact.name))
+                presets = dict.fromkeys(artifact.presets, True)
+                omlx.models.append(OmlxModel(artifact.name, profiles=presets))
                 engine.models.append((artifact.name, artifact.id))
             if not is_there and (artifact.name, artifact.id) in engine.models:
                 omlx.models = [model for model in omlx.models if model.id != artifact.name]

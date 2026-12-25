@@ -4,9 +4,9 @@ import argparse
 import io
 import sqlite3
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from modelknots import (
@@ -22,12 +22,12 @@ from modelknots import (
     wording,
 )
 from modelknots.berth import Berth, HostCheck
-from modelknots.choosing import Choice, choose, is_listed
+from modelknots.choosing import Choice, choose, find, is_listed
 from modelknots.comparing import Entry, is_same_request
 from modelknots.config import ProviderConfig
 from modelknots.modelharbor import Artifact, Catalog, Library, Loan, ModelHarbor
 from modelknots.problems import Problem
-from modelknots.providers.base import DEFAULT, Active, Snapshot, engine_name
+from modelknots.providers.base import Active, Snapshot, engine_name
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -201,13 +201,12 @@ def _run(arguments: argparse.Namespace) -> int:
     provider = providers.connect(setup)
     snapshot = providers.mark_skipped(provider.look(), setup)
     harbor = ModelHarbor(settings.modelharbor, setup)
-    names, loan = arguments.model, None
     if settings.modelharbor and not snapshot.is_fixed:
-        names, loan = _look_up(harbor, snapshot, names, setup)
-    if loan:
-        choices: tuple[Choice, ...] = (Choice(loan.model.alias, DEFAULT),)
+        chosen = _look_up(harbor, snapshot, arguments.model, setup)
     else:
-        choices = choose(snapshot, names, setup.name)
+        chosen = _Chosen(choose(snapshot, arguments.model, setup.name))
+    choices = chosen.choices
+    shared = copying.shared_by(choices, chosen.loans)
     if busy := snapshot.busy():
         is_unclear = any(use.running is None for use in snapshot.active)
         doubt = ", or nobody can tell" if is_unclear else ""
@@ -227,11 +226,14 @@ def _run(arguments: argparse.Namespace) -> int:
         print(line)
     print(f"Tests     {len(choices)}, in this order")
     for number, choice in enumerate(choices, 1):
-        print(f"  {number:{width}}  {choice}")
-    if loan:
-        print(wording.headed("Copies", wording.copy_for_test(loan)))
+        print(f"  {number:{width}}  {choice}{', skipped' if choice in chosen.refused else ''}")
+    if shared:
+        copied = [chosen.loans[tests[0]] for tests in shared]
+        print(wording.headed("Copies", wording.copies_for_tests(copied)))
+    if chosen.refused:
+        print(wording.headed("Skips", list(dict.fromkeys(chosen.refused.values()))))
     if settings.modelharbor:
-        _say_which_are_known(began, choices, loan)
+        _say_which_are_known(began, chosen)
     if snapshot.is_fixed:
         unloads = f"nothing, because {setup.name} serves only this model"
         meaning = "The model stays loaded, so its load and the end-to-end time are not measured."
@@ -258,9 +260,10 @@ def _run(arguments: argparse.Namespace) -> int:
         run_id = store.start_run(
             setup, snapshot, text, arguments.output_tokens, arguments.note or None
         )
-        copies = {}
-        if loan:
-            copies[choices[0]] = copying.CopyForTest(harbor, store, loan, _say)
+        copies: dict[Choice, copying.CopyForTest] = {}
+        for tests in shared:
+            copy = copying.CopyForTest(harbor, store, chosen.loans[tests[0]], _say)
+            copies |= dict.fromkeys(tests, copy)
         plan = measure.Plan(
             choices,
             text,
@@ -273,6 +276,7 @@ def _run(arguments: argparse.Namespace) -> int:
             refresh_is_pending=harbor.refresh_is_pending if settings.modelharbor else None,
             is_fixed=snapshot.is_fixed,
             copies=copies,
+            refused=chosen.refused,
         )
         left = []
         try:
@@ -281,19 +285,28 @@ def _run(arguments: argparse.Namespace) -> int:
             print(f"\n{report.show(run)}")
         finally:
             # Also when it was interrupted to the last.
-            for what in filter(None, [*left, *(copy.left for copy in copies.values())]):
+            for what in filter(None, [*left, *(copy.left for copy in plan.each_copy())]):
                 print(f"\nnote: {what}")
     return 0 if all(test.outcome == results.TESTED for test in run.tests) else 1
 
 
+@dataclass(frozen=True)
+class _Chosen:
+    choices: tuple[Choice, ...]
+    """In the order the user named them."""
+    loans: Mapping[Choice, Loan] = field(default_factory=dict)
+    """For those whose model ModelHarbor has to copy to the SSD first. They have its alias."""
+    refused: Mapping[Choice, str] = field(default_factory=dict)
+    """Why the model of the others that are not on the SSD cannot be copied."""
+
+
 def _look_up(
     harbor: ModelHarbor, snapshot: Snapshot, names: Sequence[str], setup: ProviderConfig
-) -> tuple[Sequence[str], Loan | None]:
-    """The provider's names for what the user named, and the model that ModelHarbor has to copy to
-    the SSD first, if there is one."""
+) -> _Chosen:
+    """What to test. A name that the engine does not list is looked up in ModelHarbor."""
     missing = [name for name in names if not is_listed(snapshot, name)]
     if not missing:
-        return names, None
+        return _Chosen(choose(snapshot, names, setup.name))
     try:
         library = harbor.library()
     except Problem as problem:
@@ -301,25 +314,30 @@ def _look_up(
             f"{setup.name} has no model {missing[0]}, and ModelHarbor cannot tell whether it could "
             f"copy it: {problem}"
         ) from None
-    known = {alias: library.listed[alias] for alias in missing if alias in library.listed}
-    names = [known.get(name, name) for name in names]
-    missing = [alias for alias in missing if alias not in known]
-    if not missing:
-        return names, None
-    alias = missing[0]
-    if not library.has(alias):
-        raise Problem(
-            f"{setup.name} has no model {alias}, and ModelHarbor has none of that name. "
-            f"`modelknots models {setup.name}` lists both"
-        )
-    if len(set(names)) > 1:
-        raise Problem(
-            f"name {alias} alone, because it has to be copied to the SSD first, and a run cannot "
-            "do that beside other models yet"
-        )
-    loan = library.for_test(alias)
-    harbor.get_ready_to_change()
-    return names, loan
+    choices: list[Choice] = []
+    loans, refused = {}, {}
+    for name in names:
+        if name in missing:
+            choice = find(name, library.aliases)
+            if not choice:
+                raise Problem(
+                    f"{setup.name} has no model {name}, and ModelHarbor has none of that name. "
+                    f"`modelknots models {setup.name}` lists both"
+                )
+            if choice.model not in library.listed:
+                choices.append(choice)
+                try:
+                    loans[choice] = library.for_test(choice.model)
+                except Problem as problem:
+                    refused[choice] = str(problem)
+                continue
+            name = library.listed[choice.model] + name.removeprefix(choice.model)
+        choices += choose(snapshot, [name], setup.name)
+    if len(refused) == len(set(choices)):
+        raise Problem("\n       ".join(dict.fromkeys(refused.values())))
+    if loans:
+        harbor.get_ready_to_change()
+    return _Chosen(tuple(dict.fromkeys(choices)), loans, refused)
 
 
 def _idle_host(berth: Berth) -> HostCheck | None:
@@ -442,15 +460,17 @@ def _list_library(library: Library) -> None:
             print(f"  {name:{width}}  {reason}")
 
 
-def _say_which_are_known(began: Catalog, choices: Sequence[Choice], loan: Loan | None) -> None:
+def _say_which_are_known(began: Catalog, chosen: _Chosen) -> None:
     """While the user can still do something about it."""
 
     def known(choice: Choice) -> Artifact:
+        loan = chosen.loans.get(choice)
         if loan and loan.model.artifact in began.artifacts:
             return began.artifacts[loan.model.artifact]
         return began.artifact(choice.model, began)
 
-    why = {choice.model: known(choice).unknown_because for choice in choices}
+    tested = [choice for choice in chosen.choices if choice not in chosen.refused]
+    why = {choice.model: known(choice).unknown_because for choice in tested}
     gaps = {model: reason for model, reason in why.items() if reason}
     if began.problem:
         print(f"Artifacts unknown: {began.problem}")

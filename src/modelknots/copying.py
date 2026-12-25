@@ -1,12 +1,13 @@
-"""Having ModelHarbor copy a model to its serving tier for one test, and take it off again.
+"""Having ModelHarbor copy a model to its serving tier for its tests, and take it off again.
 
 For that time the model is assigned to the serving tier. ModelHarbor makes and removes the copies by
 itself then, so what matters most is that the model gets back the tier it had."""
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime
 
+from modelknots.choosing import Choice
 from modelknots.http import Refused
 from modelknots.modelharbor import Goal, Loan, ModelHarbor, Request, Standing
 from modelknots.problems import Problem
@@ -21,7 +22,23 @@ FOR_THE_TEST = "ModelKnots: on this tier only for a test"
 BACK = "ModelKnots: the tier it had before the test"
 
 
+def shared_by(choices: Iterable[Choice], copied: Collection[Choice]) -> list[list[Choice]]:
+    """The tests of those to be copied that need one copy together: all of a model's, unless another
+    model is copied in between. That one may need the space."""
+    shared: list[list[Choice]] = []
+    for choice in choices:
+        if choice not in copied:
+            continue
+        if shared and shared[-1][0].model == choice.model:
+            shared[-1].append(choice)
+        else:
+            shared.append([choice])
+    return shared
+
+
 class CopyForTest:
+    """One copy, for one or more tests of the model."""
+
     def __init__(
         self, harbor: ModelHarbor, results: Results, loan: Loan, say: Callable[[str], None]
     ) -> None:
@@ -39,12 +56,14 @@ class CopyForTest:
         """The one to give it its tier back."""
         self._is_put_back = False
         self._has_given_up = False
+        self._has_waited = False
+        """For ModelHarbor to take it off, whether it did or not."""
+        self.is_held = False
+        """Whether ModelHarbor was asked for it, and nobody has begun to undo that."""
+        self.trouble: str | None = None
+        """Why there is nothing to test, once ModelHarbor was asked. No later test tries again."""
         self.left: str | None = None
         """What is not as it was before the test, and why, if anything."""
-
-    @property
-    def is_asked_for(self) -> bool:
-        return self._copy is not None
 
     @property
     def artifact(self) -> int:
@@ -54,12 +73,31 @@ class CopyForTest:
     def alias(self) -> str:
         return self._loan.model.alias
 
-    def make(self, test_id: int) -> None:
-        """Returns once the copy is verified. Raises a problem when there will be none."""
+    def provide(self, test_id: int) -> None:
+        """Has it copied, unless it was for an earlier test. Returns when the copy is there and
+        verified. Raises a problem when there will be none."""
+        if self.trouble:
+            raise Problem(self.trouble)
+        is_first = self._copy is None
+        try:
+            if is_first:
+                self._ask(test_id)
+            # The user may have changed something since an earlier test.
+            self._wait_for_the_copy("while" if is_first else "since")
+        except Problem as problem:
+            if self._copy is not None:
+                self.trouble = str(problem)
+            raise
+        if is_first:
+            self._say(f"Copied {self.alias}")
+
+    def _ask(self, test_id: int) -> None:
         # The user may have taken long to answer. What is on the tier by now has to stay there.
         self._loan = loan = self._harbor.library().for_test(self.alias)
-        self._note = f"{FOR_THE_TEST}, asked {datetime.now():%Y-%m-%d %H:%M:%S}"
+        asked = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
+        self._note = f"{FOR_THE_TEST} of {self.alias}, asked {asked}"
         self._copy = self._results.start_copy(test_id, self._harbor.address, loan)
+        self.is_held = True
         self.left = self._still_assigned("the run was stopped before that")
         self._say(
             f"Waiting for ModelHarbor to copy {self.alias} from {loan.model.source} to {loan.tier}"
@@ -68,18 +106,17 @@ class CopyForTest:
             self._request = self._harbor.assign(self.artifact, loan.tier, self._note)
         except Refused:
             # Nothing was changed, so there is nothing to undo.
-            self._put_back_is_done()
-            self._taken_off_is_done()
-            self._copy = None
+            self._results.set_put_back(self._copy)
+            self._results.set_taken_off(self._copy)
+            self._copy, self.is_held, self.left = None, False, None
             raise
-        self._wait_for_the_copy()
-        self._say(f"Copied {self.alias}")
 
     def names(self) -> list[str]:
         """What the engine calls it. Empty as long as ModelHarbor has not seen it there."""
         return self._harbor.look().names(self.artifact)
 
-    def _wait_for_the_copy(self) -> None:
+    def _wait_for_the_copy(self, when: str) -> None:
+        """`when` is how what others do now stands to the copy: `while` or `since` it was made."""
         loan, patience, said = self._loan, _Patience(self._say), 0
         while True:
             standing = None
@@ -100,11 +137,12 @@ class CopyForTest:
             if standing:
                 if standing.is_replaced:
                     raise Problem(
-                        f"ModelHarbor replaced {self.alias} by a newer revision while it was copied"
+                        f"ModelHarbor replaced {self.alias} by a newer revision {when} it was "
+                        "copied"
                     )
                 if standing.assigned_tier != loan.tier:
                     chosen = standing.assigned_tier or "no tier"
-                    raise Problem(f"someone assigned {self.alias} to {chosen} while it was copied")
+                    raise Problem(f"someone assigned {self.alias} to {chosen} {when} it was copied")
                 if standing.is_verified:
                     return
                 if standing.failed:
@@ -117,9 +155,8 @@ class CopyForTest:
                     said = tenths
                     self._say(f"Copied {standing.share:.0%} of {self.alias}")
             if not patience.lasts(standing, held_up):
-                raise Problem(
-                    f"ModelHarbor had not copied {self.alias} after {patience}: {held_up}"
-                )
+                missing = "had not copied" if when == "while" else "did not confirm the copy of"
+                raise Problem(f"ModelHarbor {missing} {self.alias} after {patience}: {held_up}")
             time.sleep(ASK_S)
 
     def put_back(self) -> None:
@@ -127,6 +164,7 @@ class CopyForTest:
         not succeed, `left` says so. Goes on when it was interrupted, and is done only once."""
         if self._copy is None or self._is_put_back or self._has_given_up:
             return
+        self.is_held = False
         loan, patience, began = self._loan, _Patience(self._say), time.monotonic()
         self._say(f"Giving {self.alias} back to {loan.tier_before}")
         while True:
@@ -185,6 +223,7 @@ class CopyForTest:
         get to it, `left` says so."""
         if self._copy is None or not self._is_put_back:
             return
+        self._has_waited = True
         loan, patience = self._loan, _Patience(self._say)
         self._say(f"Waiting for ModelHarbor to take {self.alias} off {loan.tier}")
         while True:
@@ -195,7 +234,7 @@ class CopyForTest:
             except Problem as problem:
                 held_up = str(problem)
             if standing:
-                if not standing.has_copy:
+                if not standing.has_copy and not standing.is_moving:
                     self._taken_off_is_done()
                     return
                 if reason := self._why_it_stays(standing):
@@ -206,6 +245,44 @@ class CopyForTest:
                 self.left = self._still_there(held_up)
                 return
             time.sleep(ASK_S)
+
+    def wait_while_it_moves(self) -> None:
+        """What was given up on may go on later, or only begin then. Raises a problem when it does
+        not end."""
+        self.look_again()
+        if self._is_put_back and not self._has_waited:
+            # It got its tier back only now, so ModelHarbor is about to take it off.
+            self.wait_until_taken_off()
+        patience, is_waiting = _Patience(self._say), False
+        while (standing := self.look_again()) and standing.is_moving:
+            if not patience.lasts(standing, None):
+                raise Problem(
+                    f"ModelHarbor was still copying or removing {self.alias} after {patience}"
+                )
+            if not is_waiting:
+                self._say(f"Waiting for ModelHarbor, which is copying or removing {self.alias}")
+            is_waiting = True
+            time.sleep(ASK_S)
+
+    def has_moved(self) -> bool:
+        """Whether ModelHarbor is at work on it again, or was since the last look, as far as it
+        tells."""
+        standing = self.look_again()
+        return bool(standing and (standing.is_moving or not self.left))
+
+    def look_again(self) -> Standing | None:
+        """At what was given up on, if anything. It may be done by now."""
+        if self._copy is None or self.is_held or not self.left:
+            return None
+        try:
+            standing = self._harbor.standing(self.artifact, self._loan.tier, Goal.REMOVE)
+        except Problem:
+            return None
+        if not self._is_put_back and standing.assigned_tier != self._loan.tier:
+            self._put_back_is_done()
+        if self._is_put_back and not standing.has_copy and not standing.is_moving:
+            self._taken_off_is_done()
+        return standing
 
     def _why_it_stays(self, standing: Standing) -> str | None:
         tier = self._loan.tier
