@@ -1,0 +1,21 @@
+# Example config for ModelKnots in a container. Copy it to docker/modelknots.yml, which Git ignores, and
+# set real values there. ../config/modelknots.example.yml explains every setting.
+#
+# In a container, 127.0.0.1 is the container itself. With Compose, host.docker.internal is the computer
+# that it runs on. In a Swarm, name the host.
+
+providers:
+  - name: studio
+    type: omlx
+    address: http://ai-01.example.lan:8000
+    key_env: MODELKNOTS_STUDIO_KEY
+
+# modelharbor:
+#   address: http://host.docker.internal:8765
+#   key_env: MODELKNOTS_MODELHARBOR_TOKEN
+
+postgresql:
+  address: db:5432
+  database: modelknots
+  user: modelknots
+  password_env: MODELKNOTS_DB_PASSWORD

@@ -8,6 +8,6 @@ Read [HANDOFF.md](HANDOFF.md) before any work: it holds the goal, the user's dec
 
 - **Ask the user before every run against the inference host.** It is in live use, and a run unloads every model and cancels answers in progress. Reading state is fine.
 - **ModelKnots changes no engine settings and touches no model files.** Copies go through ModelHarbor.
-- **Keys and passwords** come from environment variables. Keep them out of arguments, tracked files, logs and the results database. The one exception is the example passwords in `docker/temporary-servers.yml`, which the user allowed: its servers answer on their own computer only.
+- **Keys and passwords** come from environment variables, or from files that such a variable names, as with the secrets of Docker. Keep them out of arguments, tracked files, logs and the results database. The one exception is the example passwords in `docker/temporary-servers.yml`, which the user allowed: its servers answer on their own computer only.
 - **Real hostnames, addresses, share paths and account names** stay out of tracked files, because the repository will become public. Use `ai-01.example.lan` and `192.0.2.0/24`. The real values are in the gitignored `CONTEXT.local.md` of the ModelHarbor checkout beside this one.
 - **This repository is private on GitHub until the first release.** Then it becomes public, with its history and issues. Commit and push only when the user asks.

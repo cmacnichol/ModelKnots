@@ -71,7 +71,7 @@ Made by the user on 2026-12-24:
 | Prompt cache kept out | The engine's own switch, else a short unique line at the start of each prompt. Record which |
 | Runs on Docker Swarm later | Added on 2026-12-25: a Docker image that tests the inference host over the network, with jobs that start by hand or at a set time. At a set time they start without asking. See [step 4](#step-4-a-service-on-docker-swarm-with-jobs) |
 | Providers in a file, results in SQLite or PostgreSQL | `config/modelknots.yml` and `data/modelknots.db`, both kept out of Git. No keys in either, only the names of environment variables. The file is the default, and a PostgreSQL database takes its place when the config names one (decided on 2026-12-25) |
-| Temporary servers until the first release | Decided on 2026-12-25: `docker/temporary-servers.yml` starts PostgreSQL and Grafana on the workstation, with example passwords in this repository. The results move to the real server with the first release, as the README shows |
+| Temporary servers until the first release | Decided on 2026-12-25: `docker/temporary-servers.yml` starts PostgreSQL and Grafana on the workstation, with example passwords in this repository. The results move to the real server with the first release, as the README shows. The same file runs ModelKnots in a container |
 | Answers are stored | The prompt is a public text. An answer shows whether a fast result was repetition or nonsense |
 | Faster or slower only when samples do not overlap | Three measured samples against three. Otherwise "no clear difference" |
 | A model copied for a test leaves the SSD again | Changed on 2026-12-25: it was to stay there. When ModelKnots had ModelHarbor copy a model for a test, it also asks ModelHarbor to take it off the SSD afterwards, so that the space is free again. A model that was already there stays. For this, ModelKnots may change the model's assigned tier in ModelHarbor for the time of the test. See [step 2](#step-2-choosing-models-through-modelharbor) |
@@ -514,20 +514,34 @@ Added by the user on 2026-12-25. ModelKnots runs as a Docker image on the user's
 
 **The service** watches the clock itself, because Swarm has no timer for jobs. It runs as exactly one replica, and an update stops the old one before it starts the new one. The commands of step 1 keep working, on the workstation and in the container.
 
-**One stack** holds ModelKnots, PostgreSQL and Grafana (decided by the user on 2026-12-25). Today `docker/temporary-servers.yml` has only the last two, and there is no image of ModelKnots yet.
+**One stack** holds ModelKnots, PostgreSQL and Grafana (decided by the user on 2026-12-25). The user asked for examples of both ways on the same day, and both are built:
 
-**Tried on 2026-12-25** with a throwaway image (Python 3.12 slim, the locked dependencies, user 10001, 201 MB) and Docker 29.10:
+- `Dockerfile`: 215 MB, any user ID, stops with SIGINT. It is not in any registry yet.
+- `docker/temporary-servers.yml` for Docker Compose. ModelKnots is under a profile there, so `up` starts only the servers and `run --rm modelknots` runs one command.
+- `docker/stack.example.yml` for a Swarm, with external secrets and configs from files. ModelKnots waits there in `docker/stand-by.py` for commands by `docker exec`. The service that watches the clock takes its place.
+
+**Tried on 2026-12-25** with Docker 29.10. The Swarm was one of a single node in a throwaway container, with a simulated engine:
+
+- A whole run by `docker exec` stored its results. Grafana drew them with the login for charts, and refused to show anything without a login.
+- **Stopped in the middle of a test,** by `docker stop` with Compose and by scaling the service to 0 in the Swarm, the answer ended, the model was unloaded and the run was stored as interrupted. It took 11 and 12 seconds with an answer of 12. The same with a second command that was waiting for its answer to the question.
+- A changed config is refused until its name has another number.
+- Compose cannot tell that `docker/modelknots.yml` is missing, because Docker Desktop makes a folder of that name, also with `create_host_path: false`. ModelKnots says so.
+- After a change of the network in the Compose file, `up` started the servers without their names in it, and nothing found `db`. `down` and `up` helped.
+
+**Not tried:** several nodes, a registry, `docker/stack.example.yml` against the real host, and a run on the real host from any container.
+
+An earlier trial on the same day, with a throwaway image:
 
 - `show` and `compare` print the same from the container as on the workstation. `models` reached the real oMLX, and ModelHarbor on the workstation as `host.docker.internal`, which only Docker Desktop has.
 - All tests pass on Linux with results in a file. As root, `test_nothing_is_asked_or_undone_when_nothing_can_be_written` fails, because root may write to a read-only file.
 - **`docker stop` leaves the model loaded.** As the first process of a container, ModelKnots does not notice SIGTERM and is killed after 10 seconds. With SIGINT as the stop signal and enough time, it cleaned up as after Ctrl+C. The file for a stack takes both settings.
-- **Swarm ignores `127.0.0.1` in front of a port and opens it to the network.** So the temporary passwords must never get into a stack there. It also refuses `content` under `configs`, which the temporary servers use. A stack for Swarm needs a file of its own, checked with `docker stack config`.
+- **Swarm ignores `127.0.0.1` in front of a port and opens it to the network.** So the temporary passwords must never get into a stack there. It also refuses `content` under `configs`, which the temporary servers use. That is why the stack for a Swarm is a file of its own.
 - **A network that Docker makes can cover the home network,** when its usual ranges are used up. Then no container on that computer reaches the inference host. It happened with the temporary servers, which have a small range of their own since.
+
+**A clean stop** is there: `STOPSIGNAL SIGINT` in the image, and a `stop_grace_period` of 20 minutes, because the clean-up can wait 5 minutes for an answer to end, and then for the engine, ModelHarbor and the database. When a container is killed all the same, models stay loaded, the test has no end and a model copied for its test stays assigned to the SSD. The next run already offers to undo what a killed one left on the SSD, but it asks, and at a set time nobody answers.
 
 **What ModelKnots lacks for this:**
 
-- **A clean stop.** Swarm stops a container with SIGTERM, and ModelKnots cleans up only after Ctrl+C. Without that, models stay loaded, the test has no end and a model copied for its test stays assigned to the SSD. `STOPSIGNAL SIGINT` in the image is enough for that, with a `stop_grace_period` that covers the longest clean-up: it can wait 5 minutes for an answer to end, and then for the engine, ModelHarbor and the database. The next run already offers to undo what a killed one left on the SSD, but it asks, and at a set time nobody answers.
-- **Keys from files.** Swarm hands over secrets as files, and ModelKnots reads keys only from environment variables. Extend the rule in `AGENTS.md` with it.
 - **One run at a time for each provider.** Nothing prevents two today, and each would unload the other's models. The lock belongs in the shared database and has to end by itself when its holder is gone.
 - **A start without the question,** for a job at a set time. Every run asks today.
 - **Where it ran.** A run does not store where ModelKnots ran. ModelKnots' own clock includes the network, so store it and mark it in a series as a change.

@@ -22,6 +22,7 @@ from keeping import (
 from past import GEMMA, NEW, QWEN, UNVERIFIED, VALID, Past, artifact, failed, past_run, skipped
 
 from modelknots import results, tables
+from modelknots.config import PostgresConfig
 from modelknots.modelharbor import Copied, CopiedModel
 from modelknots.results import Results
 
@@ -80,6 +81,16 @@ def test_a_missing_password_is_named_and_nothing_is_started(start, omlx, studio,
         "at 127.0.0.1:9, is not set\n"
     )
     assert not any(line.startswith("chat") for line in omlx.log)
+
+
+def test_the_password_can_be_in_a_file(monkeypatch, tmp_path):
+    """As with the secrets of Docker. Spaces belong to a password."""
+    setup = PostgresConfig("127.0.0.1", 9, "modelknots", "modelknots", "MODELKNOTS_TEST_AWAY")
+    monkeypatch.delenv("MODELKNOTS_TEST_AWAY", raising=False)
+    monkeypatch.setenv("MODELKNOTS_TEST_AWAY_FILE", str(tmp_path / "secret"))
+    (tmp_path / "secret").write_text(" two words \n", encoding="utf-8")
+
+    assert setup.password() == " two words "
 
 
 def test_a_server_that_is_away_is_an_error_before_anything_is_started(start, studio, away):

@@ -63,7 +63,7 @@ class PostgresConfig:
         return f"the database {self.database} at {self.host}:{self.port}"
 
     def password(self) -> str:
-        password = os.environ.get(self.password_env)
+        password = _secret(self.password_env)
         if not password:
             raise Problem(f"{self.password_env}, the variable with the password of {self}, is not "
                           "set")
@@ -106,8 +106,29 @@ class Config:
         raise Problem(f"there is no provider {name!r} in {self.where}. It has: {names}")
 
 
+def _secret(variable: str) -> str:
+    """What the variable holds. Without it, what is in the file that a variable of the same name and
+    `_FILE` names, which is how Docker hands over a secret. Empty when there is neither."""
+    if value := os.environ.get(variable):
+        return value
+    of_file = f"{variable}_FILE"
+    if not (path := os.environ.get(of_file)):
+        return ""
+    # Its path is not shown, because someone may have put the key there.
+    try:
+        # An editor on Windows may have put a mark at the beginning.
+        value = Path(path).read_text(encoding="utf-8-sig").rstrip("\r\n")
+    except (OSError, UnicodeDecodeError) as error:
+        raise Problem(
+            f"the file that {of_file} names could not be read ({type(error).__name__})"
+        ) from None
+    if not value:
+        raise Problem(f"the file that {of_file} names is empty")
+    return value
+
+
 def _key(variable: str, whose: str) -> str:
-    key = os.environ.get(variable, "").strip()
+    key = _secret(variable).strip()
     if not key:
         raise Problem(f"{variable}, the variable with the key of {whose}, is not set")
     if not re.fullmatch(r"[!-~]+", key):
@@ -123,6 +144,9 @@ def load_postgresql(path: Path) -> PostgresConfig | None:
 
 def _read(path: Path) -> dict[str, Any]:
     where = path.as_posix()
+    if path.is_dir():
+        raise Problem(f"{where} is a folder and not a config file. Docker makes one when the file "
+                      "to be mounted there is missing")
     try:
         # This loader leaves every value a text. Others fail on a name that looks like a date.
         content = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)

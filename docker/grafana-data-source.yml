@@ -1,0 +1,14 @@
+# The data source of the Grafana in stack.example.yml, with the login for charts from the README.
+apiVersion: 1
+datasources:
+  - name: ModelKnots
+    uid: modelknots
+    type: grafana-postgresql-datasource
+    url: db:5432
+    user: modelknots_charts
+    secureJsonData:
+      password: $__file{/run/secrets/modelknots_charts_password}
+    jsonData:
+      database: modelknots
+      sslmode: disable
+      postgresVersion: 1500

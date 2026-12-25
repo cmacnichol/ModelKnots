@@ -1,0 +1,136 @@
+"""The image and the two examples of how to run it. Docker itself is not tried."""
+
+import ipaddress
+import json
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+from keeping import statements_of_the_readme
+
+from modelknots import config
+
+ROOT = Path(__file__).parent.parent
+DOCKER = ROOT / "docker"
+COMPOSE = yaml.safe_load((DOCKER / "temporary-servers.yml").read_text(encoding="utf-8"))
+STACK = yaml.safe_load((DOCKER / "stack.example.yml").read_text(encoding="utf-8"))
+IMAGE = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+WORKDIR = re.findall(r"^WORKDIR (.*)$", IMAGE, re.MULTILINE)[-1]
+
+
+def in_the_stack(name: str) -> str:
+    """What the stack puts into a container under this name of a config."""
+    return (DOCKER / STACK["configs"][name]["file"]).read_text(encoding="utf-8")
+
+
+def test_only_what_the_image_needs_can_get_into_it():
+    """The folder can hold a config, results and private notes."""
+    lines = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    rules = [line for line in lines if line and not line.startswith("#")]
+
+    assert rules[0] == "*"
+    assert {rule for rule in rules if rule.startswith("!")} == {
+        "!pyproject.toml", "!uv.lock", "!README.md", "!src", "!prompts", "!docker/stand-by.py",
+    }
+
+
+@pytest.mark.parametrize("file", [COMPOSE, STACK], ids=["compose", "stack"])
+def test_a_stopped_run_can_clean_up(file):
+    """As after Ctrl+C. Docker usually sends another signal, and kills after 10 seconds."""
+    service = file["services"]["modelknots"]
+
+    assert "\nSTOPSIGNAL SIGINT\n" in IMAGE and "stop_signal" not in service
+    assert service["stop_grace_period"] == "20m"
+
+
+def test_the_example_config_fits_both():
+    setup = config.load(DOCKER / "modelknots.example.yml")
+    database, [provider] = setup.postgresql, setup.providers
+
+    compose = COMPOSE["services"]["modelknots"]
+    assert (database.host, database.port) == ("db", 5432)
+    login = COMPOSE["configs"]["login"]["content"]
+    password = compose["environment"][database.password_env]
+    assert f"ROLE {database.user} LOGIN PASSWORD '{password}'" in login
+    assert f"DATABASE {database.database} OWNER {database.user} " in login
+    # Without a value, so that it comes from the environment.
+    assert compose["environment"][provider.key_env] is None
+
+    of_db = STACK["services"]["db"]["environment"]
+    assert (of_db["POSTGRES_USER"], of_db["POSTGRES_DB"]) == (database.user, database.database)
+    environment = STACK["services"]["modelknots"]["environment"]
+    assert environment[f"{database.password_env}_FILE"] == of_db["POSTGRES_PASSWORD_FILE"]
+    assert f"{provider.key_env}_FILE" in environment
+
+
+def test_the_config_is_mounted_where_modelknots_looks_for_it():
+    wanted = f"{WORKDIR}/{config.DEFAULT_PATH.as_posix()}"
+
+    [mounted] = COMPOSE["services"]["modelknots"]["volumes"]
+    assert (mounted["source"], mounted["target"]) == ("./modelknots.yml", wanted)
+    [mounted] = STACK["services"]["modelknots"]["configs"]
+    assert mounted["target"] == wanted
+    assert STACK["configs"][mounted["source"]]["file"] == "modelknots.yml"
+
+
+def test_no_password_is_in_the_stack():
+    """Its ports are open to the whole network."""
+    text = (DOCKER / "stack.example.yml").read_text(encoding="utf-8")
+    assert "temporary" not in text + in_the_stack("data-source")
+
+    for secret in STACK["secrets"].values():
+        assert secret == {"external": True}
+    for name, service in STACK["services"].items():
+        for variable, value in service["environment"].items():
+            if re.search("PASSWORD|KEY|TOKEN", variable):
+                assert variable.endswith("_FILE"), name
+                assert value.removeprefix("/run/secrets/") in service["secrets"], name
+
+
+def test_the_readme_makes_every_secret_of_the_stack():
+    [names] = re.findall(r"^ *for name in (.*); do$", README, re.MULTILINE)
+
+    assert {f"modelknots_{name}" for name in names.split()} == set(STACK["secrets"])
+
+
+def test_the_stack_is_one_that_a_swarm_accepts():
+    """It refuses these, or ignores them without a word."""
+    for service in STACK["services"].values():
+        assert not {"build", "depends_on", "restart", "container_name"} & set(service)
+        assert all(str(port).count(":") == 1 for port in service.get("ports", []))
+    for each in STACK["configs"].values():
+        assert "content" not in each and re.search(r"-\d+$", each["name"])
+
+
+def test_its_network_has_a_range_of_its_own():
+    [ours] = STACK["networks"]["inside"]["ipam"]["config"]
+    [other] = COMPOSE["networks"]["default"]["ipam"]["config"]
+    ours, other = ipaddress.ip_network(ours["subnet"]), ipaddress.ip_network(other["subnet"])
+
+    assert ours.is_private and not ours.overlaps(other)
+    assert all(service["networks"] == ["inside"] for service in STACK["services"].values())
+
+
+def test_grafana_in_the_stack_finds_the_figures_and_the_dashboard():
+    service = STACK["services"]["grafana"]
+    [source] = yaml.safe_load(in_the_stack("data-source"))["datasources"]
+    [folder] = yaml.safe_load(in_the_stack("dashboards"))["providers"]
+    dashboard = json.loads(in_the_stack("dashboard"))
+    [wanted] = dashboard["__inputs"]
+    script = service["entrypoint"][-1]
+
+    assert source["type"] == wanted["pluginId"]
+    assert f"s/$${{{wanted['name']}}}/{source['uid']}/" in script
+    assert f"> {folder['options']['path']}/" in script
+    assert f"ROLE {source['user']} LOGIN" in statements_of_the_readme("modelknots_charts")
+    [secret] = re.findall(r"^\$__file\{/run/secrets/(.*)\}$", source["secureJsonData"]["password"])
+    assert secret in service["secrets"]
+
+
+def test_the_stack_waits_with_the_script_that_is_in_the_image():
+    [python, script] = STACK["services"]["modelknots"]["entrypoint"]
+
+    assert python == "python"
+    assert f"\nCOPY docker/stand-by.py {script}\n" in IMAGE

@@ -1,0 +1,12 @@
+# Only what the image is made of. So no config, no results and no private notes ever get into it.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src
+!prompts
+!docker/stand-by.py
+
+**/__pycache__
+**/*.local.md
+**/.env

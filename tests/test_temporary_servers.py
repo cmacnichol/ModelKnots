@@ -18,13 +18,13 @@ def content(name: str) -> str:
 
 def test_they_answer_only_on_the_computer_they_run_on():
     """Their passwords are public."""
-    servers = FILE["services"].values()
+    servers = FILE["services"]
 
-    assert [server["ports"] for server in servers] == [
-        ["127.0.0.1:15432:5432"],
-        ["127.0.0.1:13000:3000"],
-    ]
-    assert not any("network_mode" in server for server in servers)
+    assert {name: server["ports"] for name, server in servers.items() if "ports" in server} == {
+        "db": ["127.0.0.1:15432:5432"],
+        "grafana": ["127.0.0.1:13000:3000"],
+    }
+    assert not any("network_mode" in server for server in servers.values())
 
 
 def test_their_network_has_a_small_range_of_its_own():

@@ -44,6 +44,19 @@ def test_a_missing_config_file_is_an_error_that_says_how_to_make_one(run):
     assert "config/modelknots.example.yml" in result.err
 
 
+@pytest.mark.parametrize("command", [("models", "studio"), ("show",), ("take-over", "r.db")])
+def test_a_folder_in_its_place_is_an_error_that_says_where_it_may_come_from(run, tmp_path, command):
+    (tmp_path / "config" / "modelknots.yml").mkdir(parents=True)
+
+    result = run(*command)
+
+    assert result.code == 1 and result.out == ""
+    assert result.err == (
+        "error: config/modelknots.yml is a folder and not a config file. Docker makes one when the "
+        "file to be mounted there is missing\n"
+    )
+
+
 def test_the_config_file_can_be_elsewhere(run, omlx, studio, tmp_path):
     omlx.models = [Model("Qwen3-30B-4bit")]
     (tmp_path / "mine.yml").write_text(studio, encoding="utf-8")
@@ -116,6 +129,51 @@ def test_a_key_that_cannot_be_sent_is_an_error_that_does_not_print_it(
     assert result.code == 1
     assert KEY_ENV in result.err
     assert "ecret" not in result.out + result.err
+    assert omlx.received == []
+
+
+@pytest.fixture
+def key_file(tmp_path, monkeypatch):
+    """The key is in this file, as with the secrets of Docker, and not in the variable."""
+    monkeypatch.delenv(KEY_ENV)
+    monkeypatch.setenv(f"{KEY_ENV}_FILE", str(tmp_path / "secret"))
+    return tmp_path / "secret"
+
+
+@pytest.mark.parametrize("around", ["{}", "{}\n", "{}\r\n", "\ufeff{}\n"])
+def test_the_key_can_be_in_a_file(run, omlx, studio, key_file, around):
+    key_file.write_bytes(around.format(omlx.key).encode())
+
+    assert run("models", "studio", config=studio).code == 0
+
+
+def test_the_variable_itself_goes_before_the_file(run, omlx, studio, key_file, monkeypatch):
+    key_file.write_text("another-key", encoding="utf-8")
+    monkeypatch.setenv(KEY_ENV, omlx.key)
+
+    assert run("models", "studio", config=studio).code == 0
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        (None, "could not be read (FileNotFoundError)"),
+        ("a-Secret-key".encode("utf-16"), "could not be read (UnicodeDecodeError)"),
+        (b"", "is empty"),
+        (b"\n", "is empty"),
+    ],
+)
+def test_a_key_file_that_is_of_no_use_is_named_by_its_variable(
+    run, omlx, studio, key_file, content, why
+):
+    """And not by its path, because the key itself may have been put there by mistake."""
+    if content is not None:
+        key_file.write_bytes(content)
+
+    result = run("models", "studio", config=studio)
+
+    assert result.code == 1
+    assert result.err == f"error: the file that {KEY_ENV}_FILE names {why}\n"
     assert omlx.received == []
 
 

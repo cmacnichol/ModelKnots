@@ -1,0 +1,6 @@
+# Where the Grafana in stack.example.yml finds the dashboard.
+apiVersion: 1
+providers:
+  - name: ModelKnots
+    options:
+      path: /tmp/dashboards

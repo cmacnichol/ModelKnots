@@ -1,11 +1,12 @@
-# A PostgreSQL server for the results and a Grafana that draws them, until there are real ones, and an
-# example of how to set them up:
+# An example for Docker Compose on one computer: a PostgreSQL server for the results, a Grafana that
+# draws them, and ModelKnots itself. It is meant for the time until there are real servers.
 #
 #   docker compose -f docker/temporary-servers.yml up -d --wait
+#   docker compose -f docker/temporary-servers.yml run --rm modelknots show
 #
 # Everyone can read the passwords here. So both servers answer on this computer only, and none of the
 # passwords may be used anywhere else. The README says how to use them and how the results get to
-# another server.
+# another server. For a Swarm there is stack.example.yml.
 
 name: modelknots-temporary
 
@@ -62,6 +63,35 @@ services:
       start_period: 60s
       start_interval: 1s
 
+  # No server: `run --rm modelknots` runs one command, and `up` leaves it out.
+  modelknots:
+    image: modelknots
+    build: ..
+    profiles: [command]
+    depends_on:
+      db:
+        condition: service_healthy
+    # A stopped run waits for answers to end, and gives a copied model its tier back.
+    stop_grace_period: 20m
+    environment:
+      TZ: ${TZ:-Etc/UTC}  # such as Europe/Berlin
+      MODELKNOTS_DB_PASSWORD: temporary
+      # Without a value, a key comes from the shell or from the file docker/.env. Add each that your
+      # config names.
+      MODELKNOTS_STUDIO_KEY:
+      MODELKNOTS_MODELHARBOR_TOKEN:
+      MODELKNOTS_BERTH_KEY:
+    volumes:
+      # A copy of modelknots.example.yml. Git ignores it.
+      - type: bind
+        source: ./modelknots.yml
+        target: /var/lib/modelknots/config/modelknots.yml
+        read_only: true
+        bind:
+          create_host_path: false  # Docker Desktop makes a folder all the same when it is missing
+    extra_hosts:
+      - host.docker.internal:host-gateway  # what this computer is called in a container
+
 configs:
   # Both logins are as the README has them for any server. This one is made when the volume is empty.
   login:
@@ -106,6 +136,7 @@ networks:
       config:
         # Docker may choose a range that the network at home or at work uses too. Then no container on
         # this computer reaches a host there any more. Choose another one if this is in use.
+        # After a change here, run `down` before `up`, or the servers do not find each other.
         - subnet: 10.213.77.0/28
 
 volumes:

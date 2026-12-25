@@ -2,6 +2,8 @@
 *.local.md
 local/
 config/modelknots.yml
+docker/modelknots.yml
+docker/stack.yml
 data/
 *.db
 *.db-run*

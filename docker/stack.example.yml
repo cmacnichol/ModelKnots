@@ -1,0 +1,128 @@
+# An example for a Docker Swarm: ModelKnots, a PostgreSQL server for the results and a Grafana that draws
+# them. Copy it to docker/stack.yml, which Git ignores, and change there what is yours: the image, the
+# time zone and the ports. The README says what to prepare.
+#
+#   docker stack deploy -c docker/stack.yml modelknots
+#
+# Swarm cannot change a config. After a change of a file under `configs` below, raise the number in its
+# name, and deploy again.
+
+services:
+  # It waits, and does nothing by itself. Commands are run in it with `docker exec`.
+  modelknots:
+    image: registry.example.lan/modelknots:0.0.1
+    entrypoint: [python, /opt/modelknots/stand-by.py]
+    # A stopped run waits for answers to end, and gives a copied model its tier back.
+    stop_grace_period: 20m
+    environment:
+      TZ: Etc/UTC  # such as Europe/Berlin
+      MODELKNOTS_DB_PASSWORD_FILE: /run/secrets/modelknots_db_password
+      # One for each key that your config names, each with a secret of its own.
+      MODELKNOTS_STUDIO_KEY_FILE: /run/secrets/modelknots_studio_key
+    secrets:
+      - modelknots_db_password
+      - modelknots_studio_key
+    configs:
+      - source: modelknots
+        target: /var/lib/modelknots/config/modelknots.yml
+    networks: [inside]
+    deploy:
+      replicas: 1
+      update_config:
+        order: stop-first
+
+  # Leave this one out if you have a PostgreSQL server, and name yours in modelknots.yml.
+  db:
+    image: postgres:18-alpine
+    environment:
+      # This user also administers the server, which is there for ModelKnots only.
+      POSTGRES_USER: modelknots
+      POSTGRES_DB: modelknots
+      POSTGRES_PASSWORD_FILE: /run/secrets/modelknots_db_password
+    secrets:
+      - modelknots_db_password
+    volumes:
+      - results:/var/lib/postgresql
+    networks: [inside]
+    # Swarm opens a port to the whole network, whatever address stands before it. This one lets
+    # ModelKnots on other computers store its results here too. Leave it out if none does.
+    ports:
+      - 5432:5432
+    healthcheck:
+      test: pg_isready --host=127.0.0.1 --username=modelknots
+      start_period: 60s
+    deploy:
+      placement:
+        # The volume exists on one node only.
+        constraints: [node.labels.modelknots == true]
+      update_config:
+        order: stop-first
+
+  # Leave this one out if you have a Grafana, and add the dashboard there. This one forgets what is
+  # changed in it when it starts again.
+  grafana:
+    image: grafana/grafana:11.5.2
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/modelknots_grafana_password
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    secrets:
+      - modelknots_grafana_password
+      - modelknots_charts_password
+    configs:
+      - source: data-source
+        target: /etc/grafana/provisioning/datasources/modelknots.yml
+      - source: dashboards
+        target: /etc/grafana/provisioning/dashboards/modelknots.yml
+      - source: dashboard
+        target: /modelknots.json
+    # The dashboard is written to be imported, where one chooses the data source. Here it is known.
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        mkdir -p /tmp/dashboards &&
+        sed 's/$${DS_MODELKNOTS}/modelknots/' /modelknots.json > /tmp/dashboards/modelknots.json &&
+        exec /run.sh
+    networks: [inside]
+    ports:
+      - 13000:3000
+    healthcheck:
+      test: wget -q --spider http://127.0.0.1:3000/api/health
+      start_period: 60s
+
+configs:
+  modelknots:
+    name: modelknots-config-1
+    file: modelknots.yml
+  data-source:
+    name: modelknots-data-source-1
+    file: grafana-data-source.yml
+  dashboards:
+    name: modelknots-dashboards-1
+    file: grafana-dashboards.yml
+  dashboard:
+    name: modelknots-dashboard-1
+    file: ../grafana/modelknots.json
+
+secrets:
+  modelknots_db_password:
+    external: true
+  modelknots_studio_key:
+    external: true
+  modelknots_charts_password:
+    external: true
+  modelknots_grafana_password:
+    external: true
+
+networks:
+  inside:
+    ipam:
+      config:
+        # Of its own, because Docker may choose a range that covers the network of the inference host.
+        - subnet: 10.213.78.0/24
+
+volumes:
+  results:

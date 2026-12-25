@@ -417,7 +417,7 @@ def _stored(
     """The results so far, for a command that needs no more of the config file than where they are.
     So it may do without one."""
     place = arguments.results
-    if not place and (arguments.config or config.DEFAULT_PATH.is_file()):
+    if not place and (arguments.config or config.DEFAULT_PATH.exists()):
         place = config.load_postgresql(arguments.config or config.DEFAULT_PATH)
     with closing(results.Results(place or results.DEFAULT_PATH, create=False)) as store:
         yield store

@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, models that are not on the SSD can be copied there for their tests, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. The results are in a file or in [PostgreSQL](#results-in-postgresql), where a [dashboard for Grafana](#the-dashboard-for-grafana) can draw them. It works through oMLX and through the `llama-server` of llama.cpp. It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor that also copied models for their tests, and with one model file under several names on a real `llama-server` (b10099). PostgreSQL 18 and Grafana 11.5.2 were tried in containers on one computer. Everything else, such as the presets of oMLX, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, models that are not on the SSD can be copied there for their tests, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. The results are in a file or in [PostgreSQL](#results-in-postgresql), where a [dashboard for Grafana](#the-dashboard-for-grafana) can draw them. It works through oMLX and through the `llama-server` of llama.cpp. It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor that also copied models for their tests, and with one model file under several names on a real `llama-server` (b10099). PostgreSQL 18, Grafana 11.5.2 and ModelKnots itself were tried in containers on one computer, with Docker Compose and as a stack in a Swarm of one node. There, only the engine was a simulated one. Everything else, such as the presets of oMLX, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -35,7 +35,7 @@ Each entry under `providers` is one provider, a connection through which ModelKn
 | `modelharbor_engine` | No | What ModelHarbor calls this engine, such as `studio/omlx`. Only needed when ModelKnots [cannot tell](#the-artifact) |
 | `berth` | No | The Berth on the provider's host, see below |
 
-The key itself stays out of the file. ModelKnots reads it from the variable and never prints it. It connects directly and ignores a proxy set for the computer.
+The key itself stays out of the file. ModelKnots reads it from the variable and never prints it. When that variable is not set, ModelKnots reads the key from the file that a variable of the same name with `_FILE` at its end names, such as `MODELKNOTS_STUDIO_KEY_FILE`. That is how Docker hands over secrets, and it works for the password of a database too. ModelKnots connects directly and ignores a proxy set for the computer.
 
 ModelHarbor is optional. If you use it, add its address on the same level as `providers`:
 
@@ -154,7 +154,7 @@ Everything comes over: the tests with their samples and configurations, the note
 
 #### Temporary servers
 
-Without servers of your own, [docker/temporary-servers.yml](docker/temporary-servers.yml) starts two in Docker: PostgreSQL, with the user and the database already made, and Grafana with [the dashboard](#the-dashboard-for-grafana).
+Without servers of your own, [docker/temporary-servers.yml](docker/temporary-servers.yml) starts two in Docker: PostgreSQL, with the user and the database already made, and Grafana with [the dashboard](#the-dashboard-for-grafana). It can also [run ModelKnots](#in-docker).
 
 ```powershell
 docker compose -f docker/temporary-servers.yml up -d --wait
@@ -199,6 +199,118 @@ All of it is restored or nothing. The runs keep their numbers. Then change the a
 ```powershell
 docker compose -f docker/temporary-servers.yml cp db:/tmp/modelknots.dump data/modelknots.dump
 ```
+
+### In Docker
+
+ModelKnots also runs in a container. There is no published image yet, so build it in this folder. It has the driver for PostgreSQL, and no key, password or config:
+
+```powershell
+docker build -t modelknots .
+```
+
+There is an example for each of two ways to run it together with PostgreSQL and Grafana:
+
+| Where | With | Example |
+|---|---|---|
+| One computer | Docker Compose | [docker/temporary-servers.yml](docker/temporary-servers.yml) |
+| A Swarm, also one of a single computer | `docker stack deploy` | [docker/stack.example.yml](docker/stack.example.yml) |
+
+ModelKnots does nothing by itself in either. You start each command, and `run` asks first, as always. Tests at set times are [planned](HANDOFF.md).
+
+In a container, `127.0.0.1` is the container itself. So its config needs addresses that can be reached from there. [docker/modelknots.example.yml](docker/modelknots.example.yml) is an example for both ways. Copy it to `docker/modelknots.yml`, which Git ignores, and edit the copy:
+
+```powershell
+Copy-Item docker/modelknots.example.yml docker/modelknots.yml
+```
+
+**Stop a container with `docker stop` and not with `docker kill`.** A run in it then ends as after Ctrl+C: everything is unloaded, and a copied model gets its old tier back. That can take minutes. Both examples give it 20, where Docker usually kills a container after 10 seconds.
+
+#### With Docker Compose
+
+This is the file with the [temporary servers](#temporary-servers). Their passwords are public, and they answer only on this computer. ModelKnots runs one command and is gone again:
+
+```powershell
+docker compose -f docker/temporary-servers.yml run --rm modelknots models studio
+```
+
+```powershell
+docker compose -f docker/temporary-servers.yml run --rm modelknots run studio
+```
+
+It starts the database if necessary. The keys come from the environment variables of your terminal, or from a file `docker/.env`, which Git ignores. The time zone can be there too, because a container does not know yours:
+
+```text
+TZ=Europe/Berlin
+MODELKNOTS_STUDIO_KEY=the key
+```
+
+If your config names other variables, add them in `docker/temporary-servers.yml` under `environment`. A ModelHarbor or an engine on this computer is at `host.docker.internal`. After an update of ModelKnots, build the image again.
+
+Without servers, the results go into a file in a folder of yours:
+
+```powershell
+docker run --rm -it --stop-timeout 1200 -e MODELKNOTS_STUDIO_KEY -v ./config:/var/lib/modelknots/config:ro -v ./data:/var/lib/modelknots/data modelknots models studio
+```
+
+On Linux, add `--user "$(id -u):$(id -g)"` when the folder `data` belongs to you.
+
+#### As a stack in a Swarm
+
+`docker stack deploy` needs a Swarm. `docker swarm init` makes one, also of a single computer. The commands here are for a terminal on one of its managers, in the folder of this repository.
+
+1. **The image** has to be where every node of the Swarm can get it, such as in a registry of your own:
+
+   ```bash
+   docker build -t registry.example.lan/modelknots:0.0.1 .
+   docker push registry.example.lan/modelknots:0.0.1
+   ```
+
+2. **The files:** copy both examples, and edit the copies, which Git ignores. In `stack.yml`, set the image and the time zone. In `modelknots.yml`, name the hosts as they are called in your network. Leave out the server that you have already.
+
+   ```bash
+   cp docker/stack.example.yml docker/stack.yml
+   cp docker/modelknots.example.yml docker/modelknots.yml
+   ```
+
+3. **The passwords and keys** become secrets of the Swarm. This asks for each. Choose the three passwords yourself, and make a further secret for each other key that your config names:
+
+   ```bash
+   for name in db_password charts_password grafana_password studio_key; do
+     IFS= read -rsp "$name: " value; echo
+     printf %s "$value" | docker secret create "modelknots_$name" -
+   done
+   ```
+
+4. **The node** that keeps the results gets a label, because the volume with the database exists on one node only:
+
+   ```bash
+   docker node update --label-add modelknots=true worker-01
+   ```
+
+5. **Deploy it.** Add `--with-registry-auth` if your registry needs a login:
+
+   ```bash
+   docker stack deploy -c docker/stack.yml modelknots
+   ```
+
+The container of ModelKnots waits for commands. Run them on the node that `docker service ps modelknots_modelknots` names:
+
+```bash
+docker exec -it $(docker ps -q -f name=modelknots_modelknots) modelknots run studio
+```
+
+Once the database has its first results, make the [login for charts](#a-login-for-charts) with the password of the secret `modelknots_charts_password`. This opens `psql` for it, on the node with the database:
+
+```bash
+docker exec -it $(docker ps -q -f name=modelknots_db) psql -U modelknots modelknots
+```
+
+The dashboard is then on port 13000 of any node, at `/d/modelknots`. Log in as `admin` with the password of the secret `modelknots_grafana_password`.
+
+- **The ports are open to the whole network.** Swarm ignores an address such as `127.0.0.1` in front of a port. So never deploy `docker/temporary-servers.yml` there.
+- **After a change of `modelknots.yml`**, raise the number in the name `modelknots-config-1` in `stack.yml` and deploy again. Swarm refuses to change a config that exists. This also restarts ModelKnots, so a run in progress ends.
+- **To bring your results along**, [move them](#temporary-servers) before the first run there. The user and the empty database exist already.
+- **Let a run end before `docker stack rm modelknots`,** because that also stops the database that the run needs. The results stay in the volume `modelknots_results`.
 
 ## Listing a provider's models
 
