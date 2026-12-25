@@ -30,7 +30,7 @@ What the user wrote about a run, such as that the host was busy. It changes no v
 _Avoid_: "note" alone where one about the settings could be meant; comment, label
 
 **Test**:
-One model with one preset in a run, with the configuration it had at that moment. A test is **failed** when it ended with an error or never came to an end, and **skipped** when it did not load the model, because the provider stayed in use or the run was interrupted before it. Otherwise it is **tested**, whatever its samples are worth.
+One model with one preset in a run, with the configuration it had at that moment. A test is **failed** when it ended with an error or never came to an end, and **skipped** when it did not load the model, because the provider stayed in use, ModelHarbor did not get to a pending refresh or the run was interrupted before it. Otherwise it is **tested**, whatever its samples are worth.
 _Avoid_: "run" for this
 
 **Configuration**:
@@ -53,6 +53,10 @@ _Avoid_: warm-up
 What Berth knew to be loaded on the provider's host, and the requests for it, right before a test loads its model for the first answer or after its last sample. It is **not checked** when Berth gave no usable answer. Without Berth there is none. It does not decide whether a sample is valid.
 _Avoid_: "host" alone for this; in a configuration that is the chip and memory
 
+**Refresh**:
+ModelHarbor having an engine look for new models after files on the serving tier changed. It unloads everything, so no load begins while one is pending.
+_Avoid_: reload; that is a model being loaded again
+
 ## Comparing
 
 **Series**:
@@ -71,7 +75,7 @@ _Avoid_: "artifact" for this; an artifact is one exact revision
 A part of a result that the provider gave no way to time. It is never estimated. A time that only the engine could measure, such as a load within an answer, is marked as the engine's.
 
 **End-to-end time**:
-From asking for a model to the last token of its first answer: the copy if there was one, the load and the first answer.
+What it takes from asking for a model to the last token of its first answer: the copy if there was one, the load and the first answer. Waiting for a copy is not in it.
 
 **Memory used**:
 How much memory the engine measured for a model after its load, without what a prompt takes besides. An engine's estimate is not taken for it.

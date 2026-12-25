@@ -57,6 +57,9 @@ class Engine:
     """Where clients reach it, when its owner has said so."""
     status: str = "reachable"
     type: str = "omlx"
+    awaits_refresh: bool = False
+    """Files on the serving tier changed, and its agent has not had it look for new models yet."""
+    front_door: str | None = None
 
     def listed(self) -> dict[str, Any]:
         return {
@@ -65,6 +68,12 @@ class Engine:
             "status": self.status,
             "url": self.url,
             "client_url": self.client_url,
+            "front_door": self.front_door,
+            "pending_refresh": (
+                {"engine_id": 1, "change": "9f2c41d07ab35e68", "approved": False}
+                if self.awaits_refresh and self.type == "omlx" and not self.front_door
+                else None
+            ),
             "models": [
                 {"model": name, "artifact_id": artifact, "loaded": False, "busy": False}
                 for name, artifact in self.models

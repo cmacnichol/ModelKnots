@@ -5,12 +5,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from fake_modelharbor import Artifact, Engine, FakeModelHarbor
 from fake_omlx import FakeOmlx, Model
 
 from modelknots import measure
 from modelknots.cli import main
 
 KEY_ENV = "MODELKNOTS_TEST_KEY"
+REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 ADDED = {
     3: {"test": ("configuration", "configuration_fingerprint", "memory_limit_bytes")},
@@ -131,6 +133,8 @@ def start(run, omlx, studio, monkeypatch, tmp_path):
     monkeypatch.setattr(measure, "UNLOAD_S", 3)
     monkeypatch.setattr(measure, "BUSY_S", 3)
     monkeypatch.setattr(measure, "AWAY_S", 0.2, raising=False)
+    monkeypatch.setattr(measure, "REFRESH_S", 3)
+    monkeypatch.setattr(measure, "ASK_MODELHARBOR_S", 0.01)
     omlx.models = [Model("Qwen3-30B-4bit"), Model("Gemma-4"), Model("Phi-5")]
     (tmp_path / "prompt.txt").write_text("It was a dark night.\n", encoding="utf-8")
 
@@ -148,3 +152,24 @@ def start(run, omlx, studio, monkeypatch, tmp_path):
         return run("run", "studio", *named, "--prompt", "prompt.txt", *more, config=config)
 
     return start
+
+
+@pytest.fixture
+def harbor(omlx):
+    """One that watches the simulated oMLX and knows its first model."""
+    engine = Engine([("Qwen3-30B-4bit", 7)], url=omlx.address)
+    artifact = Artifact(7, "qwen3-30b", "mlx-community/Qwen3-30B-4bit", REVISION)
+    with FakeModelHarbor([engine], [artifact]).running() as fake:
+        yield fake
+
+
+@pytest.fixture
+def start_with(start, harbor, studio):
+    """Runs a test with this ModelHarbor, and its first engine, in the config file."""
+
+    def start_with(*more, named="host-1/omlx", **how):
+        name = f"    modelharbor_engine: {named}\n" if named else ""
+        config = f"{studio}{name}\nmodelharbor:\n  address: {harbor.address}\n"
+        return start(*more, config=config, **how)
+
+    return start_with

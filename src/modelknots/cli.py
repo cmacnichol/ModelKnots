@@ -245,6 +245,7 @@ def _run(arguments: argparse.Namespace) -> int:
             identify=lambda model, earlier: harbor.look().artifact(model, began, earlier),
             loaded=loaded,
             check_host=berth.look,
+            refresh_is_pending=harbor.refresh_is_pending if settings.modelharbor else None,
             is_fixed=snapshot.is_fixed,
         )
         left_loaded = measure.carry_out(provider, store, run_id, plan, _say)

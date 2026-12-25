@@ -149,6 +149,7 @@ What can happen during a run:
 |---|---|
 | Someone else's request is active when a test should begin | Nothing is unloaded. ModelKnots waits up to 5 minutes for it to end, then skips the test and stores the reason |
 | Someone else loads a model during the run | It is unloaded once it is idle. ModelKnots looks for new requests right before each unload, and unloads nothing while a model is loading |
+| ModelHarbor is about to have oMLX look for new models, because files on the SSD changed | That would unload everything, so ModelKnots waits up to 5 minutes for it before each load. If it does not come, the test is skipped and the reason stored. Have a look at ModelHarbor's Engines page then |
 | A model cannot be loaded or fails | The error is stored and the run goes on |
 | The provider does not answer | ModelKnots waits up to 1 minute for it before each test, then stores that test as failed |
 | A load or an answer takes longer than 10 minutes | It is stopped and stored as failed, and the run goes on |

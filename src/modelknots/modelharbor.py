@@ -124,18 +124,20 @@ class ModelHarbor:
         except Problem as problem:
             return Catalog(problem=str(problem))
 
+    def refresh_is_pending(self) -> bool:
+        """Whether it still has to have the engine look for new models, which unloads everything.
+        Never fails: without an answer nobody knows of one, and its agent gets no order for it."""
+        try:
+            return self._get("/api/engines", lambda answer: _awaits_refresh(self._engine(answer)))
+        except Problem:
+            return False
+
     def _get[T](self, path: str, read: Callable[[Any], T]) -> T:
         assert self._api
         return self._api.get(path, read, within_s=ANSWER_S)
 
     def _models(self, answer: Any) -> dict[str, set[int | None]]:
-        engine = self._engine(
-            [
-                (host["host"] + "/" + engine["name"], engine)
-                for host in answer["hosts"]
-                for engine in host["engines"]
-            ]
-        )
+        engine = self._engine(answer)
         # ModelHarbor may replace files that an engine uses while it takes that engine to be down.
         if engine["status"] != "reachable":
             raise Problem(
@@ -146,9 +148,14 @@ class ModelHarbor:
             models.setdefault(model["model"], set()).add(model["artifact_id"])
         return models
 
-    def _engine(self, listed: list[tuple[str, Any]]) -> Any:
+    def _engine(self, answer: Any) -> Any:
         """The one behind the provider. Taking another one for it would store a wrong revision for
         good, so in doubt it is none."""
+        listed = [
+            (host["host"] + "/" + engine["name"], engine)
+            for host in answer["hosts"]
+            for engine in host["engines"]
+        ]
         named = "modelharbor_engine in the config file"
         address, wanted = self._provider.address, self._provider.modelharbor_engine
         if wanted:
@@ -168,6 +175,11 @@ class ModelHarbor:
                 f"{named}: {_names(found)}"
             )
         return found[0][1]
+
+
+def _awaits_refresh(engine: Any) -> bool:
+    # An agent that cannot reach the engine, or does not report, does not refresh it either.
+    return engine["pending_refresh"] is not None and engine["status"] == "reachable"
 
 
 def _names(listed: list[tuple[str, Any]]) -> str:

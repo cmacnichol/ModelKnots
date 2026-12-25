@@ -38,6 +38,9 @@ ASK_AGAIN_S = 5
 BUSY_S = 300
 """How long to wait for a model that is answering a request: before a test, before a repetition and
 at the end."""
+REFRESH_S = 300
+"""How long to wait before a load for ModelHarbor to have the engine look for new models."""
+ASK_MODELHARBOR_S = 1
 HOST_CHECK_IS_OLD_S = 5
 """When to look at the host again, because the load had to wait."""
 AWAY_S = 60
@@ -59,12 +62,19 @@ class Plan:
     """The models that were loaded when the run began."""
     check_host: Callable[[], HostCheck | None]
     """Tells what else is on the host. None without a Berth."""
+    refresh_is_pending: Callable[[], bool] | None
+    """Tells whether ModelHarbor will unload everything as soon as nothing is in use. None without a
+    ModelHarbor."""
     is_fixed: bool
     """Whether the provider serves one model from its start to its end. Then no load is measured."""
 
 
 class _Skipped(Exception):
     """The test did not load the model, for this reason."""
+
+
+class _WaitedTooLong(Problem):
+    pass
 
 
 def carry_out(
@@ -166,7 +176,7 @@ class _TestInProgress:
     def _begin_first_answer(self, attempt: int) -> Snapshot:
         """When nothing is in use and nothing in memory, with a host check right before."""
         def begin() -> Snapshot:
-            return self._begin() if attempt == 1 else self._wait_for_others(keep=None)
+            return self._begin() if attempt == 1 else self._empty()
 
         self._check_host("before")
         checked = time.monotonic()
@@ -178,11 +188,35 @@ class _TestInProgress:
         return snapshot
 
     def _begin(self) -> Snapshot:
-        """When nothing is in use and nothing in memory."""
-        snapshot = _clear(self.provider, self.say, only_when_idle=True)
-        if snapshot.busy():
-            raise _Skipped(_still(snapshot))
-        return snapshot
+        """The same as `_empty`, but it leaves everything alone while anything is in use."""
+        try:
+            return self._empty(only_when_idle=True)
+        except _WaitedTooLong as waited:
+            raise _Skipped(str(waited)) from None
+
+    def _empty(self, *, only_when_idle: bool = False) -> Snapshot:
+        """When the engine is ready for a load: nothing is in use, nothing in memory, and no refresh
+        of ModelHarbor will come in between."""
+        snapshot = self._wait_for_others(only_when_idle=only_when_idle)
+        if not self.plan.refresh_is_pending:
+            return snapshot
+        began = time.monotonic()
+        is_waiting = False
+        while self.plan.refresh_is_pending():
+            if time.monotonic() - began >= REFRESH_S:
+                raise _WaitedTooLong(
+                    f"ModelHarbor had not refreshed the engine after {_minutes(REFRESH_S)} of "
+                    "waiting"
+                )
+            if not is_waiting:
+                limit = _minutes(REFRESH_S)
+                self.say(f"Waiting for ModelHarbor to refresh the engine, up to {limit}")
+            is_waiting = True
+            time.sleep(ASK_MODELHARBOR_S)
+            # It refreshes only while nothing is loaded.
+            self._wait_for_others(only_when_idle=only_when_idle)
+        # Someone may have loaded a model while ModelHarbor was asked.
+        return self._wait_for_others(only_when_idle=only_when_idle)
 
     def _read_configuration_again(self, before: Configuration) -> None:
         verdict = SETTINGS_UNKNOWN
@@ -261,6 +295,7 @@ class _TestInProgress:
         snapshot = self._wait_for_others(keep=model)
         if model in snapshot.ready():
             return snapshot
+        self._empty()
         self.say(f"Loading {model} again, because it was no longer in memory")
         self._load()
         # Directly after a load a model is slower, so this answer is not a sample.
@@ -270,11 +305,13 @@ class _TestInProgress:
             raise Problem(f"someone else unloaded {model} over and over")
         return snapshot
 
-    def _wait_for_others(self, *, keep: str | None) -> Snapshot:
+    def _wait_for_others(
+        self, *, keep: str | None = None, only_when_idle: bool = False
+    ) -> Snapshot:
         """Until nothing is in use, and nothing in memory except this model, if it is."""
-        snapshot = _clear(self.provider, self.say, keep=keep)
+        snapshot = _clear(self.provider, self.say, keep=keep, only_when_idle=only_when_idle)
         if snapshot.busy():
-            raise Problem(_still(snapshot))
+            raise _WaitedTooLong(_still(snapshot))
         return snapshot
 
 

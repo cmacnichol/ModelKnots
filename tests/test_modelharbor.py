@@ -7,36 +7,14 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from conftest import to_layout
-from fake_modelharbor import NAS, SSD, Artifact, Engine, FakeModelHarbor
+from conftest import REVISION, to_layout
+from fake_modelharbor import NAS, SSD, Artifact, Engine
 from serving import NOBODY
 
 from modelknots import modelharbor
 from modelknots.results import Results
 
 QWEN, GEMMA = "Qwen3-30B-4bit", "Gemma-4"
-REVISION = "0123456789abcdef0123456789abcdef01234567"
-
-
-@pytest.fixture
-def harbor(omlx):
-    """One that watches the simulated oMLX and knows its first model."""
-    engine = Engine([(QWEN, 7)], url=omlx.address)
-    artifact = Artifact(7, "qwen3-30b", "mlx-community/Qwen3-30B-4bit", REVISION)
-    with FakeModelHarbor([engine], [artifact]).running() as fake:
-        yield fake
-
-
-@pytest.fixture
-def start_with(start, harbor, studio):
-    """Runs a test with this ModelHarbor, and its first engine, in the config file."""
-
-    def start_with(*more, named="host-1/omlx", **how):
-        name = f"    modelharbor_engine: {named}\n" if named else ""
-        config = f"{studio}{name}\nmodelharbor:\n  address: {harbor.address}\n"
-        return start(*more, config=config, **how)
-
-    return start_with
 
 
 def test_a_result_names_what_exactly_was_tested(start_with, run):
@@ -452,8 +430,10 @@ def test_modelharbor_is_not_asked_during_an_answer_or_between_load_and_answer(
     start_with()
 
     steps = [line.split()[0] for line in omlx.log]
-    look = ["modelharbor"] * 3
-    assert steps == [*look, *look, "load", "chat", "chat", "chat", "chat", *look, "unload"]
+    chats = ["chat"] * 4
+    assert [step for step in steps if step != "modelharbor"] == ["load", *chats, "unload"]
+    at = steps.index("load")
+    assert steps[at : at + 5] == ["load", *chats]
 
 
 def test_only_reading_requests_go_to_modelharbor_and_nothing_private(start_with, harbor, omlx):
