@@ -7,6 +7,7 @@ import sqlite3
 import stat
 import threading
 import time
+from contextlib import closing
 from urllib.parse import urlsplit
 
 import conftest
@@ -27,7 +28,7 @@ from keeping import (
 )
 from past import past_run
 
-from modelknots import lasting, results, storage
+from modelknots import lasting, measure, results, storage
 from modelknots.results import Results
 
 QWEN, GEMMA, GLM = "Qwen3-30B-4bit", "Gemma-4", "GLM-5-4bit"
@@ -229,6 +230,23 @@ def test_what_was_measured_is_shown_also_when_the_cleaning_up_is_interrupted(
 
     assert result.code == 1 and "Median of 2" in result.out
     assert "note: run 1 is not stored to its end" in result.out
+
+
+def test_a_model_that_stays_loaded_is_named_all_the_same(start, omlx, cable, monkeypatch):
+    monkeypatch.setattr(measure, "BUSY_S", 0.05)
+    phi = omlx.models[2]
+
+    def cut(number):
+        if number == 3:
+            cable.cut()
+            phi.loaded, phi.running = True, 1
+
+    omlx.on_chat = cut
+
+    result = start()
+
+    assert result.code == 1 and NOT_STORED in result.out
+    assert f"note: {phi.id}" in result.out
 
 
 def test_what_is_stored_already_is_not_called_missing(start, cable, when_it_says):
@@ -457,7 +475,7 @@ def test_the_lock_is_taken_again_while_a_model_is_copied(
     locked = []
 
     def look(path):
-        if cable.connected > 2 and not locked and glm.assigned == SSD:
+        if glm.assigned == SSD and glm.copies.get(SSD) != "verified" and not locked:
             locked.extend(locked_runs(tmp_path))
 
     when_it_says("Waiting for ModelHarbor to copy", cable.drop)
@@ -487,6 +505,18 @@ def test_others_who_were_there_only_during_a_sample_are_seen_although_storing_to
     assert [state for state, in stored("SELECT state FROM sample ORDER BY id")] == [
         "valid", "valid", "invalid", "valid", "valid",
     ]
+
+
+@only_in_a_file
+def test_the_reason_stays_when_sqlite_has_already_undone_what_belongs_together(tmp_path):
+    """It does that itself when the disk is full, for example."""
+    with (
+        closing(storage.FileStorage(tmp_path / FILE.name, create=True)) as file,
+        pytest.raises(storage.StorageFailed, match="the disk is full"),
+        file.all_or_nothing(),
+    ):
+        file.execute("ROLLBACK")
+        raise storage.StorageFailed("the results file", "the disk is full")
 
 
 @only_in_a_file
@@ -610,7 +640,7 @@ def test_a_disk_without_room_is_noticed_before_the_question(
 def test_a_file_that_really_grows_no_more_ends_the_run_and_keeps_what_it_has(
     start, omlx, run, monkeypatch
 ):
-    """SQLite's own answer to that, which also ends what was to be stored in one piece."""
+    """With SQLite's own answer to that."""
     prepare = results.prepare
 
     def limit(file, *, create):
@@ -619,7 +649,7 @@ def test_a_file_that_really_grows_no_more_ends_the_run_and_keeps_what_it_has(
         file.execute(f"PRAGMA max_page_count = {size + 3}")
 
     monkeypatch.setattr(results, "prepare", limit)
-    omlx.text = "word " * 3000
+    omlx.separator = " word" * 50
 
     result = start()
 
