@@ -30,6 +30,8 @@ class BuiltIn:
 
 BUILT_IN = (
     BuiltIn("three-men-in-a-boat", "English prose, to be retold at length", 16_000),
+    BuiltIn("sqlite-printf", "C code, to write tests for", 18_000),
+    BuiltIn("the-spring-chart", "The background of a story, to write it", 16_000),
 )
 STORED = "stored:"
 """In front of the name of one that is stored with the results."""

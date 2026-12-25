@@ -34,7 +34,7 @@ def test_an_unknown_name_says_which_there_are(start, omlx):
     assert result.code == 1 and start.asked == 0 and omlx.chats == []
     assert result.err == (
         "error: the prompt four-men could not be read, because there is no such file. "
-        "Built in: three-men-in-a-boat\n"
+        "Built in: three-men-in-a-boat, sqlite-printf, the-spring-chart\n"
     )
 
 
@@ -42,6 +42,8 @@ def test_they_are_listed_with_what_they_are_for(run, start, studio):
     assert run("prompts").out.splitlines() == [
         "Built in",
         "  three-men-in-a-boat  about 16,000 tokens  English prose, to be retold at length",
+        "  sqlite-printf        about 18,000 tokens  C code, to write tests for",
+        "  the-spring-chart     about 16,000 tokens  The background of a story, to write it",
     ]
 
     start()
@@ -67,4 +69,5 @@ def test_nobody_has_edited_one(each):
     counts = [int(count.replace(",", "")) for count in re.findall(r"\| ([\d,]+) \(tok", about)]
 
     assert prompt.read_built_in(each).fingerprint == known
-    assert counts and all(abs(count - each.tokens) < 1_000 for count in counts)
+    # Tokenizers differ most in how fine they split code.
+    assert counts and all(abs(count - each.tokens) < each.tokens / 10 for count in counts)

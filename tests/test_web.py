@@ -757,9 +757,15 @@ def test_a_prompt_without_a_name_or_text_is_refused(app, sent, why):
     assert "characters" not in browser.get("/prompts").text
 
 
-def test_the_built_in_prompt_can_be_read(app):
-    page = app().get("/prompts/show?name=three-men-in-a-boat")
-    assert "Montmorency" in page.text
+@pytest.mark.parametrize("name, part", [
+    ("three-men-in-a-boat", "Montmorency"),
+    ("sqlite-printf", '#include "sqliteInt.h"'),
+    ("the-spring-chart", "It is called the Spring Chart."),
+])
+def test_a_built_in_prompt_can_be_read(app, name, part):
+    browser = app()
+    assert name in browser.get("/prompts").text
+    assert part in browser.get(f"/prompts/show?name={name}").text
 
 
 # Beside the service

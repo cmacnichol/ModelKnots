@@ -449,9 +449,13 @@ Each test loads the model, sends the prompt for a first answer, then sends it th
 ```text
 Built in
   three-men-in-a-boat  about 16,000 tokens  English prose, to be retold at length
+  sqlite-printf        about 18,000 tokens  C code, to write tests for
+  the-spring-chart     about 16,000 tokens  The background of a story, to write it
 ```
 
-[prompts](prompts/README.md) says where each is from. Results can only be compared when the prompt is the same, so each has a series of its own.
+Choose the one that is closest to what you use the models for. The kind of text can change the speed, most of all when the engine drafts. `sqlite-printf` has the model write code, `the-spring-chart` has it make up a story, and `three-men-in-a-boat` has it retell what it read. To test a model with another prompt, start another run.
+
+[prompts](prompts/README.md) says where each is from, and how long it is for two families of models. Results can only be compared when the prompt is the same, so each has a series of its own.
 
 To remember something about a run, such as what you changed before it, add `--note "TEXT"`. A [note](#a-note-about-a-run) can also be written later.
 
