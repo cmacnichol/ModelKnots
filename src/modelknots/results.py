@@ -36,13 +36,13 @@ Place = Path | PostgresConfig
 
 TESTED, FAILED, SKIPPED = OUTCOMES = ("tested", "failed", "skipped")
 """What can become of a test."""
-IS_OVER = (
-    "(test.ended IS NOT NULL OR run.ended IS NOT NULL OR EXISTS "
-    "(SELECT 1 FROM run AS later WHERE later.provider = run.provider "
-    "AND (later.started, later.id) > (run.started, run.id)))"
+HAS_ENDED = "(test.ended IS NOT NULL OR run.ended IS NOT NULL)"
+WAS_STOPPED = (
+    "EXISTS (SELECT 1 FROM run AS later WHERE later.provider = run.provider "
+    "AND (later.started, later.id) > (run.started, run.id))"
 )
-"""Whether a test is. One without an end may still be going on until a later run of its provider
-began. After that, its run was stopped."""
+"""Whether a run without an end was, unless another ModelKnots has its lock. That happens when two
+computers have a provider of the same name."""
 AT_ONCE = 100
 """How many figures to store with one statement."""
 
@@ -360,11 +360,12 @@ class Results:
         """How much each load of the test read. Known only after them."""
         with self._storage.all_or_nothing():
             self._storage.execute(
-                "UPDATE test SET loaded_bytes = ?, load_bytes_per_s = ? / load_s WHERE id = ?",
+                "UPDATE test SET loaded_bytes = ?, load_bytes_per_s = ? / NULLIF(load_s, 0) "
+                "WHERE id = ?",
                 (loaded_bytes, loaded_bytes, test),
             )
             self._storage.execute(
-                "UPDATE sample SET load_bytes_per_s = ? / load_s WHERE test_id = ?",
+                "UPDATE sample SET load_bytes_per_s = ? / NULLIF(load_s, 0) WHERE test_id = ?",
                 (loaded_bytes, test),
             )
 
@@ -469,10 +470,18 @@ class Results:
 
     def lacks_figures(self) -> bool:
         """Whether a test that is over has none yet."""
-        return bool(self._storage.execute(
-            f"SELECT 1 FROM test JOIN run ON run.id = test.run_id WHERE {IS_OVER} AND NOT EXISTS "
-            "(SELECT 1 FROM figures WHERE test_id = test.id) LIMIT 1"
-        ))
+        return bool(self._over("NOT EXISTS (SELECT 1 FROM figures WHERE test_id = test.id)"))
+
+    def _over(self, which: str = "1 = 1") -> list[int]:
+        """The tests that are over, of those that `which` is true of."""
+        rows = self._storage.execute(
+            f"SELECT test.id, test.run_id, {HAS_ENDED} AS has_ended FROM test "
+            f"JOIN run ON run.id = test.run_id WHERE ({HAS_ENDED} OR {WAS_STOPPED}) AND {which} "
+            "ORDER BY test.id"
+        )
+        doubtful = {row["run_id"] for row in rows if not row["has_ended"]}
+        going_on = {run for run in doubtful if self._storage.is_locked_by_others(run)}
+        return [row["id"] for row in rows if row["has_ended"] or row["run_id"] not in going_on]
 
     def set_figures(
         self, calculate: Callable[[Sequence[StoredRun]], Mapping[int, Mapping[str, object]]]
@@ -481,16 +490,14 @@ class Results:
         two did this at the same time, older figures could take the place of newer ones."""
         with self._storage.one_at_a_time():
             # Before the results are read, since another test may end meanwhile.
-            over = self._storage.execute(
-                f"SELECT test.id FROM test JOIN run ON run.id = test.run_id WHERE {IS_OVER}"
-            )
+            over = self._over()
             figures = calculate(self.read_all())
             stored = {
                 row["test_id"]: row for row in self._storage.execute("SELECT * FROM figures")
             }
             changed = [
                 {"test_id": test, **figures[test]}
-                for test in (row["id"] for row in over)
+                for test in over
                 if not _is_as_stored(figures[test], stored.get(test))
             ]
             for rows in batched(changed, AT_ONCE):
@@ -534,14 +541,14 @@ def _name(where: Place | Storage) -> str:
 class _Rows:
     """What belongs to some runs, each by the number of what it is a part of."""
 
-    tests: Mapping[int, Sequence[Row]]
-    samples: Mapping[int, Sequence[Row]]
-    copies: Mapping[int, Sequence[Row]]
-    copied: Mapping[int, Sequence[Row]]
+    tests: defaultdict[int, list[Row]]
+    samples: defaultdict[int, list[Row]]
+    copies: defaultdict[int, list[Row]]
+    copied: defaultdict[int, list[Row]]
 
 
-def _by(column: str, rows: Sequence[Row]) -> Mapping[int, Sequence[Row]]:
-    found = defaultdict(list)
+def _by(column: str, rows: Sequence[Row]) -> defaultdict[int, list[Row]]:
+    found: defaultdict[int, list[Row]] = defaultdict(list)
     for row in rows:
         found[row[column]].append(row)
     return found

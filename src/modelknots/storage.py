@@ -66,6 +66,9 @@ class Storage(Protocol):
         """Shows every other ModelKnots until `close` that this run is still going on, or is taken
         care of. False when another one has it. Whoever kept it and was stopped has it no more."""
 
+    def is_locked_by_others(self, run: int) -> bool:
+        """Whether another ModelKnots has the lock of this run. It takes none."""
+
     def close(self) -> None: ...
 
 
@@ -120,14 +123,26 @@ class FileStorage:
 
     def lock(self, run: int) -> bool:
         if run not in self._locks:
-            # Where SQLite keeps the files it needs beside this one, also when this is a link.
-            path = self._path.resolve()
             with self._failing():
-                lock = Lock.take(path.with_name(f"{path.name}-run{run}"))
+                lock = Lock.take(self._path_of_lock(run))
             if not lock:
                 return False
             self._locks[run] = lock
         return True
+
+    def _path_of_lock(self, run: int) -> Path:
+        """Where SQLite keeps the files it needs beside this one, also when this is a link."""
+        path = self._path.resolve()
+        return path.with_name(f"{path.name}-run{run}")
+
+    def is_locked_by_others(self, run: int) -> bool:
+        if run in self._locks:
+            return False
+        with self._failing():
+            lock = Lock.take(self._path_of_lock(run))
+        if lock:
+            lock.release()
+        return not lock
 
     def runs_of_others(self) -> list[int]:
         """Those that another ModelKnots has locked."""

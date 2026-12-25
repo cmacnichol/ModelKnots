@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from keeping import (
     DATABASE,
+    FILE,
     SERVER,
     login_for_charts,
     on_the_server,
@@ -41,6 +42,7 @@ from modelknots import cli, comparing, figures, results, tables
 from modelknots.comparing import Entry
 from modelknots.modelharbor import Copied, CopiedModel
 from modelknots.results import Results
+from modelknots.storage import FileStorage
 
 BUSY = "The host was busy"
 COPIED = Copied((CopiedModel("qwen3-30b", "nas", "ready", 17 * 10**9),), 60.5, 12.25, None)
@@ -327,6 +329,17 @@ def test_the_address_of_the_provider_is_not_named_but_a_long_version_is(run, cha
     assert charted()[1].changes == "address changed\nengine version from 0.8.9 to 0.9.0.1"
 
 
+def test_a_load_that_took_no_time_has_no_speed(run, charted):
+    past_run(Past(load_s=0))
+    with closing(Results(place(), create=False)) as store:
+        # As when the first answer never came.
+        store.set_load(1, 0)
+        store.set_loaded_bytes(1, 3_000_000_000)
+
+    assert run("show").code == 0
+    assert (charted()[0].load_s, charted()[0].load_from_memory) == (0, None)
+
+
 def test_a_new_test_can_join_two_series(run, charted):
     past_run(Past("Old-name", artifact=None))
     past_run()
@@ -553,6 +566,26 @@ def test_a_test_that_may_still_be_going_on_has_none_yet(run, charted, change):
     assert [(row.model, row.outcome) for row in charted()] == [
         (QWEN, "tested"), (GEMMA, "failed"), ("Phi-5", "tested"), ("Phi-5", "tested")
     ]
+
+
+def test_a_run_has_not_been_stopped_while_another_modelknots_has_its_lock(run, charted, change):
+    """As when two computers have a provider of the same name."""
+    past_run(Past(), Past(GEMMA), ended=False)
+    change("UPDATE test SET ended = NULL WHERE id = 2")
+    past_run(Past("Phi-5"))
+
+    with closing(FileStorage(FILE, create=False) if not SERVER else on_the_server(DATABASE)) as its:
+        if SERVER:
+            its.execute("SELECT pg_advisory_lock(%s, 1)", (0x4D4B4E54,))
+        else:
+            assert its.lock(1)
+        run("show")
+        assert [row.model for row in charted()] == [QWEN, "Phi-5"]
+        with closing(Results(place(), create=False)) as store:
+            assert not store.lacks_figures()
+
+    run("show")
+    assert [row.outcome for row in charted()] == ["tested", "failed", "tested"]
 
 
 def test_two_at_once_leave_the_newer_ones(run, charted, monkeypatch):

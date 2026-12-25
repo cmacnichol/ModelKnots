@@ -38,6 +38,8 @@ class Taken:
     new: Mapping[int, int]
     known: Mapping[int, int]
     """Those that the database had already. They stay as they are there."""
+    cut_off: Sequence[int]
+    """Those of them that have ended in the file since, but not in the database."""
 
 
 def take_over(file: Path, database: PostgresConfig) -> Taken:
@@ -77,11 +79,13 @@ def _take(runs: Sequence[Row], old: Storage, new: Storage) -> Taken:
     # Until this is over, no other run begins, and nobody else takes the same runs over. Those that
     # are going on can still store their results.
     new.execute("LOCK TABLE run IN SHARE ROW EXCLUSIVE MODE")
-    there = new.execute(f"SELECT id, {', '.join(IDENTITY)} FROM run ORDER BY id")
+    there = new.execute(f"SELECT id, ended, {', '.join(IDENTITY)} FROM run ORDER BY id")
     known = _known(runs, there)
     missing = [run for run in runs if run["id"] not in known]
+    without_end = {run["id"] for run in there if not run["ended"]}
+    cut_off = [run["id"] for run in runs if run["ended"] and known.get(run["id"]) in without_end]
     if not missing:
-        return Taken({}, known)
+        return Taken({}, known, cut_off)
     if there:
         after = max(run["id"] for run in there) + 1
         numbers = {run["id"]: number for number, run in enumerate(missing, after)}
@@ -110,7 +114,7 @@ def _take(runs: Sequence[Row], old: Storage, new: Storage) -> Taken:
         ])
     # Unlike `nextval`, this is undone too when something fails.
     new.execute(f"ALTER TABLE run ALTER COLUMN id RESTART WITH {max(numbers.values()) + 1}")
-    return Taken(numbers, known)
+    return Taken(numbers, known, cut_off)
 
 
 def _known(runs: Iterable[Row], there: Iterable[Row]) -> dict[int, int]:

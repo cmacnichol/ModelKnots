@@ -111,10 +111,17 @@ postgresql:
 |---|---|---|
 | `address` | Yes | The server, and its port if it is not 5432 |
 | `database` | Yes | One in UTF-8. It has to exist already |
-| `user` | Yes | Its owner, or a user who may make a schema in it |
+| `user` | Yes | The owner of the database, or another user who may make a schema in it. The same on every computer, because the tables belong to whoever has made them |
 | `password_env` | Yes | The name of the environment variable that holds the password |
 
 All commands use the database from then on. `--results PATH` still chooses a file. ModelKnots makes its tables at the first run, in a schema of their own named `modelknots`, and a newer version brings them up to date. A chart program can read [the figures of each test](#figures-for-charts) there.
+
+An administrator of the server, such as `postgres`, can make both with `psql`:
+
+```sql
+CREATE ROLE modelknots LOGIN PASSWORD 'choose one';
+CREATE DATABASE modelknots OWNER modelknots ENCODING 'UTF8' TEMPLATE template0;
+```
 
 The driver is an optional extra. `uv sync` in this folder installs it with the tools for development, and this one without them:
 
@@ -141,7 +148,7 @@ Everything comes over: the tests with their samples and configurations, the note
 - **In an empty database the runs keep their numbers.** Beside other runs they get new ones, and "Taken" says which. `show`, `compare` and `series` go by when a run began and not by its number, so the older runs still come first.
 - **You can do it again**, for example after another run with `--results`. Only the runs that the database does not have yet come over. The others are listed under "Known" and stay as they are in the database, also when their note has changed in the file since.
 - **All of it comes over or nothing.** When it breaks off, the database is as it was before.
-- **While a run is still going on in the file, it is refused.** Wait until the run has ended.
+- **While a run is still going on in the file, it is refused.** Wait until the run has ended. ModelKnots cannot see that of a run by an older version, or in a copy of the file. Such a run comes over as far as it got, and the next time you are told that the rest is only in the file.
 
 ## Listing a provider's models
 
@@ -668,7 +675,7 @@ When a run tested one model under two names, each test is in the series that `mo
 
 ### A login for charts
 
-The table holds no answers, no prompts and no addresses. When a change names an address, it only says what has changed. Why a test failed is not in it at all. So give a chart program a login of its own that can read this table and nothing else. Once ModelKnots has made its tables, run this in the database, with a password of your own and as a user who may make logins, such as `postgres`:
+The table holds no answers, no prompts and no addresses. When a change names an address, it only says what has changed. Why a test failed is not in it at all. So give a chart program a login of its own that can read this table and nothing else. Once ModelKnots has made its tables, run this in the database, with a password of your own and as an administrator of the server, such as `postgres`:
 
 ```sql
 CREATE ROLE modelknots_charts LOGIN PASSWORD 'choose one';

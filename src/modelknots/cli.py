@@ -405,8 +405,8 @@ def _stored(
         place = config.load_postgresql(arguments.config or config.DEFAULT_PATH)
     with closing(results.Results(place or results.DEFAULT_PATH, create=False)) as store:
         yield store
-        # Last, so that nobody waits for it. Some are missing after an update of ModelKnots and
-        # after a run that was stopped.
+        # Last, because the command is done whatever comes of it. Some are missing after an update
+        # of ModelKnots and after a run that was stopped.
         _bring_figures_up_to_date(store, only_if_missing=not to_change)
 
 
@@ -451,7 +451,12 @@ def _take_over(arguments: argparse.Namespace) -> int:
     print(f"Into      {database}")
     print(wording.headed("Taken", _numbers(taken.new) or ["nothing"]))
     if taken.known:
-        print(wording.headed("Known", [*_numbers(taken.known), "What was there stays as it is"]))
+        lines = [*_numbers(taken.known), "What was there stays as it is"]
+        for run in taken.cut_off:
+            lines.append(
+                f"run {run} was taken over before it had ended. The rest of it is only in the file"
+            )
+        print(wording.headed("Known", lines))
     # Last, because the runs are there whatever comes of it.
     with closing(results.Results(database, create=False)) as store:
         _bring_figures_up_to_date(store)

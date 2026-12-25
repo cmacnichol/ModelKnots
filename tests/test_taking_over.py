@@ -437,6 +437,27 @@ def test_only_what_is_new_in_the_file_comes_over(run, take_over):
 
 
 @only_in_postgresql
+def test_it_says_which_run_was_taken_over_before_its_end(take_over):
+    """As from a copy of the file that was made meanwhile, or while an older version ran."""
+    past_run(where=MINE)
+    past_run(Past(), Past(GEMMA), where=MINE)
+    with closing(sqlite3.connect(MINE)) as db, db:
+        db.execute("UPDATE run SET ended = NULL WHERE id = 2")
+    # It is stopped or still going on, which nobody can tell.
+    take_over()
+    assert take_over().under("Known") == ["runs 1 to 2, as runs 1 to 2",
+                                          "What was there stays as it is"]
+    with closing(sqlite3.connect(MINE)) as db, db:
+        db.execute("UPDATE run SET ended = started")
+
+    assert take_over().under("Known") == [
+        "runs 1 to 2, as runs 1 to 2",
+        "What was there stays as it is",
+        "run 2 was taken over before it had ended. The rest of it is only in the file",
+    ]
+
+
+@only_in_postgresql
 @pytest.mark.parametrize("others", [0, 1])
 def test_two_at_once_take_it_over_only_once(run, at, others):
     """Whether or not the database has its tables already."""

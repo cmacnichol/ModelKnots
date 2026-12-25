@@ -17,6 +17,7 @@ from keeping import (
     opened,
     place,
     section,
+    statements_of_the_readme,
 )
 from past import GEMMA, NEW, QWEN, UNVERIFIED, VALID, Past, artifact, failed, past_run, skipped
 
@@ -211,6 +212,39 @@ def test_a_schema_that_was_made_for_the_user_is_enough(start, studio, user):
     mine = user("CREATE SCHEMA modelknots AUTHORIZATION {user}")
 
     assert start(config=studio + mine).code == 0
+
+
+@only_in_postgresql
+def test_another_user_is_told_that_the_right_is_missing(run, start, studio, user):
+    """And not that the tables are someone else's."""
+    past_run()
+    other = user("GRANT CREATE ON DATABASE {database} TO {user}")
+
+    for result in (run("show", config=studio + other), start(config=studio + other)):
+        assert result.code == 1
+        assert result.err.endswith(
+            " cannot be used for results (permission denied for schema modelknots)\n"
+        )
+    assert start.asked == 0
+
+
+@only_in_postgresql
+def test_the_readme_makes_a_database_that_is_enough(start, studio, monkeypatch):
+    name, password = f"{DATABASE}_made", "for-Results-1234567890"
+    statements = statements_of_the_readme("CREATE DATABASE")
+    for theirs, ours in (("modelknots", name), ("'choose one'", f"'{password}'")):
+        assert theirs in statements
+        statements = statements.replace(theirs, ours)
+    monkeypatch.setenv("MODELKNOTS_TEST_MADE", password)
+    config = section(database=name, user=name, password_env="MODELKNOTS_TEST_MADE")
+    with closing(on_the_server("postgres")) as db:
+        try:
+            for statement in statements.strip().splitlines():
+                db.execute(statement)
+            assert start(config=studio + config).code == 0
+        finally:
+            db.execute(f"DROP DATABASE IF EXISTS {name}")
+            db.execute(f"DROP ROLE IF EXISTS {name}")
 
 
 @only_in_postgresql

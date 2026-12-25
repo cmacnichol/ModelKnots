@@ -69,14 +69,20 @@ def on_the_server(database: str):
     )
 
 
+def statements_of_the_readme(what: str) -> str:
+    """The SQL there that does this."""
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    [found] = [each for each in re.findall(r"```sql\n(.*?)```", readme, re.DOTALL) if what in each]
+    return found
+
+
 @contextmanager
 def login_for_charts() -> Iterator:
     """A connection of the login that the README makes for a chart program."""
     import psycopg
     from psycopg.conninfo import make_conninfo
 
-    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
-    [statements] = re.findall(r"```sql\n(.*?)```", readme, re.DOTALL)
+    statements = statements_of_the_readme("modelknots_charts")
     # Of its own for each test process, since logins belong to the whole server.
     login, password = f"{DATABASE}_charts", "for-Charts-1234567890"
     for theirs, ours in (

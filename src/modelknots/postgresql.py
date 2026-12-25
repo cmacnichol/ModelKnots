@@ -96,8 +96,11 @@ class PostgresStorage:
         [found] = self.execute(
             "SELECT to_regclass('layout') AS layout, "
             f"(SELECT count(*) FROM pg_class WHERE relnamespace = to_regnamespace('{SCHEMA}')) "
-            "AS others"
+            f"AS others, has_schema_privilege(to_regnamespace('{SCHEMA}'), 'USAGE') AS is_open"
         )
+        if found["is_open"] is False:
+            # Its tables cannot be seen then, so it would look like the schema of someone else.
+            raise StorageFailed(self.where, f"permission denied for schema {SCHEMA}")
         if found["layout"] is None:
             # -1 is no layout of ModelKnots.
             return -1 if found["others"] else None
@@ -131,6 +134,14 @@ class PostgresStorage:
                 return False
             self._locks.add(run)
         return True
+
+    def is_locked_by_others(self, run: int) -> bool:
+        return bool(self.execute(
+            "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = ? AND objid = ? "
+            "AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) "
+            "AND pid != pg_backend_pid()",
+            (LOCKS, run),
+        ))
 
     def close(self) -> None:
         self._db.close()
