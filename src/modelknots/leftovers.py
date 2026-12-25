@@ -83,6 +83,9 @@ class Leftovers:
             return False
         copies = self._results.copies_left()
         for copy in copies:
+            if not self._harbor.is_at(copy.modelharbor):
+                self._offer_to_dismiss(self._results, copy)
+                continue
             try:
                 self._see_to(self._results, copy)
             except Problem as problem:
@@ -112,6 +115,24 @@ class Leftovers:
             undone.put_back()
         for undone in self._for_later:
             undone.wait_until_taken_off()
+
+    def _offer_to_dismiss(self, results: Results, copy: StoredCopy) -> None:
+        """For one whose ModelHarbor nobody can ask. It would be named at every run otherwise."""
+        if copy.is_put_back:
+            # The rest was up to that ModelHarbor.
+            return
+        self._show((
+            *_nobody_knows(
+                copy,
+                Problem(f"the config file does not name the ModelHarbor at {copy.modelharbor}"),
+            ),
+            "Once you dismiss it, no run names it or offers to undo it any more, even when the "
+            "config file names that ModelHarbor again",
+        ))
+        if self._agrees("Dismiss it?"):
+            results.forget_copy(copy.id)
+        else:
+            self._say_that_it_stays(copy.loan.model.alias)
 
     def _see_to(self, results: Results, copy: StoredCopy) -> None:
         left = self._look_at(results, copy)
@@ -171,8 +192,6 @@ class Leftovers:
         """None when nothing is left, or when it only waits for ModelHarbor. What needs nothing any
         more is not looked at again. Raises a problem when nobody can tell."""
         loan = copy.loan
-        if not self._harbor.is_at(copy.modelharbor):
-            raise Problem(f"the config file does not name the ModelHarbor at {copy.modelharbor}")
         requests = self._requests()
         request = None
         if not copy.is_put_back:

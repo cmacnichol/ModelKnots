@@ -367,7 +367,8 @@ For a model without an assigned tier, the question is whether to move it back.
 | It is loaded | It gets its old tier back, and ModelHarbor takes it off the SSD once it is unloaded. The run unloads nothing for that before you have agreed to it |
 | ModelHarbor copies it or takes it off during the run, also after a no | The run waits for that before its next load, and repeats a sample that it disturbed |
 | A draft model came along and stays on the SSD | It is named, because nobody can have it taken off alone |
-| ModelHarbor does not answer, or the config file names another one | The run says what may be left and goes on. The next one looks again |
+| ModelHarbor does not answer | The run says what may be left and goes on. The next one looks again |
+| The config file does not name that ModelHarbor any more | The question is whether to dismiss it. Then no run names it again. ModelKnots changes nothing there, so check yourself what is on that SSD |
 
 What is still not as it was is named once more at the end of the run. Only `run` does all this. The other commands change nothing in ModelHarbor and do not ask it about this. A run in another window that is still going on is not taken for a stopped one: as long as it runs, it keeps a file such as `modelknots.db-run12` locked beside the results file. The file is empty, and one that a stopped run left does no harm.
 
@@ -385,7 +386,7 @@ Copies    qwen3-30b-long, 35.0 GB, from nas to ssd, which has room for 250.0 GB
 ```
 
 - **The model goes back to the fastest ready tier that has it.** When only the archive has it, it is refused before anything is copied, because ModelHarbor does not move a model there once.
-- **A draft model stays on the SSD after such a move, and a `note:` at the end of the run names it.** ModelHarbor lets nobody move it alone. When the model has an assigned tier, its draft model is taken off with it, unless a model without one needs it too. A draft model that was on the SSD before always stays.
+- **A draft model stays on the SSD after such a move, and a `note:` at the end of the run names it.** ModelHarbor lets nobody move it alone, but offers to take it off once it was unused for some time, 14 days unless you changed that. When the model has an assigned tier, its draft model is taken off with it, unless a model without one needs it too. A draft model that was on the SSD before always stays.
 - ModelHarbor may copy the model to the SSD again by itself when its `demand` rule is automatic, because the test counts as use. The run then ends with a `note:`, if that has begun by then.
 
 #### What the copy took

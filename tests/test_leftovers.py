@@ -23,6 +23,7 @@ ARCHIVE = "archive"
 RESULTS = "data/modelknots.db"
 TOKEN_ENV = "MODELHARBOR_TEST_TOKEN"
 GIVE_BACK = "Assign glm-5 to nas again? [y/N]"
+DISMISS = "Dismiss it? [y/N]"
 AFTERWARDS = "Assign glm-5 to nas again after this run? [y/N]"
 WITHDRAW = "Withdraw that request? [y/N]"
 START = "Start? [y/N]"
@@ -495,15 +496,66 @@ def test_another_modelharbor_is_not_asked(stop, start, harbor, studio, glm, conf
     other = f"\nmodelharbor:\n  address: {NOBODY}\n" if configured == "another" else ""
     asked = len(harbor.received)
 
-    result = start(models=(QWEN,), config=studio + other)
+    answers = ["n", "y"]
+    result = start(models=(QWEN,), config=studio + other, answer=lambda: answers.pop(0))
 
-    assert start.questions == [START] and result.code == 0
+    assert start.questions == [DISMISS, START] and result.code == 0
     assert len(harbor.received) == asked and glm.assigned == SSD
     assert result.under("Leftover")[1:] == [
         "Before that its assigned tier was nas",
         "Nothing can be done about it now: the config file does not name the ModelHarbor at "
         f"{harbor.address}",
+        "Once you dismiss it, no run names it or offers to undo it any more, even when the config "
+        "file names that ModelHarbor again",
     ]
+    assert "glm-5 stays as it is. The next run asks again" in result.out
+
+
+@pytest.mark.parametrize("assigned", [NAS, None])
+def test_what_is_left_at_a_modelharbor_that_is_gone_can_be_dismissed(
+    stop, again, start, harbor, studio, glm, moves, copies, assigned
+):
+    glm.assigned = assigned
+    stop(COPIED)
+    asked, sent = len(harbor.received), moves()
+
+    result = start(models=(QWEN,), config=studio)
+
+    assert start.questions == [DISMISS, START] and result.code == 0
+    assert copies() == [(False, False, True)]
+    assert "stays as it is" not in result.out
+    result = start(models=(QWEN,), config=studio)
+    assert start.questions == [START] and "Leftover" not in result.out
+    # Nor when it is there again.
+    assert len(harbor.received) == asked
+    result = again()
+    assert start.questions == [START] and "Leftover" not in result.out
+    assert moves() == sent and glm.copies[SSD] == "verified"
+
+
+def test_only_what_is_left_at_a_modelharbor_that_is_gone_can_be_dismissed(
+    stop, again, start, harbor, copies
+):
+    """One that does not answer now may do so for the next run."""
+    stop(COPIED)
+    harbor.answers = (503, b"", {})
+
+    result = again()
+
+    assert start.questions == [START] and "may still be assigned to ssd" in result.out
+    assert copies() == [(False, False, False)]
+
+
+def test_nothing_is_asked_about_what_a_modelharbor_that_is_gone_had_yet_to_take_off(
+    stop, start, studio, copies
+):
+    """It got its tier back, and the rest was up to that ModelHarbor."""
+    stop("Waiting for ModelHarbor to take glm-5 off")
+
+    result = start(models=(QWEN,), config=studio)
+
+    assert start.questions == [START] and "Leftover" not in result.out
+    assert copies() == [(True, False, False)]
 
 
 # The admin token

@@ -150,10 +150,11 @@ Until `taken_off`, it may still be on `tier`. `brings` is what came along, as JS
 `artifact`, `name` and `bytes`, and in `stays` whether ModelHarbor leaves it on `tier`. When a run
 ends before `put_back` or `taken_off`, the next one sees to it, so both can be later than the run.
 It finds the request among ModelHarbor's by the `request_note`. Neither matters any more once the
-copy is `forgotten`, because the request changed nothing or someone else has decided about the model
-since. `copy_s` is what the transfer took with the check of the files, on ModelHarbor's clock. It is
-a part of the end-to-end time, and `unknown_reason` says why it is empty. `waited_s` is the rest of
-the time from `asked` until the engine listed the model, and no part of the end-to-end time.
+copy is `forgotten`, because the request changed nothing, someone else has decided about the model
+since, or the user has dismissed it. `copy_s` is what the transfer took with the check of the files,
+on ModelHarbor's clock. It is a part of the end-to-end time, and `unknown_reason` says why it is
+empty. `waited_s` is the rest of the time from `asked` until the engine listed the model, and no
+part of the end-to-end time.
 `copied` has each model that was transferred for a copy, the tested one first and then what came
 along, such as its draft model. Its `source_tier` is the one it really came from. A test that found
 its model copied for an earlier test of the run has no `copy`."""
@@ -593,7 +594,7 @@ class Results:
         self._db.execute("UPDATE copy SET taken_off = ? WHERE id = ?", (_now(), copy))
 
     def forget_copy(self, copy: int) -> None:
-        """When there is nothing for ModelKnots to undo any more."""
+        """When there is nothing for ModelKnots to undo any more, or the user has dismissed it."""
         self._db.execute("UPDATE copy SET forgotten = ? WHERE id = ?", (_now(), copy))
 
     def copies_left(self) -> list[StoredCopy]:

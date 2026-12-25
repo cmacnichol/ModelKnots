@@ -377,7 +377,7 @@ How a leftover of a stopped run is cleaned up, since issue 18:
 - A request that was cancelled may still have had the model copied before, as when a run stops between withdrawing it and asking for the move back. Then the question says that nobody can tell.
 - What came along and stays is named in the question. When it is all that is left, it is named once.
 - When the copy was still going on and the next run names the model, it is given back first and then copied again for its test.
-- A row whose ModelHarbor is no longer in the config file is named at every run, because nobody can tell what became of it.
+- A row whose ModelHarbor is no longer in the config file is named at every run, because nobody can tell what became of it, until the user dismisses it (decided on 2026-12-25). Then it is forgotten like the others, and stays so when that ModelHarbor is back in the config file. One that does not answer cannot be dismissed, because it may do so for the next run.
 
 How models without an assigned tier and draft models are copied, since issue 20:
 
@@ -456,6 +456,7 @@ The service of step 4 serves it. Choose models, start runs, manage prompts and c
 ### Step 6: changes in the sister projects
 
 - **ModelHarbor** shows the latest results and a link on a model's page, read-only, and leaves benchmark traffic out of its usage counts.
+- **ModelHarbor** takes a draft model without an assigned tier off the serving tier together with the last model there that needs it (decided on 2026-12-25, no issue yet). Now it stays after a one-time move back, and nobody can move it alone. ModelHarbor only offers to take it off when it was unused for `idle_days`, 14 unless changed. Once it does this, ModelKnots waits for that removal too, and its question and note no longer say that the draft model stays.
 - **ModelHarbor's plan** still lists "benchmark records" under phase 4. Remove that and record the decision for a dedicated app.
 - **Berth** gets a way to reserve the host for a test, and a command that loads a model without a request ([Berth #103](https://github.com/cmacnichol/Berth/issues/103), opened 2026-12-24). Its documented API has neither.
 
