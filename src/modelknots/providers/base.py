@@ -51,6 +51,9 @@ class Snapshot:
     """How many loads the engine has finished since it started, if it tells."""
     is_fixed: bool = False
     """The provider serves one model from its start to its end, so it cannot unload it."""
+    unseen: tuple[str, ...] = ()
+    """The engines behind the provider that it cannot look into at this moment. Nobody can tell what
+    they have in memory."""
 
     def busy(self) -> list[str]:
         """The models that answer a request, or that are loading and so may have one waiting."""
@@ -204,6 +207,16 @@ class Provider(Protocol):
 
 def engine_name(engine: str, version: str | None) -> str:
     return f"{engine} {version}" if version else f"{engine}, version unknown"
+
+
+def other_task_by_name(model: str) -> str | None:
+    """For providers that list a model for another task like any other."""
+    if re.search(r"(?i)rerank", model):
+        return "reranking model, by its name"
+    # Not "embedded" or "embers".
+    if re.search(r"(?i)embedding|(?<![a-z])embed(?![a-z])", model):
+        return "embedding model, by its name"
+    return skip_reason_by_name(model)
 
 
 def skip_reason_by_name(model: str) -> str | None:

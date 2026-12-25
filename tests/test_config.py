@@ -76,6 +76,7 @@ def test_a_missing_key_variable_is_named_and_nothing_is_sent(run, omlx, studio, 
 
 SECRET = "sk-pasted-Secret-1234567890"
 ONE = "providers: [{name: a, type: omlx, address: 'http://h'}]\n"
+BERTH = "name: a, type: berth, address: 'http://h'"
 
 
 @pytest.mark.parametrize(
@@ -99,6 +100,10 @@ ONE = "providers: [{name: a, type: omlx, address: 'http://h'}]\n"
         f"{ONE}modelharbor: {{address: 'http://u:{SECRET}@h'}}\n",
         f"{ONE}modelharbor: {{address: 'http://h', token: {SECRET}}}\n",
         f"{ONE}modelharbor: {{address: 'http://h', key_env: {SECRET}}}\n",
+        f"providers: [{{{BERTH}, key_env: MY_KEY, admin_key_env: {SECRET}}}]",
+        f"providers: [{{{BERTH}, key_env: {SECRET}, admin_key_env: MY_KEY}}]",
+        f"providers: [{{{BERTH}, key_env: MY_KEY, admin_key: {SECRET}}}]",
+        f"providers: [{{name: a, type: {SECRET}, address: 'http://h', admin_key_env: MY_KEY}}]",
     ],
 )
 def test_a_key_written_into_the_config_file_is_refused_and_not_printed(run, config):
@@ -233,6 +238,25 @@ def test_a_line_break_after_the_key_does_not_matter(run, omlx, studio, monkeypat
             )
         ),
         (f"{ONE}berth: {{address: 'http://h:8080', key_env: MY_KEY}}", "berth"),
+        # Berth has one key for requests and another for all else.
+        *(
+            (f"providers: [{{{BERTH}{keys}}}]", "needs both key_env, for the variable")
+            for keys in ("", ", key_env: MY_KEY", ", admin_key_env: MY_ADMIN_KEY")
+        ),
+        (
+            f"providers: [{{{BERTH}, key_env: MY_KEY, admin_key_env: my-key}}]",
+            "admin_key_env must be the name of an environment variable, in capitals with an "
+            "underscore, such as MODELKNOTS_ADMIN_KEY. The admin key goes in that variable",
+        ),
+        (
+            f"providers: [{{{BERTH}, key_env: MY_KEY, admin_key_env: MY_ADMIN_KEY, "
+            "berth: {address: 'http://h:8080', key_env: MY_KEY}}]",
+            "One of type berth is asked itself, so take that part out",
+        ),
+        (
+            "providers: [{name: a, type: omlx, address: 'http://h', admin_key_env: MY_KEY}]",
+            "admin_key_env is only for a provider of type berth",
+        ),
         (f"{ONE}modelharbor:", "address"),
         (f"{ONE}modelharbor: http://h:8765", "address"),
         (f"{ONE}modelharbor: {{address: 'h:8765'}}", "address"),

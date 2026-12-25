@@ -1,17 +1,19 @@
 """The provider types. Everything a type does differently is in its own module here."""
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 
 from modelknots.config import ProviderConfig
 from modelknots.problems import Problem
 from modelknots.providers.base import Provider, Snapshot
+from modelknots.providers.berth import BerthProvider
 from modelknots.providers.llama_server import LlamaServer
 from modelknots.providers.omlx import Omlx
 
 TYPES: dict[str, Callable[[ProviderConfig], Provider]] = {
     "omlx": Omlx,
     "llama-server": LlamaServer,
+    "berth": BerthProvider,
 }
 
 SETTINGS_BY_NAME = {"llama-server"}
@@ -23,6 +25,12 @@ def connect(config: ProviderConfig) -> Provider:
     if config.type not in TYPES:
         raise Problem(f"the type of provider {config.name!r} must be one of: {', '.join(TYPES)}")
     return TYPES[config.type](config)
+
+
+def revisions_of(provider: Provider) -> Callable[[], Mapping[str, str | None]] | None:
+    """How to ask it for the exact revision of each model, in ModelHarbor's words. None for a
+    provider that does not know where its models are from."""
+    return provider.revisions if isinstance(provider, BerthProvider) else None
 
 
 def mark_skipped(

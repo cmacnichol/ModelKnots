@@ -2,7 +2,7 @@
 
 providers:
   - name: studio                          # what you call it on the command line
-    type: omlx                            # or llama-server
+    type: omlx                            # or llama-server, or berth
     address: http://ai-01.example.lan:8000
     # The NAME of the environment variable that holds the key, in capitals with an underscore. The
     # key itself never goes into this file. oMLX needs its main key. Leave this out when the provider
@@ -28,6 +28,15 @@ providers:
   - name: workstation
     type: llama-server
     address: http://127.0.0.1:8080
+
+  # Berth, to test the models that it serves, in whichever engine. Its presets are the workloads. It
+  # needs both keys: key_env names the variable with an inference key, admin_key_env the one with an
+  # admin key. A run unloads every model of this Berth. It takes no part named berth.
+  # - name: front-door
+  #   type: berth
+  #   address: http://ai-01.example.lan:8080
+  #   key_env: MODELKNOTS_BERTH_INFERENCE_KEY
+  #   admin_key_env: MODELKNOTS_BERTH_ADMIN_KEY
 
 # Optional. With ModelHarbor's address, each result also names the model's alias, source repository,
 # exact revision, quantization and format, and a run can have ModelHarbor copy a model to the SSD for

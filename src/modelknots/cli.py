@@ -194,12 +194,14 @@ def _count(text: str) -> int:
 def _models(arguments: argparse.Namespace) -> int:
     settings = config.load(arguments.config or config.DEFAULT_PATH)
     setup = settings.provider(arguments.provider)
-    snapshot = providers.mark_skipped(providers.connect(setup).look(), setup)
+    provider = providers.connect(setup)
+    snapshot = providers.mark_skipped(provider.look(), setup)
     _list(setup, snapshot)
     try:
         if snapshot.is_fixed:
             raise Problem(f"{setup.name} serves only the model it was started with")
-        library = ModelHarbor(settings.modelharbor, setup).library()
+        revisions = providers.revisions_of(provider)
+        library = ModelHarbor(settings.modelharbor, setup, revisions).library()
     except Problem as problem:
         print(f"\nnote: what ModelHarbor could copy is not listed: {problem}")
     else:
@@ -220,7 +222,7 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
     text = prompt.read(arguments.prompt)
     provider = providers.connect(setup)
     snapshot = provider.look()
-    harbor = ModelHarbor(settings.modelharbor, setup)
+    harbor = ModelHarbor(settings.modelharbor, setup, providers.revisions_of(provider))
     store = results.Results.for_a_run(place, _say)
     if store:
         at_the_end.enter_context(closing(store))
@@ -275,6 +277,8 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
             "A model that someone else loads during the run is unloaded too, once it is idle."
         )
     print(f"Unloads   {unloads}")
+    if snapshot.unseen:
+        print(f"Unseen    {_unseen(snapshot)}. Until someone can, no sample is valid")
     if host:
         _say_what_else_is_loaded(host, setup)
     if not store:
@@ -607,6 +611,11 @@ def _say(line: str) -> None:
     print(line, flush=True)
 
 
+def _unseen(snapshot: Snapshot) -> str:
+    names = " and ".join(snapshot.unseen)
+    return f"nobody can tell now what {names} has in memory"
+
+
 def _use(active: Active) -> str:
     if active.preparing:
         return "preparing a request"
@@ -627,6 +636,8 @@ def _list(provider: ProviderConfig, snapshot: Snapshot) -> None:
     print(f"Engine    {engine_name(snapshot.engine, snapshot.version)}")
     print(f"Loaded    {', '.join(loaded) or 'nothing'}")
     print(f"Active    {', '.join(active) or 'no requests'}")
+    if snapshot.unseen:
+        print(f"Unseen    {_unseen(snapshot)}")
 
     width = max((len(model.id) for model in snapshot.models), default=0)
     chat = [model for model in snapshot.models if not model.skip_reason]

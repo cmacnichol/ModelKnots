@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, models that are not on the SSD can be copied there for their tests, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. The results are in a file or in [PostgreSQL](#results-in-postgresql), where a [dashboard for Grafana](#the-dashboard-for-grafana) can draw them. It works through oMLX and through the `llama-server` of llama.cpp. It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor that also copied models for their tests, and with one model file under several names on a real `llama-server` (b10099). PostgreSQL 18, Grafana 11.5.2 and ModelKnots itself were tried in containers on one computer, with Docker Compose and as a stack in a Swarm of one node. There, only the engine was a simulated one. Everything else, such as the presets of oMLX, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, models that are not on the SSD can be copied there for their tests, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time. The results are in a file or in [PostgreSQL](#results-in-postgresql), where a [dashboard for Grafana](#the-dashboard-for-grafana) can draw them. It works through oMLX, through the `llama-server` of llama.cpp and [through Berth](#berth). It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor that also copied models for their tests, and with one model file under several names on a real `llama-server` (b10099). PostgreSQL 18, Grafana 11.5.2 and ModelKnots itself were tried in containers on one computer, with Docker Compose and as a stack in a Swarm of one node. There, only the engine was a simulated one. Berth as a provider was tried with a real Berth on one computer, but with simulated engines behind it. Everything else, such as the presets of oMLX, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -27,13 +27,14 @@ Each entry under `providers` is one provider, a connection through which ModelKn
 | Setting | Required | Description |
 |---|---|---|
 | `name` | Yes | What you call the provider on the command line |
-| `type` | Yes | `omlx`, or `llama-server` with [some things to know](#llama-server) |
+| `type` | Yes | `omlx`, or `llama-server` or `berth` with some things to know: [llama-server](#llama-server), [Berth](#berth) |
 | `address` | Yes | Where it listens, such as `http://ai-01.example.lan:8000` |
-| `key_env` | No | The name of the environment variable that holds the key, in capitals with an underscore. oMLX needs its main key, `llama-server` the one it was started with |
+| `key_env` | No | The name of the environment variable that holds the key, in capitals with an underscore. oMLX needs its main key, `llama-server` the one it was started with, and Berth an inference key |
+| `admin_key_env` | For `berth` only | The same for Berth's admin key. Berth needs both |
 | `skip` | No | Models never to test unless you name them |
 | `ssd_read_gb_per_s` | No | How many GB per second the SSD of the provider's host reads, such as `7.4`. ModelKnots needs it to [recognise loads from memory](#the-load) |
 | `modelharbor_engine` | No | What ModelHarbor calls this engine, such as `studio/omlx`. Only needed when ModelKnots [cannot tell](#the-artifact) |
-| `berth` | No | The Berth on the provider's host, see below |
+| `berth` | No | The Berth on the provider's host, see below. Not for a provider of type `berth` |
 
 The key itself stays out of the file. ModelKnots reads it from the variable and never prints it. When that variable is not set, ModelKnots reads the key from the file that a variable of the same name with `_FILE` at its end names, such as `MODELKNOTS_STUDIO_KEY_FILE`. That is how Docker hands over secrets, and it works for the password of a database too. ModelKnots connects directly and ignores a proxy set for the computer.
 
@@ -47,7 +48,7 @@ modelharbor:
 
 `key_env` names the variable with ModelHarbor's admin token. It is only needed for [copying a model for its test](#a-model-that-is-not-on-the-ssd), and only when ModelHarbor has such a token. [The artifact](#the-artifact) says what the address alone adds.
 
-[Berth](https://github.com/cmacnichol/Berth) is optional too. An engine reports only itself, while Berth knows what is loaded in every engine it uses on the same host. Add it to the provider that is on its host:
+[Berth](https://github.com/cmacnichol/Berth) is optional too. An engine reports only itself, while Berth knows what is loaded in every engine it uses on the same host. Add it to the provider that is on its host. To test the models that Berth itself serves, [make it a provider](#berth) instead.
 
 ```yaml
   - name: studio
@@ -94,6 +95,45 @@ parallel = 1
 | Drafting from n-grams | With `ngram-mod` or `ngram-cache`, the engine guesses tokens from its earlier answers. Every sample has the same prompt, so it can be faster than an answer to a new one. Such samples are unverified |
 
 **When `llama-server` was started with a model, it serves only that one, and nothing can load or unload it.** ModelKnots tests it all the same. The model stays loaded, and its load and the end-to-end time are "not measured". `llama-server` then does not tell what it was started with. So such a result has no fingerprint, and a comparison names the decisions of the engine under "Unknown". What is known, such as the context window of each slot, is listed under "Saved for the model". When the model drafts, its samples are unverified, because nobody can tell what it drafts from.
+
+### Berth
+
+[Berth](https://github.com/cmacnichol/Berth) loads models into several engines and passes requests on to them. As a provider of its own, it has the models of all of them tested in the way its clients get them:
+
+```yaml
+  - name: front-door
+    type: berth
+    address: http://ai-01.example.lan:8080
+    key_env: MODELKNOTS_BERTH_INFERENCE_KEY
+    admin_key_env: MODELKNOTS_BERTH_ADMIN_KEY
+```
+
+ModelKnots needs both keys. Berth answers prompts only with an inference key, and loads, unloads and shows its models only with an admin key.
+
+| | |
+|---|---|
+| Presets | A model is an alias of Berth. Its presets are `default`, which is the alias itself, and every workload that leads to it. A workload that is itself called `default` is listed as `workload:default` |
+| Skipped models | Those that Berth cannot serve, with its reason, and those for another task than `chat`. Berth takes a model for a chat model until its owner says otherwise, so ModelKnots also looks at the name and at the workloads |
+| Files that are not on the SSD | With ModelHarbor's catalog, Berth would have them copied before the load. Such a model is not tested, and neither is one whose draft model is not there. When a copy begins all the same, the test fails and the load is withdrawn |
+| Load | From asking Berth for the model until Berth says that it is loaded. When Berth has not begun after 10 seconds, the test fails with what it waited for |
+| Models that Berth did not load | They may be in use in its oMLX, and nobody can tell. No run starts beside one. Berth unloads it by itself when nobody uses it |
+| Resident models | A run unloads them too, and they stay unloaded until someone asks for them or Berth starts again |
+| Memory | What Berth measured when the model was loaded, never what it reserves. "Unknown" when it had measured nothing by then |
+| Prompt cache | Each engine gets the switch that it understands. `mlx-serve` has none, so each prompt begins with a line of its own |
+| Artifact | With ModelHarbor's address, the one whose revision Berth has loaded. That works when Berth has its models from ModelHarbor's catalog, and `modelharbor_engine` is not needed. A local artifact has no revision to know it by and is unknown |
+| Copies for a test | ModelKnots has no model copied through a provider of this type |
+
+**Berth does not tell everything about its engines**, and that limits what a result can say:
+
+| What it does not tell | What follows |
+|---|---|
+| The version of the engine, and what it was started with | No result has a fingerprint, and a comparison names the decisions of the engine under "Unknown" |
+| What oMLX itself is set to, which can be changed at any time | Samples of a model in oMLX are unverified |
+| What `mlx-serve` guesses from earlier answers | Its samples are unverified, except for the first answer |
+| What is loaded in an oMLX that does not answer | Samples are unverified until it answers again, for the models of every engine. The question before a run says so |
+| How much of the files a load has read | Nobody can tell whether a load came from memory |
+
+The models that Berth starts a `llama-server` for can have valid samples. An oMLX that Berth does not use is better tested directly.
 
 ### Results in PostgreSQL
 
@@ -337,7 +377,7 @@ Skipped
   Qwen3-30B-DFlash       draft model
 ```
 
-Behind each chat model are its presets. With `llama-server` that is only the default. With oMLX these are the default and the profiles exposed as models. An exposed profile that is itself called `default` is listed as `profile:default`. oMLX takes some OCR and image models for chat models, so ModelKnots also looks at the name.
+Behind each chat model are its presets. With `llama-server` that is only the default. With oMLX these are the default and the profiles exposed as models. An exposed profile that is itself called `default` is listed as `profile:default`. With Berth they are the default and [the workloads](#berth). oMLX takes some OCR and image models for chat models, so ModelKnots also looks at the name.
 
 With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), the list goes on with the models that are not on the SSD:
 
@@ -516,7 +556,7 @@ Others    before: phi-4-14b-q4 in llama-server, 10.7 GB reserved, 10.1 GB measur
 
 "Reserved" is what Berth keeps free for a model, and "measured" what it takes, which may be too low. For a model that Berth found in an engine but did not load, it does not know whether there are requests.
 
-Do not test an engine that Berth itself uses: Berth unloads every model there that it did not load. The tested model would also be listed as something else.
+Do not test an engine directly when Berth itself uses it: Berth unloads every model there that it did not load. The tested model would also be listed as something else. Test it [through Berth](#berth). Such a provider has no lines about others, because Berth's models are then the provider's own, and they count when samples are judged.
 
 When Berth does not answer, the run goes on. The output and the result then say "not checked" and why. **None of this changes whether a sample is valid**, because that goes by the provider alone. When there were requests after a test, look at its samples with care, and test again if they are far apart.
 
@@ -696,7 +736,7 @@ ModelKnots reads the configuration before the load and again after the samples, 
 | Host | Chip, GPU cores and memory |
 | Memory limit | How much memory the engine allowed itself right before the load |
 
-`llama-server` reports less. "Saved for the model" is what it starts the model with, and "decided" what came of it, such as the context window of each slot, and what a request gets when it does not say it. It does not report the host or a memory limit.
+`llama-server` reports less. "Saved for the model" is what it starts the model with, and "decided" what came of it, such as the context window of each slot, and what a request gets when it does not say it. It does not report the host or a memory limit. Berth names the engine and what it gives that for the model, and its budget as the memory limit, but [not the rest](#berth).
 
 The fingerprint after `Config` is the same for two tests when nothing in the first four parts differs that may affect the speed. The model's name, favourites, the details of a feature that is off and a saved temperature do not change it. `--configuration` lists such settings as "without effect".
 

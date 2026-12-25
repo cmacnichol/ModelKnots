@@ -5,7 +5,7 @@ ModelKnots tests through a **provider** the user has set up, which may be an eng
 ## Considered options
 
 - **oMLX only.** The simplest start, and oMLX reports the most. But its direct calls end when it moves behind Berth, and other engines could never be compared.
-- **Always through Berth.** One interface for every engine. But ModelKnots would then need Berth, and Berth has no command that only loads a model ([Berth #103](https://github.com/cmacnichol/Berth/issues/103)).
+- **Always through Berth.** One interface for every engine. But ModelKnots would then need Berth, and Berth had no command that only loads a model at that time ([Berth #103](https://github.com/cmacnichol/Berth/issues/103), done since).
 - **Write the settings before a test and restore them afterwards.** Any combination could be tested without preparing it. But a crash during a run would leave a live service with test settings.
 
 ## Consequences

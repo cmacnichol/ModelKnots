@@ -2,7 +2,7 @@
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 from uuid import uuid4
 
@@ -26,11 +26,13 @@ def ask(
     cache_switch: str | None,
     figures: Callable[[dict[str, Any]], dict[str, float]],
     path: str = PATH,
+    check: Callable[[Mapping[str, str]], None] = lambda _: None,
 ) -> Answer:
     """`extra` is what this engine needs in the request beside the usual. `cache_switch` names what
     in `extra` or `headers` keeps its prompt cache out. An engine without such a switch gets a
     prompt that begins like no other. `figures` takes the engine's own times and speeds from the
-    chunk with the token counts. `path` is where this engine is asked, if not at the usual one."""
+    chunk with the token counts. `path` is where this engine is asked, if not at the usual one.
+    `check` gets the headers of the answer, and raises a problem when another model gave it."""
     if not cache_switch:
         prompt = f"{uuid4().hex}\n{prompt}"
     body = {
@@ -48,7 +50,7 @@ def ask(
     parts: dict[str, list[str]] = {"reasoning_content": [], "content": []}
 
     started = time.perf_counter()
-    with api.stream(path, body, headers) as lines, api.understanding(path):
+    with api.stream(path, body, headers, check) as lines, api.understanding(path):
         for line in lines:
             now = time.perf_counter()
             if not line.startswith("data:"):
