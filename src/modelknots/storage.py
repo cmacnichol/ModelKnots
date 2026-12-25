@@ -48,11 +48,14 @@ class Storage(Protocol):
     def all_or_nothing(self) -> AbstractContextManager[None]:
         """When something within it fails, everything stays as it was."""
 
+    def one_at_a_time(self) -> AbstractContextManager[None]:
+        """All or nothing too, and every other ModelKnots waits here meanwhile."""
+
     def layout(self) -> int | None:
         """None when there are no tables yet."""
 
     def changing_tables(self) -> AbstractContextManager[None]:
-        """All or nothing too, and only one ModelKnots at a time."""
+        """One at a time, with what the first table needs."""
 
     def change_tables(self, statement: str) -> None:
         """One of `tables`."""
@@ -97,6 +100,9 @@ class FileStorage:
             raise
         self.execute("COMMIT")
 
+    def one_at_a_time(self) -> AbstractContextManager[None]:
+        return self.all_or_nothing()
+
     def layout(self) -> int | None:
         with self._failing():
             layout: int = self._db.execute("PRAGMA user_version").fetchone()[0]
@@ -104,7 +110,7 @@ class FileStorage:
         return None if layout == 0 and is_empty else layout
 
     def changing_tables(self) -> AbstractContextManager[None]:
-        return self.all_or_nothing()
+        return self.one_at_a_time()
 
     def change_tables(self, statement: str) -> None:
         self.execute(statement)

@@ -463,7 +463,18 @@ How the results of a file come over, since issue 23 (`modelknots take-over FILE`
 - **The number of a run says nothing about its age any more**, because older runs can come over later. Go by `started`, as `read_all` does.
 - **Every run now locks itself at its start**, not only once it has a copy. Otherwise a run without a copy could come over half done, and would then count as known.
 - The table `run` is locked for these few seconds. Another run that is going on can store its tests and samples meanwhile. One that begins or ends, or gets a note, waits.
-- A new column comes over by itself. A new table has to be added to `PARTS`, unless it is calculated from the others: a comment in `take_over` marks where to call that.
+- A new column comes over by itself. A new table has to be added to `PARTS`, unless it is calculated from the others, as `figures` is. The command has that done after the transaction.
+
+The figures of each test for charts, since issue 25 (layout 11, in the file too). The README has the [columns and the login](README.md#figures-for-charts):
+
+- **`figures.bring_up_to_date(results)` is the one function to call** after anything that changes results, such as taking over a file. It calculates the rows of all tests again and writes those that differ, because a new test can show that two series are one. It runs at the end of a run, however that ended, after `note`, and in `show`, `compare` and `series` when a test has no row. It never fails but returns what to tell the user. Do not call it within a transaction.
+- The numbers come from `comparing.py` and `results.py`, which `show` and `series` use too. Nothing is calculated in SQL.
+- **A row has one series, while `series` can show one test in two:** when a run held a model under two names and another run only one of them. So a test belongs to the series that `series RUN/NAME` shows for it (`comparing.every_series`).
+- A test without an end may still be going on, so it gets its row only once its run has ended or its provider has a later run. Then it has failed.
+- `changes` leaves out every value that looks like an address, also in a setting: the `device` of `llama-server` can name another computer. The reason why a test failed is not stored there at all.
+- A series goes by `started`, as a chart does, and not by the numbers of the runs.
+- For 1,000 tests it takes 18 statements and less than half a second with a server on the same computer. A results file cannot be written to meanwhile: 0.3 s for 1,000 tests and 2.4 s for 5,000. Others wait for up to 5 s.
+- **Never drop the table in a later change,** because the rights of the login for charts go with it. How to add a column is in `tables.py`.
 
 **Done when** a change between two oMLX versions is visible in a chart.
 

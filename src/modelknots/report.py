@@ -222,12 +222,11 @@ def _memory(test: StoredTest) -> list[str]:
 
 def _verdicts(test: StoredTest) -> list[str]:
     lines = []
-    if test.measured:
-        used = {sample.verdict.state for sample in test.usable}
+    if test.state:
         why = {
             State.VALID: "",
             State.UNVERIFIED: ", used because none is valid",
-        }.get(used.pop() if used else State.INVALID, ", so there is no median")
+        }.get(test.state, ", so there is no median")
         lines.append(f"Samples   {wording.states(test)}{why}")
     verdicts = {sample.verdict for sample in test.samples}
     if len(verdicts) == 1 < len(test.samples):

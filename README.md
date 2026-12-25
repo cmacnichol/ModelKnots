@@ -114,7 +114,7 @@ postgresql:
 | `user` | Yes | Its owner, or a user who may make a schema in it |
 | `password_env` | Yes | The name of the environment variable that holds the password |
 
-All commands use the database from then on. `--results PATH` still chooses a file. ModelKnots makes its tables at the first run, in a schema of their own named `modelknots`, and a newer version brings them up to date.
+All commands use the database from then on. `--results PATH` still chooses a file. ModelKnots makes its tables at the first run, in a schema of their own named `modelknots`, and a newer version brings them up to date. A chart program can read [the figures of each test](#figures-for-charts) there.
 
 The driver is an optional extra. `uv sync` in this folder installs it with the tools for development, and this one without them:
 
@@ -637,6 +637,51 @@ The series is the one that the latest test of that name is part of. `RUN/NAME` s
 Two runs are paired by model, preset, prompt and output length, whatever the provider. Tests without a partner are listed.
 
 When the source repository and the quantization of both tests are known, these decide whether it is the same model, even if its name has changed. Otherwise its name in the engine decides. So results from before you used ModelHarbor can still be compared, and "Unknown" then names the artifact. A series also holds tests of unknown source under any other name that its model has had in this provider. With `llama-server`, a name also stands for the settings. So two tests under different names never belong to one series and are not paired, but you can still name both to [compare them](#two-tests).
+
+## Figures for charts
+
+ModelKnots stores what it has calculated for each test, so that a chart shows the same as `show` and `series`. That is the table `figures`, with one row for each test. It is in a results file too, but it is meant for a chart program that reads [the database](#results-in-postgresql).
+
+| Column | What it holds |
+|---|---|
+| `test_id`, `run`, `started` | Its number, the number of its run, and when the test itself began. `show` and `series` have the time when its run began |
+| `series` | The series it is in, by the name of the first test there, such as `1/Qwen3-30B-4bit`. `modelknots series 1/Qwen3-30B-4bit` shows the same one |
+| `provider`, `model`, `preset`, `prompt`, `prompt_fingerprint`, `output_tokens` | What the user chose. `model` is its name in the engine, and `prompt` the name of the file |
+| `engine`, `engine_version`, `source_repository`, `quantization`, `revision`, `configuration_fingerprint` | What it was tested with |
+| `changes` | What changed since the test before it in the series, in words, one change in each line |
+| `run_note` | The [note](#a-note-about-a-run) about its run |
+| `outcome` | `tested`, `failed` or `skipped`. Only a test that was `tested` has anything in the columns from `samples` on |
+| `copy`, `copy_s` | Whether ModelHarbor copied the model: `none`, `for this test` or `for an earlier test` of the run. And how long that took |
+| `samples`, `samples_used` | Whether the [samples](#which-samples-count) that the speeds are made of are `valid` or `unverified`, and how many they are. `invalid` when none counts |
+| `prompt_tokens`, `prompt_tokens_per_s`, `generation_tokens_per_s`, `time_to_first_token_s` | The medians, and how many tokens the prompt had |
+| `first_answer` | Whether the first answer was `valid`, `unverified` or `invalid`. The load and the end-to-end time are only there when it was not invalid |
+| `load_s`, `load_from_memory`, `load_timed_by_engine` | The load. **Leave out one from memory when you compare loads** |
+| `end_to_end_s`, `end_to_end_without_copy_s`, `end_to_end_is_incomplete` | The end-to-end time. It holds the copy when that was for this test, unless it is incomplete, because nobody can tell how long the copy took |
+
+Times are in seconds. What was not measured or is not known is empty and never 0. A column that answers yes or no has 1 or 0, and is empty when nobody can tell.
+
+ModelKnots fills the table at the end of a run, after a [note](#a-note-about-a-run) and after [taking over a file](#results-from-before). When a test has no row yet, for example after an update of ModelKnots or after a run that was stopped, the next `show`, `compare` or `series` adds it. A test that may still be going on gets its row later. If the figures cannot be stored, a `note:` says why, and the results themselves are stored all the same.
+
+The name of a series changes when an older test comes before its first one, for example after taking over a file.
+
+When a run tested one model under two names, each test is in the series that `modelknots series` shows for it. Then `modelknots series` can show a test that is in another series here.
+
+### A login for charts
+
+The table holds no answers, no prompts and no addresses. When a change or an error names an address, it only says that something changed or failed. So give a chart program a login of its own that can read this table and nothing else. Once ModelKnots has made its tables, run this in the database, with a password of your own and as a user who may make logins, such as `postgres`:
+
+```sql
+CREATE ROLE modelknots_charts LOGIN PASSWORD 'choose one';
+GRANT CONNECT ON DATABASE modelknots TO modelknots_charts;
+GRANT USAGE ON SCHEMA modelknots TO modelknots_charts;
+GRANT SELECT ON modelknots.figures TO modelknots_charts;
+```
+
+A note about a run is stored as you wrote it, so keep out of it what the readers of the charts should not see. This shows the latest test of every series:
+
+```text
+SELECT DISTINCT ON (series) * FROM modelknots.figures ORDER BY series, started DESC, test_id DESC;
+```
 
 ## Development
 

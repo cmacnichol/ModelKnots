@@ -31,7 +31,7 @@ from past import (
     skipped,
 )
 
-from modelknots import results, taking_over
+from modelknots import comparing, results, taking_over
 from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
 from modelknots.modelharbor import Brought, Copied, CopiedModel, Copyable, Loan
@@ -312,6 +312,50 @@ def test_older_runs_with_higher_numbers_are_still_the_older_ones(run, take_over,
 
 
 @only_in_postgresql
+def test_each_test_has_its_figures_for_charts_afterwards(run, take_over, at):
+    at(3)
+    past_run(Past(artifact=artifact(revision=NEW)), where=place())
+    run("show")
+    at(1)
+    past_run(Past(), failed(GEMMA), where=MINE)
+    at(2)
+    past_run(Past(), where=MINE)
+
+    assert take_over().err == ""
+
+    with opened(Path()) as db:
+        found = db.execute(
+            "SELECT run, series, outcome, changes FROM figures ORDER BY started, test_id"
+        ).fetchall()
+    changed = found[-1][3]
+    assert found == [
+        (2, f"2/{QWEN}", "tested", None),
+        (2, f"2/{GEMMA}", "failed", None),
+        (3, f"2/{QWEN}", "tested", None),
+        (1, f"2/{QWEN}", "tested", changed),
+    ]
+    assert changed and changed in run("series", f"2/{QWEN}").out
+
+
+@only_in_postgresql
+def test_the_runs_come_over_even_when_their_figures_cannot_be_calculated(
+    take_over, monkeypatch
+):
+    def broken(*_: object) -> None:
+        raise ValueError("no luck")
+
+    past_run(where=MINE)
+    monkeypatch.setattr(comparing, "every_series", broken)
+
+    taken = take_over()
+
+    assert taken.code == 0
+    assert "Taken     run 1, as run 1" in taken.out
+    assert "note: the figures for charts are not up to date" in taken.err
+    assert len(in_database()["run"]) == 1
+
+
+@only_in_postgresql
 def test_a_name_stands_for_what_it_was_at_that_time(run, take_over, at):
     """Not for what it is in the run with the closest number."""
     at(20)
@@ -327,7 +371,7 @@ def test_a_name_stands_for_what_it_was_at_that_time(run, take_over, at):
 
 
 @only_in_postgresql
-@pytest.mark.parametrize("layout", [2, 5, 8, 9])
+@pytest.mark.parametrize("layout", [2, 5, 8, 9, 10])
 def test_a_file_with_an_older_layout_comes_over_and_stays_as_it_is(run, take_over, layout):
     past_run(Past(), failed(GEMMA), where=MINE)
     past_run(where=MINE)

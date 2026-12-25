@@ -4,7 +4,7 @@ PostgreSQL but for the names of the types."""
 from modelknots.problems import Problem
 from modelknots.storage import NoResults, Storage
 
-LAYOUT = 10
+LAYOUT = 11
 """Kept with the tables, in a file as its `user_version`. Raise it with every change of them, and
 add the way from the one before to `CHANGES`."""
 TABLES = (
@@ -111,6 +111,44 @@ TABLES = (
         bytes INTEGER
     )
     """,
+    """
+    CREATE TABLE figures (
+        test_id INTEGER NOT NULL PRIMARY KEY REFERENCES test (id),
+        run INTEGER NOT NULL,
+        started TIMESTAMP NOT NULL,
+        series TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        preset TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        prompt_fingerprint TEXT NOT NULL,
+        output_tokens INTEGER NOT NULL,
+        engine TEXT NOT NULL,
+        engine_version TEXT,
+        source_repository TEXT,
+        quantization TEXT,
+        revision TEXT,
+        configuration_fingerprint TEXT,
+        changes TEXT,
+        run_note TEXT,
+        outcome TEXT NOT NULL,
+        copy TEXT NOT NULL,
+        copy_s REAL,
+        samples TEXT,
+        samples_used INTEGER,
+        first_answer TEXT,
+        prompt_tokens INTEGER,
+        prompt_tokens_per_s REAL,
+        generation_tokens_per_s REAL,
+        time_to_first_token_s REAL,
+        load_s REAL,
+        load_from_memory INTEGER,
+        load_timed_by_engine INTEGER,
+        end_to_end_s REAL,
+        end_to_end_without_copy_s REAL,
+        end_to_end_is_incomplete INTEGER
+    )
+    """,
 )
 """A sample has the number 0 when it is a first answer, and `load_s` is then the load before it. A
 test has a `load_s` only for a load after which the first answer never came. With `load_within`, the
@@ -138,7 +176,12 @@ empty. `waited_s` is the rest of the time from `asked` until the engine listed t
 part of the end-to-end time.
 `copied` has each model that was transferred for a copy, the tested one first and then what came
 along, such as its draft model. Its `source_tier` is the one it really came from. A test that found
-its model copied for an earlier test of the run has no `copy`."""
+its model copied for an earlier test of the run has no `copy`.
+`figures` has what ModelKnots has calculated for each test, for charts. `figures.py` fills it and
+says what is in it. A login for charts may read this table and nothing else, so it holds no answer,
+no prompt and no address. **Never drop it to make it again:** the rights to a table go with it, and
+the charts would have no access any more. Add a column with `ALTER TABLE`, and empty the table with
+`DELETE FROM figures`. The next command then fills it again."""
 CHANGES = {
     1: (
         "ALTER TABLE sample RENAME TO old_sample",
@@ -282,6 +325,46 @@ CHANGES = {
             source_tier TEXT,
             source_role TEXT,
             bytes INTEGER
+        )
+        """,
+    ),
+    10: (
+        """
+        CREATE TABLE figures (
+            test_id INTEGER NOT NULL PRIMARY KEY REFERENCES test (id),
+            run INTEGER NOT NULL,
+            started TIMESTAMP NOT NULL,
+            series TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            preset TEXT NOT NULL,
+            prompt TEXT NOT NULL,
+            prompt_fingerprint TEXT NOT NULL,
+            output_tokens INTEGER NOT NULL,
+            engine TEXT NOT NULL,
+            engine_version TEXT,
+            source_repository TEXT,
+            quantization TEXT,
+            revision TEXT,
+            configuration_fingerprint TEXT,
+            changes TEXT,
+            run_note TEXT,
+            outcome TEXT NOT NULL,
+            copy TEXT NOT NULL,
+            copy_s REAL,
+            samples TEXT,
+            samples_used INTEGER,
+            first_answer TEXT,
+            prompt_tokens INTEGER,
+            prompt_tokens_per_s REAL,
+            generation_tokens_per_s REAL,
+            time_to_first_token_s REAL,
+            load_s REAL,
+            load_from_memory INTEGER,
+            load_timed_by_engine INTEGER,
+            end_to_end_s REAL,
+            end_to_end_without_copy_s REAL,
+            end_to_end_is_incomplete INTEGER
         )
         """,
     ),

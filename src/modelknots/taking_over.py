@@ -21,7 +21,7 @@ PARTS = {
     "copied": ("copy_id", "copy"),
 }
 """What belongs to a run: the column of each table that names what it is a part of, and in which
-table that is. That one comes first."""
+table that is. That one comes first. `figures` is calculated anew afterwards."""
 IDENTITY = (
     "started", "provider", "address", "prompt_fingerprint", "output_tokens", "modelknots_version"
 )
@@ -51,10 +51,7 @@ def take_over(file: Path, database: PostgresConfig) -> Taken:
 
         with closing(PostgresStorage(database)) as new, new.all_or_nothing():
             Results(new, create=True)  # Makes the tables or brings them up to date.
-            taken = _take(runs, old, new)
-            # Everything is there now. Whatever is calculated for the runs in `taken.new` belongs
-            # here, from `Results(new, create=False)`. When that fails, nothing has come over.
-        return taken
+            return _take(runs, old, new)
 
 
 def _read(file: Path) -> FileStorage:

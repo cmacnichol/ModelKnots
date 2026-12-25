@@ -2,10 +2,10 @@
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from statistics import median
 
+from modelknots import comparing
 from modelknots.berth import LOADED, HostCheck, OtherModel
-from modelknots.comparing import MEASURES, Measure, values
+from modelknots.comparing import MEASURES, Measure
 from modelknots.judging import Sample, State
 from modelknots.modelharbor import Brought, CopiedModel, Copyable, Loan, gb
 from modelknots.results import Load, StoredRun, StoredTest
@@ -62,17 +62,16 @@ def states(test: StoredTest) -> str:
 def tokens_in(test: StoredTest) -> str:
     """The same text is another number of tokens in each model family, so a speed needs this beside
     it."""
-    if not test.usable:
-        return NOTHING
-    tokens = test.usable[0].answer.prompt_tokens
-    return NOT_MEASURED if tokens is None else f"{tokens:,}"
+    if test.prompt_tokens is None:
+        return NOT_MEASURED if test.usable else NOTHING
+    return f"{test.prompt_tokens:,}"
 
 
 def medians(test: StoredTest) -> list[str]:
     """Of each of the `MEASURES`."""
     none = NOT_MEASURED if test.usable else NOTHING
-    found = [(values(test, measure), show) for measure, show in measures()]
-    return [show(median(of_test)) if of_test else none for of_test, show in found]
+    found = zip(comparing.medians(test), measures(), strict=True)
+    return [none if value is None else show(value) for value, (_, show) in found]
 
 
 def measures() -> Iterator[tuple[Measure, Callable[[float], str]]]:

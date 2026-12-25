@@ -1,8 +1,9 @@
 """What sets two tests apart, and which tests belong together."""
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass
+from statistics import median
 
 from modelknots.configuration import Part, in_words, unlike
 from modelknots.judging import Sample, State
@@ -19,6 +20,11 @@ class Entry:
 
     run: StoredRun
     test: StoredTest
+
+    @property
+    def name(self) -> str:
+        """What the command line takes for it."""
+        return f"{self.run.id}/{self.test.choice.names[0]}"
 
     @property
     def model(self) -> str | None:
@@ -119,7 +125,7 @@ def series(chosen: Entry, entries: Sequence[Entry]) -> Series:
         return entry.run.provider == chosen.run.provider
 
     here = [entry for entry in entries if is_here(entry)]
-    model = chosen.model or _model_by_name(chosen, here)
+    model = _model_of(chosen, entries)
     names = {chosen.test.choice.model} | {
         entry.test.choice.model for entry in here if model and entry.model == model
     }
@@ -156,14 +162,46 @@ def series(chosen: Entry, entries: Sequence[Entry]) -> Series:
     )
 
 
-def _model_by_name(unknown: Entry, entries: Sequence[Entry]) -> str | None:
-    """What had this name in the run closest to it, as far as that is known."""
-    known = [entry for entry in entries if entry.model and _has_same_name(entry, unknown)]
+def _model_of(chosen: Entry, entries: Sequence[Entry]) -> str | None:
+    """When its source is unknown, what had its name in the run of this provider closest to it, as
+    far as that is known."""
+    if chosen.model:
+        return chosen.model
+    known = [
+        entry
+        for entry in entries
+        if entry.model and entry.run.provider == chosen.run.provider
+        and _has_same_name(entry, chosen)
+    ]
     # By their order and not their numbers, which older runs can have got later.
-    order = list(dict.fromkeys(entry.run.id for entry in entries))
-    at = order.index(unknown.run.id)
-    closest = min(known, key=lambda entry: abs(order.index(entry.run.id) - at), default=None)
+    order = {run: at for at, run in enumerate(dict.fromkeys(entry.run.id for entry in entries))}
+    at = order[chosen.run.id]
+    closest = min(known, key=lambda entry: abs(order[entry.run.id] - at), default=None)
     return closest.model if closest else None
+
+
+def every_series(entries: Sequence[Entry]) -> list[tuple[Series, list[Entry]]]:
+    """Each with its own tests, which are those that `series` finds it for. When a run held a model
+    under two names, a series can also show a test that has another one for its own."""
+    found: dict[Hashable, Series] = {}
+    """By all that `series` goes by, so that a thousand tests do not take a thousand times as long
+    as one."""
+    together: dict[Hashable, tuple[Series, list[Entry]]] = {}
+    for entry in entries:
+        run = entry.run
+        what = (
+            run.provider,
+            run.provider_type,
+            _model_of(entry, entries),
+            entry.test.choice,
+            run.prompt_fingerprint,
+            run.output_tokens,
+        )
+        if what not in found:
+            found[what] = series(entry, entries)
+        ids = tuple(each.test.id for each in found[what].tests)
+        together.setdefault(ids, (found[what], []))[1].append(entry)
+    return list(together.values())
 
 
 # Faster or slower
@@ -189,6 +227,12 @@ def values(test: StoredTest, measure: Measure) -> list[float]:
     """Of the samples that count."""
     found = [measure.value(sample.answer) for sample in test.usable]
     return [value for value in found if value is not None]
+
+
+def medians(test: StoredTest) -> list[float | None]:
+    """Of each of the `MEASURES`. None when no sample that counts has it."""
+    found = [values(test, measure) for measure in MEASURES]
+    return [median(of_test) if of_test else None for of_test in found]
 
 
 def is_faster(measure: Measure, first: Sequence[float], second: Sequence[float]) -> bool | None:
@@ -226,6 +270,7 @@ CONFIGURATION = (
 )
 WITH_NOTES = ("settings of the model", "decisions of the engine")
 """Without these, nobody can tell whether a note still holds."""
+ENGINE_VERSION = "engine version"
 SSD = "ssd_read_gb_per_s"
 """What the user had set. It changes no speed, but decides which loads came from memory."""
 ON_HOST = "other models on the host"
@@ -241,7 +286,7 @@ def conditions(entry: Entry) -> Conditions:
         "provider type": run.provider_type,
         "address": run.address,
         "engine": run.engine,
-        "engine version": run.engine_version,
+        ENGINE_VERSION: run.engine_version,
         SSD: test.ssd_bytes_per_s and f"{test.ssd_bytes_per_s / 1e9:g}",
         "name in the engine": test.choice.model,
         "preset": test.choice.preset,

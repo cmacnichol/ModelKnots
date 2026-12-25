@@ -45,6 +45,7 @@ ADDED = {
             "unknown_reason",
         ),
     },
+    11: {"figures": ()},
 }
 """The columns that came with each layout of the results file. A table without any is new itself."""
 

@@ -74,7 +74,7 @@ _Avoid_: reload; that is a model being loaded again
 ## Comparing
 
 **Series**:
-All tests with the same provider, model, preset, prompt and output length, in order of time. What the user chooses defines the series.
+All tests with the same provider, model, preset, prompt and output length, in order of time. What the user chooses defines the series. Where a series needs a name, it is that of its first test, such as `1/Qwen3-30B-4bit`.
 
 **Change**:
 Something that differs between two tests of a series without having been chosen: the engine or its version, the provider's address, the host, the other models on it, the model's revision or its name in the engine, or an edited setting. It is marked in the series and does not start a new one.
@@ -94,6 +94,10 @@ What it takes from asking for a model to the last token of its first answer: the
 **Memory used**:
 How much memory the engine measured for a model after its load, without what a prompt takes besides. An engine's estimate is not taken for it.
 _Avoid_: "memory limit" for this; that is how much the engine allowed itself
+
+**Figures**:
+What ModelKnots has calculated for one test and stores for charts: its medians and times, whether they count, the series it is in and what changed. They are those of `show` and `series`, and hold no answer, no prompt and no address. What the engine reports about an answer are the **engine's own** figures.
+_Avoid_: metrics, statistics
 
 **Origin**:
 Where a tested model's files came from: **local** (already on the inference host's SSD when the run began), **copied** (brought there for this run) or **unknown**.

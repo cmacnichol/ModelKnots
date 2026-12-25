@@ -2,9 +2,11 @@
 what it has."""
 
 import json
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 
 from modelknots import __version__
@@ -34,6 +36,15 @@ Place = Path | PostgresConfig
 
 TESTED, FAILED, SKIPPED = OUTCOMES = ("tested", "failed", "skipped")
 """What can become of a test."""
+IS_OVER = (
+    "(test.ended IS NOT NULL OR run.ended IS NOT NULL OR EXISTS "
+    "(SELECT 1 FROM run AS later WHERE later.provider = run.provider "
+    "AND (later.started, later.id) > (run.started, run.id)))"
+)
+"""Whether a test is. One without an end may still be going on until a later run of its provider
+began. After that, its run was stopped."""
+AT_ONCE = 100
+"""How many figures to store with one statement."""
 
 
 @dataclass(frozen=True)
@@ -60,6 +71,8 @@ class Load:
 
 @dataclass(frozen=True)
 class StoredTest:
+    id: int
+    started: datetime
     choice: Choice
     load_s: float | None
     """Of a load after which the first answer never came."""
@@ -136,8 +149,20 @@ class StoredTest:
         return for_median(self.measured)
 
     @property
+    def prompt_tokens(self) -> int | None:
+        """In the usable samples. They all had the same prompt."""
+        return self.usable[0].answer.prompt_tokens if self.usable else None
+
+    @property
+    def state(self) -> State | None:
+        """That of the usable samples, or invalid when there are only others. None without any."""
+        if self.usable:
+            return self.usable[0].verdict.state
+        return State.INVALID if self.measured else None
+
+    @property
     def is_unverified(self) -> bool:
-        return any(sample.verdict.state == State.UNVERIFIED for sample in self.usable)
+        return self.state == State.UNVERIFIED
 
 
 @dataclass(frozen=True)
@@ -403,108 +428,80 @@ class Results:
     def read(self, number: int | None) -> StoredRun:
         """That run, or the latest. One that was taken over from a file can have a higher number
         than later ones."""
-        runs = self._storage.execute(
-            "SELECT * FROM run WHERE id = "
-            "coalesce(?, (SELECT id FROM run ORDER BY started DESC, id DESC LIMIT 1))",
-            (number,),
-        )
+        chosen = number
+        if chosen is None:
+            latest = self._storage.execute(
+                "SELECT id FROM run ORDER BY started DESC, id DESC LIMIT 1"
+            )
+            chosen = latest[0]["id"] if latest else None
+        runs = self._runs("run.id = ?", (chosen,))
         if not runs:
             raise Problem("there is no run yet" if number is None else f"there is no run {number}")
-        return self._run(runs[0])
+        return runs[0]
 
     def read_all(self) -> list[StoredRun]:
         """In order of time."""
-        runs = self._storage.execute("SELECT * FROM run ORDER BY started, id")
-        return [self._run(run) for run in runs]
+        return self._runs("1 = 1")
 
-    def _run(self, run: Row) -> StoredRun:
-        rows = self._storage.execute(
-            "SELECT * FROM test WHERE run_id = ? ORDER BY id", (run["id"],)
-        )
-        tests: list[StoredTest] = []
-        for row in rows:
-            tests.append(self._test(row, run["ssd_bytes_per_s"], tests))
-        return StoredRun(
-            id=run["id"],
-            started=datetime.fromisoformat(run["started"]),
-            ended=run["ended"] is not None,
-            provider=run["provider"],
-            provider_type=run["provider_type"],
-            address=run["address"],
-            engine=run["engine"],
-            engine_version=run["engine_version"],
-            prompt_name=run["prompt_name"],
-            prompt_fingerprint=run["prompt_fingerprint"],
-            output_tokens=run["output_tokens"],
-            note=run["note"],
-            tests=tuple(tests),
-        )
+    def _runs(self, which: str, values: Sequence[object] = ()) -> list[StoredRun]:
+        """`which` is what has to be true of them. It takes as many statements for all of them as
+        for one, because a server on another computer needs its time for each."""
 
-    def _test(
-        self, row: Row, ssd_bytes_per_s: float | None, earlier: Sequence[StoredTest]
-    ) -> StoredTest:
-        """`earlier` are the tests before it in the same run."""
-        samples = self._storage.execute(
-            "SELECT * FROM sample WHERE test_id = ? ORDER BY id", (row["id"],)
-        )
-        stored = row["configuration"]
-        artifact = _artifact(row)
-        # A test that ended before the engine listed the model has no artifact.
-        copy = self._copy(row["id"], is_certain=artifact is not None)
-        copied_for = None if copy else next(
-            (
-                test.choice
-                for test in reversed(earlier)
-                if test.copy and test.copy.models
-                # It still has the alias when it ended before the engine listed the model.
-                and (
-                    test.choice.model == row["model"]
-                    or artifact and test.copy.models[0].alias == artifact.alias
-                )
+        def rows(table: str, *joins: str, order: str = "") -> Sequence[Row]:
+            return self._storage.execute(
+                f"SELECT {table}.* FROM {' JOIN '.join((table, *joins))} WHERE {which} "
+                f"ORDER BY {order}{table}.id",
+                values,
+            )
+
+        run, test = "run ON run.id = test.run_id", "test ON test.id = {}.test_id"
+        runs = rows("run", order="run.started, ")
+        of_runs = _Rows(
+            tests=_by("run_id", rows("test", run)),
+            samples=_by("test_id", rows("sample", test.format("sample"), run)),
+            copies=_by("test_id", rows("copy", test.format("copy"), run)),
+            copied=_by(
+                "copy_id",
+                rows("copied", "copy ON copy.id = copied.copy_id", test.format("copy"), run),
             ),
-            None,
         )
-        if artifact and artifact.origin == Origin.COPIED and not copy and not copied_for:
-            copy = Copied((), None, None, None)
-        return StoredTest(
-            choice=Choice(row["model"], row["preset"]),
-            load_s=row["load_s"],
-            error=row["error"] if row["ended"] else "it never came to an end",
-            skip_reason=row["skip_reason"],
-            configuration=stored and Configuration.from_json(stored),
-            memory_limit_bytes=row["memory_limit_bytes"],
-            artifact=artifact,
-            was_loaded=None if row["was_loaded"] is None else bool(row["was_loaded"]),
-            loaded_bytes=row["loaded_bytes"],
-            ssd_bytes_per_s=ssd_bytes_per_s,
-            host_before=_host_check(row["host_before"]),
-            host_after=_host_check(row["host_after"]),
-            memory_used_bytes=row["memory_used_bytes"],
-            samples=tuple(_sample(row) for row in samples),
-            copy=copy,
-            copied_for=copied_for,
-        )
+        return [_run(run, of_runs) for run in runs]
 
-    def _copy(self, test: int, *, is_certain: bool) -> Copied | None:
-        """`is_certain` is whether the model arrived, even when nothing else was recorded."""
-        copies = self._storage.execute("SELECT * FROM copy WHERE test_id = ? ORDER BY id", (test,))
-        if not copies:
-            return None
-        copy = copies[0]
-        models = self._storage.execute(
-            "SELECT * FROM copied WHERE copy_id = ? ORDER BY id", (copy["id"],)
-        )
-        if not models and not is_certain:
-            return None
-        return Copied(
-            tuple(
-                CopiedModel(row["alias"], row["source_tier"], row["source_role"], row["bytes"])
-                for row in models
-            ) or (CopiedModel(copy["alias"]),),
-            copy["copy_s"],
-            copy["waited_s"],
-            copy["unknown_reason"],
-        )
+    def lacks_figures(self) -> bool:
+        """Whether a test that is over has none yet."""
+        return bool(self._storage.execute(
+            f"SELECT 1 FROM test JOIN run ON run.id = test.run_id WHERE {IS_OVER} AND NOT EXISTS "
+            "(SELECT 1 FROM figures WHERE test_id = test.id) LIMIT 1"
+        ))
+
+    def set_figures(
+        self, calculate: Callable[[Sequence[StoredRun]], Mapping[int, Mapping[str, object]]]
+    ) -> None:
+        """Of every test that is over. `calculate` returns the columns of each test by its id. If
+        two did this at the same time, older figures could take the place of newer ones."""
+        with self._storage.one_at_a_time():
+            # Before the results are read, since another test may end meanwhile.
+            over = self._storage.execute(
+                f"SELECT test.id FROM test JOIN run ON run.id = test.run_id WHERE {IS_OVER}"
+            )
+            figures = calculate(self.read_all())
+            stored = {
+                row["test_id"]: row for row in self._storage.execute("SELECT * FROM figures")
+            }
+            changed = [
+                {"test_id": test, **figures[test]}
+                for test in (row["id"] for row in over)
+                if not _is_as_stored(figures[test], stored.get(test))
+            ]
+            for rows in batched(changed, AT_ONCE):
+                names = list(rows[0])
+                marks = f"({', '.join('?' * len(names))})"
+                self._storage.execute(
+                    f"INSERT INTO figures ({', '.join(names)}) "
+                    f"VALUES {', '.join([marks] * len(rows))} ON CONFLICT (test_id) DO UPDATE SET "
+                    f"{', '.join(f'{name} = excluded.{name}' for name in names)}",
+                    [row[name] for row in rows for name in names],
+                )
 
     def _insert(self, table: str, **values: object) -> int:
         names = ", ".join(values)
@@ -531,6 +528,120 @@ def _name(where: Place | Storage) -> str:
     if isinstance(where, Path):
         return where.as_posix()
     return str(where) if isinstance(where, PostgresConfig) else where.where
+
+
+@dataclass(frozen=True)
+class _Rows:
+    """What belongs to some runs, each by the number of what it is a part of."""
+
+    tests: Mapping[int, Sequence[Row]]
+    samples: Mapping[int, Sequence[Row]]
+    copies: Mapping[int, Sequence[Row]]
+    copied: Mapping[int, Sequence[Row]]
+
+
+def _by(column: str, rows: Sequence[Row]) -> Mapping[int, Sequence[Row]]:
+    found = defaultdict(list)
+    for row in rows:
+        found[row[column]].append(row)
+    return found
+
+
+def _run(run: Row, rows: _Rows) -> StoredRun:
+    tests: list[StoredTest] = []
+    for row in rows.tests[run["id"]]:
+        tests.append(_test(row, run["ssd_bytes_per_s"], tests, rows))
+    return StoredRun(
+        id=run["id"],
+        started=datetime.fromisoformat(run["started"]),
+        ended=run["ended"] is not None,
+        provider=run["provider"],
+        provider_type=run["provider_type"],
+        address=run["address"],
+        engine=run["engine"],
+        engine_version=run["engine_version"],
+        prompt_name=run["prompt_name"],
+        prompt_fingerprint=run["prompt_fingerprint"],
+        output_tokens=run["output_tokens"],
+        note=run["note"],
+        tests=tuple(tests),
+    )
+
+
+def _test(
+    row: Row, ssd_bytes_per_s: float | None, earlier: Sequence[StoredTest], rows: _Rows
+) -> StoredTest:
+    """`earlier` are the tests before it in the same run."""
+    stored = row["configuration"]
+    artifact = _artifact(row)
+    # A test that ended before the engine listed the model has no artifact.
+    copy = _copy(row["id"], rows, is_certain=artifact is not None)
+    copied_for = None if copy else next(
+        (
+            test.choice
+            for test in reversed(earlier)
+            if test.copy and test.copy.models
+            # It still has the alias when it ended before the engine listed the model.
+            and (
+                test.choice.model == row["model"]
+                or artifact and test.copy.models[0].alias == artifact.alias
+            )
+        ),
+        None,
+    )
+    if artifact and artifact.origin == Origin.COPIED and not copy and not copied_for:
+        copy = Copied((), None, None, None)
+    return StoredTest(
+        id=row["id"],
+        started=datetime.fromisoformat(row["started"]),
+        choice=Choice(row["model"], row["preset"]),
+        load_s=row["load_s"],
+        error=row["error"] if row["ended"] else "it never came to an end",
+        skip_reason=row["skip_reason"],
+        configuration=stored and Configuration.from_json(stored),
+        memory_limit_bytes=row["memory_limit_bytes"],
+        artifact=artifact,
+        was_loaded=None if row["was_loaded"] is None else bool(row["was_loaded"]),
+        loaded_bytes=row["loaded_bytes"],
+        ssd_bytes_per_s=ssd_bytes_per_s,
+        host_before=_host_check(row["host_before"]),
+        host_after=_host_check(row["host_after"]),
+        memory_used_bytes=row["memory_used_bytes"],
+        samples=tuple(_sample(sample) for sample in rows.samples[row["id"]]),
+        copy=copy,
+        copied_for=copied_for,
+    )
+
+
+def _copy(test: int, rows: _Rows, *, is_certain: bool) -> Copied | None:
+    """`is_certain` is whether the model arrived, even when nothing else was recorded."""
+    copies = rows.copies[test]
+    if not copies:
+        return None
+    copy = copies[0]
+    models = rows.copied[copy["id"]]
+    if not models and not is_certain:
+        return None
+    return Copied(
+        tuple(
+            CopiedModel(row["alias"], row["source_tier"], row["source_role"], row["bytes"])
+            for row in models
+        ) or (CopiedModel(copy["alias"]),),
+        copy["copy_s"],
+        copy["waited_s"],
+        copy["unknown_reason"],
+    )
+
+
+def _is_as_stored(figures: Mapping[str, object], row: Row | None) -> bool:
+    """A file gives a time back as its text, and a server as a time."""
+    if row is None:
+        return False
+    stored = {name: row[name] for name in figures}
+    return figures == {
+        name: value.astimezone(UTC).isoformat() if isinstance(value, datetime) else value
+        for name, value in stored.items()
+    }
 
 
 def _artifact(row: Row) -> Artifact | None:

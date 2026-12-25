@@ -3,8 +3,8 @@
 import argparse
 import io
 import sys
-from collections.abc import Mapping, Sequence
-from contextlib import ExitStack, closing
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from modelknots import (
     __version__,
     config,
     copying,
+    figures,
     measure,
     prompt,
     providers,
@@ -320,6 +321,7 @@ def _run_until(arguments: argparse.Namespace, at_the_end: ExitStack) -> int:
                 left += copy.all_left
             for what in dict.fromkeys(filter(None, left)):
                 print(f"\nnote: {what}")
+            _bring_figures_up_to_date(store)
     return 0 if all(test.outcome == results.TESTED for test in run.tests) else 1
 
 
@@ -392,17 +394,29 @@ def _say_what_else_is_loaded(host: HostCheck, setup: ProviderConfig) -> None:
     print(wording.headed("Others", lines))
 
 
-def _stored(arguments: argparse.Namespace) -> results.Results:
+@contextmanager
+def _stored(
+    arguments: argparse.Namespace, *, to_change: bool = False
+) -> Iterator[results.Results]:
     """The results so far, for a command that needs no more of the config file than where they are.
     So it may do without one."""
     place = arguments.results
     if not place and (arguments.config or config.DEFAULT_PATH.is_file()):
         place = config.load_postgresql(arguments.config or config.DEFAULT_PATH)
-    return results.Results(place or results.DEFAULT_PATH, create=False)
+    with closing(results.Results(place or results.DEFAULT_PATH, create=False)) as store:
+        yield store
+        # Last, so that nobody waits for it. Some are missing after an update of ModelKnots and
+        # after a run that was stopped.
+        _bring_figures_up_to_date(store, only_if_missing=not to_change)
+
+
+def _bring_figures_up_to_date(store: results.Results, *, only_if_missing: bool = False) -> None:
+    if problem := figures.bring_up_to_date(store, only_if_missing=only_if_missing):
+        print(f"note: {problem}", file=sys.stderr)
 
 
 def _show(arguments: argparse.Namespace) -> int:
-    with closing(_stored(arguments)) as store:
+    with _stored(arguments) as store:
         run = store.read(arguments.run)
         print(report.show(
             run, configuration=arguments.configuration, answers=arguments.answers
@@ -411,7 +425,7 @@ def _show(arguments: argparse.Namespace) -> int:
 
 
 def _note(arguments: argparse.Namespace) -> int:
-    with closing(_stored(arguments)) as store:
+    with _stored(arguments, to_change=True) as store:
         run = store.read(arguments.run)
         store.set_note(run.id, arguments.text or None)
     has = f"has the note: {arguments.text}" if arguments.text else "has no note"
@@ -438,6 +452,9 @@ def _take_over(arguments: argparse.Namespace) -> int:
     print(wording.headed("Taken", _numbers(taken.new) or ["nothing"]))
     if taken.known:
         print(wording.headed("Known", [*_numbers(taken.known), "What was there stays as it is"]))
+    # Last, because the runs are there whatever comes of it.
+    with closing(results.Results(database, create=False)) as store:
+        _bring_figures_up_to_date(store)
     return 0
 
 
@@ -457,7 +474,7 @@ def _numbers(runs: Mapping[int, int]) -> list[str]:
 
 
 def _compare(arguments: argparse.Namespace) -> int:
-    with closing(_stored(arguments)) as store:
+    with _stored(arguments) as store:
         match arguments.first, arguments.second:
             case int(first), int(second):
                 print(_compare_runs(store, first, second))
@@ -490,7 +507,7 @@ def _series(arguments: argparse.Namespace) -> int:
     wanted = arguments.test
     if isinstance(wanted, int):
         raise Problem(f"name a test, such as {wanted}/NAME or {wanted}/NAME:PRESET")
-    with closing(_stored(arguments)) as store:
+    with _stored(arguments) as store:
         chosen = _find(store, wanted)
         entries = [Entry(run, test) for run in store.read_all() for test in run.tests]
         print(report_comparison.follow(chosen, entries))
