@@ -26,6 +26,11 @@ ADDED = {
             "unknown_reason",
         )
     },
+    6: {
+        "run": ("ssd_bytes_per_s",),
+        "test": ("was_loaded", "loaded_bytes", "load_bytes_per_s"),
+        "sample": ("load_bytes_per_s",),
+    },
 }
 """The columns that came with each layout of the results file."""
 

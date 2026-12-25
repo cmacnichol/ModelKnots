@@ -64,6 +64,34 @@ def test_a_series_shows_its_tests_in_order_of_time(run, series):
     ]
 
 
+def test_a_load_from_memory_is_left_out_and_the_end_to_end_time_marked(run, series):
+    past_run()
+    past_run(Past(load_s=0.25))  # 3 GB, at 12 GB per second
+
+    shown = series()
+
+    assert rows(shown)[1:] == [
+        "1 DATE 1,000 2,000.0 511.0 0.50 s 1.50 s 3.30 s 3 valid",
+        "2 DATE 1,000 2,000.0 511.0 0.50 s from memory 2.05 s* 3 valid",
+        "* with a load from memory",
+    ]
+
+
+def test_a_load_that_may_have_come_from_memory_is_named(run, series):
+    past_run()
+    past_run(ssd_bytes_per_s=None)
+    past_run(failed(load_s=1), ssd_bytes_per_s=None)
+    past_run(Past(error="it was unloaded", load_s=0.25))
+    past_run(Past(loaded_bytes=None))
+
+    shown = series()
+
+    assert shown.under("Unknown") == [
+        "whether the load came from memory in runs 2, 5", "decisions of the engine in runs 3, 4"
+    ]
+    assert "*" not in shown.out
+
+
 def test_each_change_is_marked_where_it_happened(run, series):
     more = with_settings(model={"max_context_window": 131072})
     past_run()
@@ -333,4 +361,6 @@ def test_a_series_of_real_runs(start, omlx, series):
     shown = series()
 
     assert rows(shown)[2] == "Change: max_context_window from not set to 65536"
-    assert shown.under("Unknown") == ["artifact in runs 1, 2"]
+    assert shown.under("Unknown") == [
+        "artifact in runs 1, 2", "whether the load came from memory in runs 1, 2"
+    ]

@@ -101,6 +101,13 @@ class Model:
     """A draft model by its files, or one that another model's settings name as its draft."""
     size: int = 1_000
     """What it adds to the model memory in use."""
+    file_bytes: int | None = 2_000_000_000
+    """How large its files are. None for an oMLX that does not say it."""
+    loads_bytes: int | None = None
+    """How much of them a load reads, when it leaves out a part."""
+    offloads_bytes: int = 0
+    """How much of them stays on the SSD, as with the experts of some models."""
+    gguf: bool = False
     profiles: dict[str, bool] = field(default_factory=dict)
     """The saved profiles by name, and whether each is exposed as a model."""
     profile_settings: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -115,6 +122,23 @@ class Model:
     """It says that the model only fits with a part of it on the SSD."""
     variant: str = ""
     """The profile it was loaded with. The model list does not show it."""
+
+    def status(self) -> dict[str, Any]:
+        entry: dict[str, Any] = {"id": self.id, "loaded": self.loaded}
+        if self.file_bytes is None:
+            return entry
+        # It adds 5% for its buffers, except to a GGUF file.
+        share = 1 if self.gguf else 1.05
+        whole = int(self.file_bytes * share)
+        planned = whole if self.loads_bytes is None else int(self.loads_bytes * share)
+        # What stays on the SSD is subtracted without the 5%.
+        planned -= self.offloads_bytes
+        return entry | {
+            "estimated_size": whole,
+            # What it holds counts only while the model is loaded.
+            "resident_estimated_size": planned if self.loaded else whole,
+            "model_format": "gguf" if self.gguf else None,
+        }
 
     def listed(self) -> dict[str, Any]:
         entry: dict[str, Any] = {
@@ -272,7 +296,10 @@ class FakeOmlx:
                 {"models": listed + ([MARKITDOWN] if self.markitdown else [])}
             ).encode()
         if path == "/v1/models/status":
-            return 200, json.dumps({"load_time_observations": self.loads}).encode()
+            status = [model.status() for model in self.models]
+            return 200, json.dumps(
+                {"load_time_observations": self.loads, "models": status}
+            ).encode()
         if path == "/admin/api/activity":
             return 200, json.dumps({"active_models": self._activity()}).encode()
         if path == "/admin/api/global-settings":

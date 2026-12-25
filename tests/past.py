@@ -52,11 +52,12 @@ class Past:
     artifact: Artifact | None = field(default_factory=artifact)
     configuration: Configuration | None = CONFIGURATION
     memory_limit: int | None = 96 * 1024**3
+    loaded_bytes: int | None = 3_000_000_000
     error: str | None = None
     skip_reason: str | None = None
 
     def write(self, store: Results, run: int) -> None:
-        test = store.start_test(run, Choice(self.model, self.preset))
+        test = store.start_test(run, Choice(self.model, self.preset), was_loaded=False)
         if self.configuration:
             store.set_configuration(test, self.configuration)
         store.set_memory_limit(test, self.memory_limit)
@@ -78,6 +79,8 @@ class Past:
             )
             load_s = None if number else self.load_s
             store.add_sample(test, Sample(number, 1, answer, load_s, verdict))
+        if self.loaded_bytes is not None:
+            store.set_loaded_bytes(test, self.loaded_bytes)
         store.end_test(test, error=self.error, skip_reason=self.skip_reason)
 
 
@@ -110,10 +113,17 @@ def past_run(
     prompt: str = "It was a dark night.\n",
     output_tokens: int = 512,
     ended: bool = True,
+    ssd_bytes_per_s: float | None = 7.4e9,
 ) -> int:
     """Stores a run and returns its number."""
     setup = ProviderConfig(
-        name=provider, type="omlx", address=address, key_env=None, skip=(), modelharbor_engine=None
+        name=provider,
+        type="omlx",
+        address=address,
+        key_env=None,
+        skip=(),
+        modelharbor_engine=None,
+        ssd_bytes_per_s=ssd_bytes_per_s,
     )
     with closing(Results(DEFAULT_PATH, create=True)) as store:
         snapshot = Snapshot(engine, version, (), ())

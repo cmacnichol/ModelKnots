@@ -20,7 +20,7 @@ from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
 
 DEFAULT_PATH = Path("data/modelknots.db")
-LAYOUT = 5
+LAYOUT = 6
 """Kept in the file as `user_version`. Raise it with every change of the tables, and add the way
 from the one before to `CHANGES`."""
 TABLES = f"""
@@ -37,7 +37,8 @@ CREATE TABLE run (
     prompt_name TEXT NOT NULL,
     prompt_fingerprint TEXT NOT NULL,
     output_tokens INTEGER NOT NULL,
-    modelknots_version TEXT NOT NULL
+    modelknots_version TEXT NOT NULL,
+    ssd_bytes_per_s REAL
 );
 CREATE TABLE test (
     id INTEGER PRIMARY KEY,
@@ -58,7 +59,10 @@ CREATE TABLE test (
     quantization TEXT,
     format TEXT,
     origin TEXT,
-    unknown_reason TEXT
+    unknown_reason TEXT,
+    was_loaded INTEGER,
+    loaded_bytes INTEGER,
+    load_bytes_per_s REAL
 );
 CREATE TABLE sample (
     id INTEGER PRIMARY KEY,
@@ -79,7 +83,8 @@ CREATE TABLE sample (
     text TEXT NOT NULL,
     state TEXT NOT NULL,
     reason TEXT,
-    load_within INTEGER NOT NULL DEFAULT 0
+    load_within INTEGER NOT NULL DEFAULT 0,
+    load_bytes_per_s REAL
 );
 PRAGMA user_version = {LAYOUT};
 COMMIT;
@@ -87,8 +92,11 @@ COMMIT;
 """A sample has the number 0 when it is a first answer, and `load_s` is then the load before it. A
 test has a `load_s` only for a load after which the first answer never came. With `load_within`, the
 load happened within the first answer: `load_s` is then the engine's own time for it, if it reports
-one, and the times of the answer hold it too. The speeds never do. The fingerprint is there for
-queries: ModelKnots itself makes it from the configuration again."""
+one, and the times of the answer hold it too. The speeds never do. `loaded_bytes` is how much each
+load of the test read, and `was_loaded` whether the model was loaded when the run began. A load came
+from memory when its `load_bytes_per_s` is above the run's `ssd_bytes_per_s`, which the config file
+had for the SSD. The speed of a load and the fingerprint are there for queries: ModelKnots itself
+calculates them again."""
 CHANGES = {
     1: (
         "ALTER TABLE sample RENAME TO old_sample",
@@ -161,6 +169,13 @@ CHANGES = {
         "ALTER TABLE test ADD COLUMN origin TEXT",
         "ALTER TABLE test ADD COLUMN unknown_reason TEXT",
     ),
+    5: (
+        "ALTER TABLE run ADD COLUMN ssd_bytes_per_s REAL",
+        "ALTER TABLE test ADD COLUMN was_loaded INTEGER",
+        "ALTER TABLE test ADD COLUMN loaded_bytes INTEGER",
+        "ALTER TABLE test ADD COLUMN load_bytes_per_s REAL",
+        "ALTER TABLE sample ADD COLUMN load_bytes_per_s REAL",
+    ),
 }
 """What turns a file with this layout into one with the next. These stay as they are when `TABLES`
 changes."""
@@ -168,6 +183,28 @@ changes."""
 
 TESTED, FAILED, SKIPPED = OUTCOMES = ("tested", "failed", "skipped")
 """What can become of a test."""
+
+
+@dataclass(frozen=True)
+class Load:
+    """One whose time was measured."""
+
+    seconds: float
+    bytes: int | None
+    """How much of the model's files it read, if that is known."""
+    ssd_bytes_per_s: float | None
+    """How fast the SSD reads, if the user had set it."""
+
+    @property
+    def bytes_per_s(self) -> float | None:
+        return self.bytes / self.seconds if self.bytes and self.seconds else None
+
+    @property
+    def is_from_memory(self) -> bool | None:
+        """None when nobody can tell."""
+        if self.bytes_per_s is None or self.ssd_bytes_per_s is None:
+            return None
+        return self.bytes_per_s > self.ssd_bytes_per_s
 
 
 @dataclass(frozen=True)
@@ -185,8 +222,23 @@ class StoredTest:
     """The engine's, right before the load."""
     artifact: Artifact | None
     """None when it was stored before this was recorded, or ended before it was looked up."""
+    was_loaded: bool | None
+    """Whether the model was loaded when the run began. None when it was stored before this was
+    recorded."""
+    loaded_bytes: int | None
+    ssd_bytes_per_s: float | None
     samples: tuple[Sample, ...]
     """In the order they were taken."""
+
+    @property
+    def load(self) -> Load | None:
+        """The one that the time to the first answer holds, or the one after which no first answer
+        came. None when it was not measured."""
+        first = self.first_answer
+        seconds = first.load_s if first else self.load_s
+        if seconds is None:
+            return None
+        return Load(seconds, self.loaded_bytes, self.ssd_bytes_per_s)
 
     @property
     def outcome(self) -> str:
@@ -290,14 +342,21 @@ class Results:
             prompt_fingerprint=prompt.fingerprint,
             output_tokens=output_tokens,
             modelknots_version=__version__,
+            ssd_bytes_per_s=provider.ssd_bytes_per_s,
         )
 
     def end_run(self, run: int) -> None:
         self._db.execute("UPDATE run SET ended = ? WHERE id = ?", (_now(), run))
 
-    def start_test(self, run: int, choice: Choice) -> int:
+    def start_test(self, run: int, choice: Choice, *, was_loaded: bool) -> int:
+        """`was_loaded` is whether the model was loaded when the run began."""
         return self._insert(
-            "test", run_id=run, model=choice.model, preset=choice.preset, started=_now()
+            "test",
+            run_id=run,
+            model=choice.model,
+            preset=choice.preset,
+            started=_now(),
+            was_loaded=was_loaded,
         )
 
     def set_artifact(self, test: int, artifact: Artifact) -> None:
@@ -327,6 +386,19 @@ class Results:
 
     def set_load(self, test: int, seconds: float) -> None:
         self._db.execute("UPDATE test SET load_s = ? WHERE id = ?", (seconds, test))
+
+    def set_loaded_bytes(self, test: int, loaded_bytes: int) -> None:
+        """How much each load of the test read. Known only after them."""
+        with self._all_or_nothing():
+            self._db.execute(
+                "UPDATE test SET loaded_bytes = :bytes, load_bytes_per_s = :bytes / load_s "
+                "WHERE id = :test",
+                {"bytes": loaded_bytes, "test": test},
+            )
+            self._db.execute(
+                "UPDATE sample SET load_bytes_per_s = :bytes / load_s WHERE test_id = :test",
+                {"bytes": loaded_bytes, "test": test},
+            )
 
     def end_test(
         self, test: int, *, error: str | None = None, skip_reason: str | None = None
@@ -405,10 +477,10 @@ class Results:
             prompt_name=run["prompt_name"],
             prompt_fingerprint=run["prompt_fingerprint"],
             output_tokens=run["output_tokens"],
-            tests=tuple(self._test(row) for row in tests.fetchall()),
+            tests=tuple(self._test(row, run["ssd_bytes_per_s"]) for row in tests.fetchall()),
         )
 
-    def _test(self, row: sqlite3.Row) -> StoredTest:
+    def _test(self, row: sqlite3.Row, ssd_bytes_per_s: float | None) -> StoredTest:
         samples = self._db.execute(
             "SELECT * FROM sample WHERE test_id = ? ORDER BY id", (row["id"],)
         ).fetchall()
@@ -421,6 +493,9 @@ class Results:
             configuration=stored and Configuration.from_json(stored),
             memory_limit_bytes=row["memory_limit_bytes"],
             artifact=_artifact(row),
+            was_loaded=None if row["was_loaded"] is None else bool(row["was_loaded"]),
+            loaded_bytes=row["loaded_bytes"],
+            ssd_bytes_per_s=ssd_bytes_per_s,
             samples=tuple(_sample(row) for row in samples),
         )
 

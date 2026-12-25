@@ -4,10 +4,11 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 from modelknots.configuration import Part, in_words, unlike
+from modelknots.judging import Sample, State
 from modelknots.measure import SAMPLES
 from modelknots.modelharbor import Artifact
 from modelknots.providers.base import Answer
-from modelknots.results import StoredRun, StoredTest
+from modelknots.results import Load, StoredRun, StoredTest
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,18 @@ class Entry:
     def model(self) -> str | None:
         """None when it can only be recognised by its name in the engine."""
         return self.test.artifact.model if self.test.artifact else None
+
+    @property
+    def first_answer(self) -> Sample | None:
+        """None when it is invalid, so that its times say nothing."""
+        first = self.test.first_answer
+        return first if first and first.verdict.state != State.INVALID else None
+
+    @property
+    def load(self) -> Load | None:
+        """The one before that answer or within it, if it was measured. A test that failed is not
+        compared, so its load is not either."""
+        return self.test.load if self.first_answer and not self.test.error else None
 
     @property
     def notes(self) -> tuple[str, ...]:
@@ -206,8 +219,11 @@ CONFIGURATION = (
 )
 WITH_NOTES = ("settings of the model", "decisions of the engine")
 """Without these, nobody can tell whether a note still holds."""
+SSD = "ssd_read_gb_per_s"
+"""What the user had set. It changes no speed, but decides which loads came from memory."""
 type Conditions = dict[str, Part | None]
-"""Whatever a test was carried out with that may affect its speed. What is unknown is None."""
+"""Whatever a test was carried out with that may affect its speed, and `SSD`. What is unknown is
+None."""
 
 
 def conditions(entry: Entry) -> Conditions:
@@ -218,6 +234,7 @@ def conditions(entry: Entry) -> Conditions:
         "address": run.address,
         "engine": run.engine,
         "engine version": run.engine_version,
+        SSD: test.ssd_bytes_per_s and f"{test.ssd_bytes_per_s / 1e9:g}",
         "name in the engine": test.choice.model,
         "preset": test.choice.preset,
     }
@@ -252,12 +269,16 @@ def differences(first: Conditions, second: Conditions) -> list[Difference]:
     ]
 
 
-def unknown(found: Conditions) -> list[str]:
-    names = [name for name, part in found.items() if part is None]
+def unknown(entry: Entry) -> list[str]:
+    names = [name for name, part in conditions(entry).items() if part is None and name != SSD]
     for whole, parts in (("artifact", ARTIFACT), ("configuration", CONFIGURATION)):
         if set(parts) <= set(names):
             at = names.index(parts[0])
             names[at : at + len(parts)] = [whole]
+    is_known = entry.load and entry.load.is_from_memory is not None
+    if entry.first_answer and not entry.test.error and not is_known:
+        # Also when the load was not measured, because the end-to-end time holds it.
+        names.append("whether the load came from memory")
     return names
 
 
@@ -295,7 +316,7 @@ def follow(entries: Iterable[Entry]) -> list[Step]:
                 changes=differences(last_known, now),
                 notes=new,
                 ended_notes=gone,
-                unknown=unknown(now),
+                unknown=unknown(entry),
             )
         )
         last_known |= {name: part for name, part in now.items() if part or name not in last_known}

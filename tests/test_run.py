@@ -300,7 +300,7 @@ def test_times_come_from_its_own_clock_and_add_up_to_end_to_end(start, omlx, run
 
     shown = run("show")
     end_to_end = shown.out[shown.out.index("End to end") :].splitlines()[:4]
-    [total], [load], [first], [writing] = map(numbers, end_to_end)
+    [total], [load, *_], [first], [writing] = map(numbers, end_to_end)
     # A keepalive comes at once and the first token is reasoning. Neither may shift these.
     assert 0.6 <= load < 0.8
     assert 0.2 <= first < 0.4
@@ -470,7 +470,14 @@ def test_a_test_that_was_killed_keeps_what_it_had(start, omlx, run, studio, tmp_
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
     )
-    omlx.on_chat = lambda number: process.kill() if number == 3 else None
+
+    def kill(number: int) -> None:
+        if number == 3:
+            process.kill()
+            # Otherwise it may still get this answer and store it.
+            process.wait(timeout=20)
+
+    omlx.on_chat = kill
     process.communicate(b"y\n", timeout=20)
 
     shown = run("show")

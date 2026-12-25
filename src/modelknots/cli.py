@@ -190,6 +190,8 @@ def _run(arguments: argparse.Namespace) -> int:
         print("Nothing was started.")
         return 1
 
+    # Again, since the user may have taken long to answer.
+    loaded = provider.look().loaded()
     with closing(results.Results(arguments.results, create=True)) as store:
         run_id = store.start_run(setup, snapshot, text, arguments.output_tokens)
         plan = measure.Plan(
@@ -197,6 +199,7 @@ def _run(arguments: argparse.Namespace) -> int:
             text,
             arguments.output_tokens,
             identify=lambda model, earlier: harbor.look().artifact(model, began, earlier),
+            loaded=loaded,
         )
         left_loaded = measure.carry_out(provider, store, run_id, plan, _say)
         run = store.read(run_id)

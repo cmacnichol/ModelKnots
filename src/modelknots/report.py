@@ -12,7 +12,7 @@ from modelknots.configuration import Configuration, Part, in_words
 from modelknots.judging import Sample, State, differences
 from modelknots.modelharbor import Artifact
 from modelknots.providers.base import DEFAULT, Answer, engine_name
-from modelknots.results import OUTCOMES, StoredRun, StoredTest
+from modelknots.results import OUTCOMES, Load, StoredRun, StoredTest
 
 
 def show(run: StoredRun, *, configuration: bool = False, answers: bool = False) -> str:
@@ -37,21 +37,23 @@ def _summary(tests: Sequence[StoredTest]) -> list[str]:
     outcomes = Counter(test.outcome for test in tests)
     counted = [f"{outcomes[name]} {name}" for name in OUTCOMES if outcomes[name]]
     width = max(len(str(test.choice)) for test in tests)
+    rows = [f"  {str(test.choice):{width}}  {_in_short(test)}" for test in tests]
+    loads = [test.load for test in tests if not wording.trouble(test)]
     return [
         f"Summary   {', '.join(counted)}",
         f"  {'':{width}}  {'End to end':>12} {'Prompt tokens':>14} {'Prompt tokens/s':>16} "
         f"{'Generation tokens/s':>20}  Samples",
-        *(f"  {str(test.choice):{width}}  {_in_short(test)}" for test in tests),
+        *rows,
+        *(f"  {line}" for line in wording.explained(loads)),
     ]
 
 
 def _in_short(test: StoredTest) -> str:
     if why := wording.trouble(test):
         return why
-    first = test.first_answer
-    total = wording.seconds(first.end_to_end_s if first else None)
     reading, generating, _ = wording.medians(test)
     tokens, states = wording.tokens_in(test), wording.states(test)
+    total = wording.end_to_end(test.first_answer, test.load)
     return f"{total:>12} {tokens:>14} {reading:>16} {generating:>20}  {states}"
 
 
@@ -206,16 +208,18 @@ def _name(test: StoredTest, sample: Sample) -> str:
 def _end_to_end(run: StoredRun, test: StoredTest) -> list[str]:
     """The three parts always add up to the total."""
     first = test.first_answer
-    load_s = first.load_s if first else test.load_s
+    load_s = test.load.seconds if test.load else None
     reading_s = first.answer.reading_s if first else None
-    notes = {}
+    notes: dict[str, list[str]] = {}
     if first and first.answer.holds_load:
         if reading_s is None:
             load_s, reading_s = None, first.answer.first_token_s
-            notes["Time to first token"] = "with the load in it"
+            notes["Time to first token"] = ["with the load in it"]
         else:
-            notes["Load"] = f"reported by {run.engine}"
-            notes["Time to first token"] = "without that load"
+            notes["Load"] = [f"reported by {run.engine}"]
+            notes["Time to first token"] = ["without that load"]
+    if test.load and load_s is not None:
+        notes["Load"] = [*notes.get("Load", []), *_of_load(run, test, test.load)]
     parts = [
         ("Load", load_s),
         ("Time to first token", reading_s),
@@ -228,9 +232,30 @@ def _end_to_end(run: StoredRun, test: StoredTest) -> list[str]:
     for name, seconds in parts:
         shown = wording.NOT_MEASURED if first and seconds is None else wording.seconds(seconds)
         marks = ["longest"] if total and seconds == longest else []
-        marks += [notes[name]] if name in notes else []
+        marks += notes.get(name, [])
         lines.append(f"  {name:19}  {'  '.join(filter(None, (shown, ', '.join(marks))))}")
     return lines
+
+
+def _of_load(run: StoredRun, test: StoredTest, load: Load) -> list[str]:
+    """What to know about its time."""
+    notes = []
+    if load.bytes and load.bytes_per_s:
+        notes.append(f"{load.bytes / 1e9:,.1f} GB at {wording.bytes_speed(load.bytes_per_s)}")
+    if load.is_from_memory and load.ssd_bytes_per_s:
+        notes.append(
+            f"from memory, since the SSD reads {wording.bytes_speed(load.ssd_bytes_per_s)}"
+        )
+    if test.was_loaded is not None:
+        notes.append(f"{'' if test.was_loaded else 'not '}loaded when the run began")
+    if load.is_from_memory is None:
+        why = (
+            "the size of the model is unknown"
+            if load.bytes_per_s is None
+            else f"ssd_read_gb_per_s was not set for {run.provider}"
+        )
+        notes.append(f"cannot tell whether from memory: {why}")
+    return notes
 
 
 FIGURES = ("prompt_tokens_per_s", "generation_tokens_per_s", "first_token_s")

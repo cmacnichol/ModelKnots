@@ -7,7 +7,7 @@ from typing import Self
 
 from modelknots import comparing, wording
 from modelknots.comparing import MEASURES, Entry, Measure
-from modelknots.judging import Sample, State
+from modelknots.judging import State
 from modelknots.measure import SAMPLES
 from modelknots.providers.base import engine_name
 from modelknots.results import StoredRun
@@ -78,7 +78,7 @@ class _Contrast:
     @classmethod
     def between(cls, first: Entry, second: Entry) -> Self:
         one, other = comparing.conditions(first), comparing.conditions(second)
-        in_first, in_second = comparing.unknown(one), comparing.unknown(other)
+        in_first, in_second = comparing.unknown(first), comparing.unknown(second)
         unknown = [
             *((IN_BOTH, name) for name in in_first if name in in_second),
             *((IN_FIRST, name) for name in in_first if name not in in_second),
@@ -142,7 +142,7 @@ def _compared(first: Entry, second: Entry) -> list[str]:
     return [
         *lines,
         row("Load", each(_load)),
-        row("End to end", each(_total)),
+        row("End to end", each(_total), _with_load_from_memory(first, second)),
         row("Memory limit", each(lambda entry: wording.memory(entry.test.memory_limit_bytes))),
         row("Samples", each(lambda entry: wording.states(entry.test))),
         row("First answer", each(_state_of_first)),
@@ -248,6 +248,7 @@ def follow(chosen: Entry, entries: Sequence[Entry]) -> str:
         lines += [f"       No longer: {note}" for note in step.ended_notes]
         lines += [f"       Note: {note}" for note in step.notes]
         lines.append(_step(step.entry))
+    lines += [f"       {line}" for line in wording.explained(step.entry.load for step in steps)]
     return "\n".join(lines)
 
 
@@ -263,7 +264,8 @@ def _step(entry: Entry) -> str:
     state = _state_of_first(entry)
     states = wording.states(test) + ("" if state == State.VALID else f", first answer {state}")
     speeds = (wording.tokens_in(test), *wording.medians(test))
-    return _row_of_series(*begins, *speeds, _load(entry), _total(entry), states)
+    total = wording.end_to_end(entry.first_answer, entry.load)
+    return _row_of_series(*begins, *speeds, _load(entry), total, states)
 
 
 def _row_of_series(*cells: str) -> str:
@@ -272,24 +274,26 @@ def _row_of_series(*cells: str) -> str:
 
 
 def _load(entry: Entry) -> str:
-    first = _first_answer(entry)
-    if first is None:
+    """Without the time of one from memory, which says nothing about the SSD."""
+    if entry.first_answer is None:
         return wording.NOTHING
-    if first.load_s is None:
+    if entry.load is None:
         return wording.NOT_MEASURED
-    whose = f" by {entry.run.engine}" if first.answer.holds_load else ""
-    return f"{wording.seconds(first.load_s)}{whose}"
+    if entry.load.is_from_memory:
+        return "from memory"
+    whose = f" by {entry.run.engine}" if entry.first_answer.answer.holds_load else ""
+    return f"{wording.seconds(entry.load.seconds)}{whose}"
 
 
 def _total(entry: Entry) -> str:
-    first = _first_answer(entry)
-    return wording.seconds(first.end_to_end_s if first else None)
+    return wording.seconds(entry.first_answer.end_to_end_s if entry.first_answer else None)
 
 
-def _first_answer(entry: Entry) -> Sample | None:
-    """None when it is invalid."""
-    first = entry.test.first_answer
-    return first if first and first.verdict.state != State.INVALID else None
+def _with_load_from_memory(first: Entry, second: Entry) -> str:
+    where = {
+        (True, True): IN_BOTH, (True, False): IN_FIRST, (False, True): IN_SECOND
+    }.get((wording.is_from_memory(first.load), wording.is_from_memory(second.load)))
+    return f"with a load from memory {where}" if where else ""
 
 
 def _state_of_first(entry: Entry) -> str:

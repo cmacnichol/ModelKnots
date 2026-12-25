@@ -202,7 +202,9 @@ def test_older_results_are_kept_and_unverified(old_results, start, run):
     shown.out, failed = shown.out.split("Model     Gemma-4")
     assert "Failed    Prompt too long" in failed and "2.50 s" in failed
     assert shown.line("End to end") == "End to end 14.25 s unverified"
-    assert shown.line("Load") == "Load 4.33 s"
+    assert shown.line("Load") == (
+        "Load 4.33 s cannot tell whether from memory: the size of the model is unknown"
+    )
     assert shown.line("Samples") == "Samples 3 unverified, used because none is valid"
     assert shown.line("All:") == "All: unverified, it was stored before samples were judged"
     assert "4.00 s         3.50 s         3.00 s to 4.00 s" in shown.out

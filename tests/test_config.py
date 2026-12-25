@@ -153,6 +153,15 @@ def test_a_line_break_after_the_key_does_not_matter(run, omlx, studio, monkeypat
             "providers: [{name: a, type: omlx, address: 'http://h', modelharbor_engine: [a/b]}]",
             "modelharbor_engine",
         ),
+        *(
+            (
+                "providers: [{name: a, type: omlx, address: 'http://h', "
+                f"ssd_read_gb_per_s: {speed}}}]",
+                "ssd_read_gb_per_s",
+            )
+            # The last one is in MB per second.
+            for speed in ("", "fast", "'7,4'", "-7.4", "0", "0.0", ".nan", ".inf", "[7.4]", "7400")
+        ),
         (f"{ONE}modelharbor:", "address"),
         (f"{ONE}modelharbor: http://h:8765", "address"),
         (f"{ONE}modelharbor: {{address: 'h:8765'}}", "address"),

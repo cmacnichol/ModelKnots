@@ -2,7 +2,7 @@
 measured samples."""
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 
 from modelknots.choosing import Choice
@@ -52,6 +52,8 @@ class Plan:
     identify: Callable[[str, Artifact | None], Artifact]
     """Tells what a model is, by the name the engine uses. It is asked right before the load and,
     together with what it said then, at the end of the test."""
+    loaded: Collection[str]
+    """The models that were loaded when the run began."""
 
 
 class _Skipped(Exception):
@@ -64,16 +66,20 @@ def carry_out(
     """Stores everything it measures as soon as it has it. Returns what may still be in memory and
     why, when not everything could be unloaded at the end."""
     stored = 0
+
+    def start_test(choice: Choice) -> int:
+        return results.start_test(run_id, choice, was_loaded=choice.model in plan.loaded)
+
     try:
         for number, choice in enumerate(plan.choices, 1):
             say(f"\nTest {number} of {len(plan.choices)}: {choice}")
-            test_id = results.start_test(run_id, choice)
+            test_id = start_test(choice)
             stored = number
             _test(provider, results, test_id, plan, choice, say)
     except KeyboardInterrupt:
         reason = "the run was interrupted before this test"
         for choice in plan.choices[stored:]:
-            results.end_test(results.start_test(run_id, choice), skip_reason=reason)
+            results.end_test(start_test(choice), skip_reason=reason)
     finally:
         say("\nMaking sure that nothing stays loaded")
         left_loaded = _leave_empty(provider, say)
@@ -142,6 +148,8 @@ class _TestInProgress:
                     sample, own_loads = self._measured(number, attempt), 0
                 loads = None if before.loads is None else before.loads + own_loads
                 undisturbed = self._store_and_judge(sample, loads)
+                if number == FIRST_ANSWER:
+                    self._read_loaded_bytes()
                 if undisturbed:
                     break
 
@@ -164,6 +172,16 @@ class _TestInProgress:
                 self.results.add_to_verdicts(self.test_id, verdict)
                 self.say(f"note: {verdict.reason}")
 
+    def _read_loaded_bytes(self) -> None:
+        """After the first answer, because nothing may come between that and the load. But no later:
+        someone may load the model with another preset, which reads another part of it."""
+        try:
+            loaded_bytes = self.provider.loaded_bytes(self.choice.model)
+        except Problem:
+            return
+        if loaded_bytes is not None:
+            self.results.set_loaded_bytes(self.test_id, loaded_bytes)
+
     def _first_answer(self, attempt: int) -> Sample:
         self.say(f"Loading {self.choice.model}, then the first answer")
         asked = time.perf_counter()
@@ -178,6 +196,7 @@ class _TestInProgress:
             answer = self._answer()
         except BaseException:
             self.results.set_load(self.test_id, load_s)
+            self._read_loaded_bytes()
             raise
         return Sample(FIRST_ANSWER, attempt, answer, load_s, NOT_JUDGED)
 

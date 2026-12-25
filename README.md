@@ -31,6 +31,7 @@ Each entry under `providers` is one provider, a connection through which ModelKn
 | `address` | Yes | Where it listens, such as `http://ai-01.example.lan:8000` |
 | `key_env` | No | The name of the environment variable that holds the key, in capitals with an underscore. oMLX needs its main key |
 | `skip` | No | Models never to test unless you name them |
+| `ssd_read_gb_per_s` | No | How many GB per second the SSD of the provider's host reads, such as `7.4`. ModelKnots needs it to [recognise loads from memory](#the-load) |
 | `modelharbor_engine` | No | What ModelHarbor calls this engine, such as `studio/omlx`. Only needed when ModelKnots [cannot tell](#the-artifact) |
 
 The key itself stays out of the file. ModelKnots reads it from the variable and never prints it. It connects directly and ignores a proxy set for the computer.
@@ -125,14 +126,14 @@ Cache     kept out with X-oMLX-Cache: off
 Samples   3 valid, 1 invalid
   Sample 2, attempt 1: invalid, Gemma-4-26B-8bit was in memory or in use at the same time
 
-End to end             3.04 s
-  Load                 1.50 s  longest
+End to end             4.02 s
+  Load                 2.50 s  longest, 17.2 GB at 6.88 GB/s, not loaded when the run began
   Time to first token  0.60 s
-  Generation           0.94 s
+  Generation           0.92 s
 
                          First answer    Median of 3        Lowest to highest    oMLX's median
-Prompt tokens/s              26,157.6       26,154.1     26,149.5 to 26,166.3         26,690.0
-Generation tokens/s             546.1          548.5           544.2 to 549.6            568.0
+Prompt tokens/s              26,173.2       26,177.0     26,169.8 to 26,178.4         26,690.0
+Generation tokens/s             556.4          557.3           557.1 to 559.4            568.0
 Time to first token            0.60 s         0.60 s         0.60 s to 0.60 s           0.60 s
 ```
 
@@ -154,6 +155,26 @@ Summary   3 tested, 1 failed
 The default preset is the model as it is saved. With oMLX, every other preset is a profile that is exposed as a model. ModelKnots sends its requests to that name, so the settings saved for the model stay as they are.
 
 oMLX cannot load such a profile before it is used: the first request does it. So the first answer holds the load. Its time comes from oMLX and is marked "reported by oMLX", and the time to the first token is what remains without it. oMLX only reports loads of more than 1 second. Otherwise the load is "not measured" and is part of the time to the first token. The prompt speed of this first answer is not measured either way, and the end-to-end time is exact either way.
+
+### The load
+
+Beside the load time stands how much of the model's files was read and how fast, and whether the model was loaded when the run began:
+
+```text
+  Load                 1.20 s  longest, 17.2 GB at 14.31 GB/s, from memory, since the SSD reads 7.40 GB/s, loaded when the run began
+```
+
+The operating system keeps files that were read shortly before in memory. A load of such a model can be faster than the SSD allows, and then its time says nothing about the SSD. Set `ssd_read_gb_per_s` to what a disk speed test shows for reading a large file, and ModelKnots marks every faster load as "from memory". When results are [compared](#comparing-results), its time is left out.
+
+| | When |
+|---|---|
+| From memory | The load was faster than the SSD reads. The mark is wrong when the engine reports too large a size. oMLX does that for a model folder that also holds weights no load reads, such as a second copy of them |
+| No mark | It was not. A part of the files may still have come from memory. Loading is also more than reading, so a small model can stay below the SSD's speed even when all of it came from memory |
+| Cannot tell | `ssd_read_gb_per_s` was not set for that run, or the size is unknown. The engine did not report it, or the model was gone right after its first answer |
+
+A result keeps the SSD speed that was set when it was measured. A later change counts for new runs only, and a comparison names it under "Differs".
+
+The size comes from the engine. When oMLX leaves out a part of a model, such as the one that sees images, only the rest counts. A load whose time was not measured has none of these marks, but a comparison says under "Unknown" that it may have come from memory. In the summary of a run, `*` marks an end-to-end time with a load from memory.
 
 ### The artifact
 
@@ -224,8 +245,8 @@ uv run modelknots compare 1 2
 ```
 
 ```text
-First     run 1, 2026-12-24 20:42, oMLX 0.8.9 through studio
-Second    run 2, 2026-12-24 20:42, oMLX 0.9.0 through studio
+First     run 1, 2026-12-24 21:10, oMLX 0.8.9 through studio
+Second    run 2, 2026-12-24 21:10, oMLX 0.9.0 through studio
 Prompt    three-men-in-a-boat.txt, 512 tokens out, sha256 816cce51175c
 Differs   engine version from 0.8.9 to 0.9.0
 
@@ -234,14 +255,14 @@ Differs   revision from 3f1c9a7e5b2d to 9d24be069d24
 
                                        First                  Second
 Prompt tokens                         15,760                  15,760
-Prompt tokens/s                     26,188.2                31,376.0  19.8% faster
-                        26,173.6 to 26,191.3    31,362.2 to 31,399.0
-Generation tokens/s                    549.7                   549.7  no clear difference
-                              549.6 to 550.3          549.7 to 550.4
-Time to first token                   0.60 s                  0.50 s  16.5% faster
+Prompt tokens/s                     26,193.5                31,391.2  19.8% faster
+                        26,186.8 to 26,195.7    31,376.2 to 31,398.4
+Generation tokens/s                    556.9                   552.1  no clear difference
+                              552.3 to 559.9          551.9 to 553.6
+Time to first token                   0.60 s                  0.50 s  16.6% faster
                             0.60 s to 0.60 s        0.50 s to 0.50 s
-Load                                  1.50 s                  1.50 s
-End to end                            3.04 s                  2.93 s
+Load                                  2.50 s                  2.50 s
+End to end                            4.02 s                  3.93 s
 Memory limit                        96.0 GiB                96.0 GiB
 Samples                              3 valid                 3 valid
 First answer                           valid                   valid
@@ -250,7 +271,7 @@ First answer                           valid                   valid
 
 Summary   2 compared
                                     Prompt tokens/s       Generation tokens/s   Time to first token   Samples
-  Qwen3-30B-4bit, default preset    19.8% faster          no clear difference   16.5% faster          valid
+  Qwen3-30B-4bit, default preset    19.8% faster          no clear difference   16.6% faster          valid
   Gemma-4-26B-8bit, default preset  19.9% faster          no clear difference   16.6% faster          valid
 ```
 
@@ -260,13 +281,14 @@ These numbers come from the simulated services. Below each median is the range o
 |---|---|
 | Faster or slower | Every sample of one test is beyond every sample of the other, and each test has three that count. The share is that of the medians |
 | No clear difference | The samples overlap, or one of the tests has fewer than three that count ("too few") |
-| No verdict | Load and end-to-end times. Each test has only one of them, and a load may be faster because the files were still in the memory of the operating system. ModelKnots cannot tell that yet |
+| No verdict | Load and end-to-end times, because each test has only one of them |
+| From memory | The time of a [load from memory](#the-load) is left out, and the end-to-end time that holds it is marked. When nobody can tell, "Unknown" names it |
 | Unverified | One of the tests is made of unverified samples. It is compared all the same |
 | Not compared | A test failed or was skipped, or all its samples are invalid |
 
 **Look at the size of a difference, and compare again when it is small.** With three samples each, about 1 in 10 comparisons of equally fast tests shows a difference by chance.
 
-"Differs" names whatever is not the same and may affect the speed, with both values: the provider and its address, the engine and its version, the model's name in it, the preset, the artifact, every setting and the host. "Unknown" names what could differ without ModelKnots being able to tell. "Notes" repeats a note that only one of the two results has.
+"Differs" names whatever is not the same and may affect the speed, with both values: the provider and its address, the engine and its version, the model's name in it, the preset, the artifact, every setting and the host. It also names different values of `ssd_read_gb_per_s`. "Unknown" names what could differ without ModelKnots being able to tell. "Notes" repeats a note that only one of the two results has.
 
 ### Two tests
 
@@ -293,12 +315,13 @@ Model     mlx-community/Qwen3-30B-4bit, 4bit
 
                                Prompt        Prompt    Generation       Time to
   Run  Started                 tokens      tokens/s      tokens/s   first token            Load  End to end  Samples
-    1  2026-12-24 20:42        15,760      26,188.2         549.7        0.60 s          1.50 s      3.04 s  3 valid
+    1  2026-12-24 21:10        15,760      26,193.5         556.9        0.60 s          2.50 s      4.02 s  3 valid
        Change: engine version from 0.8.9 to 0.9.0
        Change: revision from 3f1c9a7e5b2d to 9d24be069d24
-    2  2026-12-24 20:42        15,760      31,376.0         549.7        0.50 s          1.50 s      2.93 s  3 valid
+    2  2026-12-24 21:10        15,760      31,391.2         552.1        0.50 s          2.50 s      3.93 s  3 valid
        Change: max_context_window from 65536 to 131072
-    3  2026-12-24 20:42        15,760      26,181.0         550.2        0.60 s          1.50 s      3.03 s  3 valid
+    3  2026-12-24 21:10        15,760      26,174.8         558.6        0.60 s     from memory     2.73 s*  3 valid
+       * with a load from memory
 ```
 
 Each change is marked above the first test that was carried out with it, and so is a note that begins ("Note") or ends ("No longer"). It does not start a new series. When something was unknown for a test, the next one for which it is known is compared with the last one before.

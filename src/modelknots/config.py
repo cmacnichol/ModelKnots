@@ -18,7 +18,9 @@ from modelknots.problems import Problem
 DEFAULT_PATH = Path("config/modelknots.yml")
 EXAMPLE = "config/modelknots.example.yml"
 REQUIRED = ("name", "type", "address")
-SETTINGS = (*REQUIRED, "key_env", "skip", "modelharbor_engine")
+SETTINGS = (*REQUIRED, "key_env", "skip", "modelharbor_engine", "ssd_read_gb_per_s")
+FASTEST_SSD = 100
+"""In GB per second. A higher number was meant in MB, and would leave every load unmarked."""
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,8 @@ class ProviderConfig:
     modelharbor_engine: str | None
     """What ModelHarbor calls this engine, with its host before it. Only needed when ModelKnots
     cannot tell by the address."""
+    ssd_bytes_per_s: float | None
+    """How fast the SSD of its host reads. A faster load came from memory."""
 
     def key(self) -> str | None:
         if self.key_env is None:
@@ -106,6 +110,12 @@ def _provider(entry: Any, where: str) -> ProviderConfig:
     if engine is not None and not (isinstance(engine, str) and re.fullmatch("[^/]+/.+", engine)):
         raise Problem(f"{where}: modelharbor_engine must be a host and an engine as ModelHarbor "
                       "names them, such as studio/omlx")
+    speed = entry.get("ssd_read_gb_per_s")
+    if speed is not None and not (
+        re.fullmatch(r"\d+(\.\d+)?", str(speed), re.ASCII) and 0 < float(speed) <= FASTEST_SSD
+    ):
+        raise Problem(f"{where}: ssd_read_gb_per_s must be how many GB the SSD reads per second, "
+                      f"as a number up to {FASTEST_SSD}, such as 7.4")
     return ProviderConfig(
         name=entry["name"],
         type=entry["type"],
@@ -113,6 +123,7 @@ def _provider(entry: Any, where: str) -> ProviderConfig:
         key_env=key_env,
         skip=tuple(skip),
         modelharbor_engine=engine,
+        ssd_bytes_per_s=None if speed is None else float(speed) * 1e9,
     )
 
 

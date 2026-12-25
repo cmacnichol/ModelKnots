@@ -155,6 +155,11 @@ class Provider(Protocol):
         """Reads only."""
         ...
 
+    def loaded_bytes(self, model: str) -> int | None:
+        """How many bytes of its files the load of this model has read. None when it is not loaded
+        or the engine does not tell. Reads only."""
+        ...
+
     def configuration(self, model: str, preset: str) -> Configuration:
         """Reads only. What cannot be read is marked in it."""
         ...

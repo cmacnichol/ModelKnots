@@ -526,7 +526,7 @@ def test_its_load_time_is_the_engines_and_marked_as_such(
 
     shown = run("show")
     total, load, first, writing = end_to_end(shown)
-    assert load.endswith("s longest, reported by oMLX")
+    assert "s longest, reported by oMLX, " in load
     assert 0.6 <= seconds(load) < 0.75
     assert 0.2 <= seconds(first) < 0.35
     assert 0.4 <= seconds(writing) < 0.55
@@ -693,5 +693,5 @@ def test_results_from_before_presets_and_skipped_tests_are_kept(start, run, tmp_
 
     assert shown.code == 0, shown.err
     assert shown.line("Samples") == "Samples 3 valid"
-    assert re.fullmatch(r"Load 0\.\d\d s( longest)?", shown.line("Load"))
+    assert re.match(r"Load 0\.\d\d s ", shown.line("Load"))
     assert start(models=[QWEN, GEMMA]).code == 0

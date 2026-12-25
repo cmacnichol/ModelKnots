@@ -12,6 +12,10 @@ providers:
     # embedding, image and draft models are skipped without being named here.
     skip:
       - Some-Large-Model-8bit
+    # How many GB per second the SSD of this host reads, as a disk speed test shows for a large file.
+    # A faster load came from memory and is left out when load times are compared. Without this,
+    # nobody can tell.
+    # ssd_read_gb_per_s: 7.4
 
   - name: laptop
     type: omlx

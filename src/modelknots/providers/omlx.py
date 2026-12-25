@@ -153,6 +153,9 @@ OF_SPLASH = {
 }
 """The same for a model that Splash serves instead of oMLX's own engines."""
 
+BUFFERS = 1.05
+"""The size it reports for a model is that of the files times this, except for a GGUF file."""
+
 FIGURES = {
     "time_to_first_token": "first_token_s",
     "prompt_tokens_per_second": "prompt_tokens_per_s",
@@ -191,6 +194,9 @@ class Omlx:
 
     def memory(self) -> Memory:
         return self._api.get("/health", _memory)
+
+    def loaded_bytes(self, model: str) -> int | None:
+        return self._api.get("/v1/models/status", lambda answer: _loaded_bytes(answer, model))
 
     def configuration(self, model: str, preset: str) -> Configuration:
         models, everything = "/admin/api/models", "/admin/api/global-settings"
@@ -276,6 +282,23 @@ def _loads(answer: Any) -> int | None:
     # It counts every load, however short, and also when it loads a model with another preset.
     count = answer.get("load_time_observations")
     return None if count is None else int(count)
+
+
+def _loaded_bytes(answer: Any, model: str) -> int | None:
+    entry = _entry(answer, model)
+    if not entry["loaded"]:
+        return None
+    all_files = entry.get("estimated_size")
+    if not all_files:
+        return None
+    # What it planned to hold is less when it leaves out a part, such as the one that sees images,
+    # or keeps one on the SSD. It is more when it needs memory besides.
+    planned = min(all_files, entry.get("resident_estimated_size") or all_files)
+    # It subtracts some parts with their share of the buffers and others without. Taking off the
+    # buffers for all files is right for the latter, and a little too much for the former. So no
+    # load looks faster than it was.
+    buffers = 0 if entry.get("model_format") == "gguf" else all_files - all_files / BUFFERS
+    return max(round(planned - buffers), 0) or None
 
 
 def _entry(answer: Any, model: str) -> dict[str, Any]:

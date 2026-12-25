@@ -180,6 +180,68 @@ def test_load_and_end_to_end_times_are_shown_without_a_verdict(run, compare):
     assert shown.line("End to end") == "End to end 10.80 s 2.80 s"
 
 
+def test_a_load_from_memory_is_left_out_and_the_end_to_end_time_marked(run, compare):
+    past_run()
+    past_run(Past(load_s=0.25))  # 3 GB, at 12 GB per second
+
+    shown = compare()
+    assert shown.line("Load") == "Load 1.50 s from memory"
+    assert shown.line("End to end") == (
+        "End to end 3.30 s 2.05 s with a load from memory in the second"
+    )
+    assert "Unknown" not in shown.out
+
+    assert compare(2, 1).line("Load") == "Load from memory 1.50 s"
+    assert compare(2, 1).line("End to end").endswith(" with a load from memory in the first")
+
+    past_run(Past(load_s=0.25))
+    assert compare(2, 3).line("Load") == "Load from memory from memory"
+    assert compare(2, 3).line("End to end").endswith(" with a load from memory in both")
+
+
+def test_a_load_that_may_have_come_from_memory_is_named(run, compare):
+    past_run(ssd_bytes_per_s=None)
+    past_run()
+    past_run(Past(loaded_bytes=None))
+    what = "whether the load came from memory"
+
+    assert compare().line("Load") == "Load 1.50 s 1.50 s"
+    assert compare().under("Unknown") == [f"in the first: {what}"]
+    assert compare(1, 3).under("Unknown") == [f"in both: {what}"]
+
+
+def test_a_load_that_was_not_measured_may_have_come_from_memory(run, compare):
+    # oMLX does not report a short one, but the end-to-end time holds it.
+    past_run()
+    past_run(Past(load_s=None, holds_load=True, reading_s=(1.5, 0.5, 0.5, 0.5)))
+
+    shown = compare()
+
+    assert shown.line("Load") == "Load 1.50 s not measured"
+    assert shown.under("Unknown") == ["in the second: whether the load came from memory"]
+
+
+def test_different_speeds_of_the_ssd_are_named(run, compare):
+    past_run(ssd_bytes_per_s=1e9)
+    past_run(ssd_bytes_per_s=7.4e9)
+
+    shown = compare()
+
+    assert shown.line("Load") == "Load from memory 1.50 s"
+    assert shown.under("Differs")[0] == "ssd_read_gb_per_s from 1 to 7.4"
+
+
+def test_the_load_before_an_invalid_first_answer_is_neither_marked_nor_unknown(run, compare):
+    past_run()
+    past_run(Past(verdicts=(INVALID, VALID, VALID, VALID)), ssd_bytes_per_s=None)
+    past_run(Past(verdicts=(INVALID, VALID, VALID, VALID), load_s=0.25))
+
+    for number in (2, 3):
+        shown = compare(1, number)
+        assert "Unknown" not in shown.out
+        assert "from memory" not in shown.out
+
+
 def test_a_load_time_of_the_engine_is_marked_as_such(run, compare):
     past_run()
     of_preset = {"load_s": None, "holds_load": True, "reading_s": (2.7, 0.5, 0.5, 0.5)}
@@ -558,7 +620,7 @@ def test_two_runs_against_an_engine(start, run, omlx, compare):
     assert shown.under("Differs") == [
         "engine version from 0.8.9 to 0.9.0", "max_context_window from not set to 65536"
     ]
-    assert shown.under("Unknown") == ["in both: artifact"]
+    assert shown.under("Unknown") == ["in both: artifact, whether the load came from memory"]
     assert shown.line("Samples") == "Samples 3 valid 3 valid"
 
 
@@ -568,6 +630,6 @@ def test_a_result_from_before_anything_was_recorded(start, run, compare, tmp_pat
     start()
 
     assert compare().under("Unknown") == [
-        "in both: artifact",
+        "in both: artifact, whether the load came from memory",
         "in the first: configuration",
     ]

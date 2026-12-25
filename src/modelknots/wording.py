@@ -1,17 +1,18 @@
 """How the parts of a result are put into words, wherever they are shown."""
 
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from statistics import median
 
 from modelknots.comparing import MEASURES, Measure, values
-from modelknots.judging import State
-from modelknots.results import StoredRun, StoredTest
+from modelknots.judging import Sample, State
+from modelknots.results import Load, StoredRun, StoredTest
 
 NOTHING = "-"
 """For a part the test did not get to."""
 NOT_MEASURED = "not measured"
 """For a part that was there, but that the provider gave no way to measure."""
+FROM_MEMORY_MARK = "*"
 
 
 def headed(head: str, values: Sequence[str], width: int = 10) -> str:
@@ -68,12 +69,32 @@ def memory(limit: int | None) -> str:
     return "not reported" if limit is None else f"{limit / 1024**3:,.1f} GiB"
 
 
+def end_to_end(first: Sample | None, load: Load | None) -> str:
+    """Has `FROM_MEMORY_MARK` when the load in this time came from memory."""
+    if first is None or first.end_to_end_s is None:
+        return NOTHING
+    return f"{seconds(first.end_to_end_s)}{FROM_MEMORY_MARK * is_from_memory(load)}"
+
+
+def explained(loads: Iterable[Load | None]) -> list[str]:
+    """What the mark means, if one of these loads causes it."""
+    return [f"{FROM_MEMORY_MARK} with a load from memory"] * any(map(is_from_memory, loads))
+
+
+def is_from_memory(load: Load | None) -> bool:
+    return bool(load and load.is_from_memory)
+
+
 def count(value: int | None) -> str:
     return "an unknown number" if value is None else f"{value:,}"
 
 
 def seconds(value: float | None) -> str:
     return NOTHING if value is None else f"{value:,.2f} s"
+
+
+def bytes_speed(bytes_per_s: float) -> str:
+    return f"{bytes_per_s / 1e9:,.2f} GB/s"
 
 
 def speed(value: float) -> str:
