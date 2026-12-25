@@ -100,5 +100,13 @@ configs:
   dashboard:
     file: ../grafana/modelknots.json
 
+networks:
+  default:
+    ipam:
+      config:
+        # Docker may choose a range that the network at home or at work uses too. Then no container on
+        # this computer reaches a host there any more. Choose another one if this is in use.
+        - subnet: 10.213.77.0/28
+
 volumes:
   results:

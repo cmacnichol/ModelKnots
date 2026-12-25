@@ -1,5 +1,6 @@
 """The servers that `docker/temporary-servers.yml` starts. Docker itself is not tried."""
 
+import ipaddress
 import json
 from pathlib import Path
 
@@ -24,6 +25,14 @@ def test_they_answer_only_on_the_computer_they_run_on():
         ["127.0.0.1:13000:3000"],
     ]
     assert not any("network_mode" in server for server in servers)
+
+
+def test_their_network_has_a_small_range_of_its_own():
+    """One that Docker chooses can cover the network with the inference host."""
+    [config] = FILE["networks"]["default"]["ipam"]["config"]
+    network = ipaddress.ip_network(config["subnet"])
+
+    assert network.is_private and network.num_addresses <= 16
 
 
 def test_the_logins_are_made_as_the_readme_does_on_any_server():
