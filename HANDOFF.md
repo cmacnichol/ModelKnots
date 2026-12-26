@@ -575,12 +575,18 @@ An earlier trial on the same day, with a throwaway image:
 It is public, under the MIT licence. Prepared on 2026-12-25:
 
 - `LICENSE`, with the same words as Berth's.
-- `.github/workflows/ci.yml` runs the linter, the types and all tests on Linux and Windows, again with PostgreSQL 18, and builds the image. `image.yml` publishes the image as `ghcr.io/cmacnichol/modelknots` when a tag such as `v0.1.0` is pushed. **Neither has run yet,** because nothing was pushed since.
+- `.github/workflows/ci.yml` runs the linter, the types and all tests on Linux and Windows, again with PostgreSQL 18, and builds the image. `image.yml` publishes the image as `ghcr.io/cmacnichol/modelknots` when a tag such as `v0.1.0` is pushed. `image.yml` has not run yet.
+- **The first CI run was on 2026-12-25.** On Linux all tests passed in 8.5 minutes, with PostgreSQL 18 in 13, and the image was built, started and stopped. **Windows has no result:** the user had it cancelled after 26 minutes, when 969 of 1,511 tests were through. It was not stuck, only four to five times slower than Linux. **Four tests had failed there by then,** which pass on the user's Windows computer. pytest names them only at its end, so these names come from their place in the order of the tests, and why they failed is not known:
+  - `test_berth.py::test_a_berth_that_is_gone`
+  - `test_leftovers.py::test_a_provider_that_does_not_answer_is_found_out_first`
+  - `test_leftovers_automatic.py::test_a_removal_that_failed_after_the_move_back_is_named`
+  - `test_leftovers_automatic.py::test_a_newer_revision_is_moved_back_when_it_is_there`
+- All actions in both workflows were made for Node.js 20, which GitHub has deprecated. Updating them is [issue 29](https://github.com/cmacnichol/ModelKnots/issues/29), for later.
 - The whole history and all 28 issues were searched for hosts, addresses, tiers, shares and account names of the real environment: none. Two things do become public with the history: the email address in the author line of each commit, and in one early commit the name and speed of a public model.
 - Built-in prompts can be listed and chosen by name ([issue 28](https://github.com/cmacnichol/ModelKnots/issues/28)). There are three since 2026-12-25: prose, code (`sqlite-printf`, SQLite's `src/printf.c` and a task to write tests for it) and a story (`the-spring-chart`, written for ModelKnots). The user approved the text of each. No run has used the two new ones yet. The code prompt is a fifth longer than the prose one for Gemma 4, because its tokenizer splits code finer, so a part of a difference in speed there comes from the length.
 - To count the tokens of another prompt: `tokenizers` 1.x reads the `tokenizer.json` of the two models that [prompts/README.md](prompts/README.md) names, and `Tokenizer.from_file(...).compile().encode(text, add_special_tokens=False).ids` has the tokens. It gives the known counts for the prose prompt.
 
-**What only the user can do:** push, look at the first CI run, decide about the email address in the history, make the repository public, push the tag, and move the results from the temporary servers to the real ones.
+**What only the user can do:** decide about the email address in the history, make the repository public, push the tag, and move the results from the temporary servers to the real ones.
 
 ### Step 5: the web app
 
