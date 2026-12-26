@@ -608,7 +608,7 @@ Tested with simulated services, with results in a file and in PostgreSQL, and lo
 
 ### Step 6: changes in the sister projects
 
-**All of it is written, but not merged there.** It is on three local branches, two for ModelHarbor and one for Berth, that the user has to look at and push. They are in the folder `sister-changes` of the user's checkout, which Git ignores, with a README about how to take them.
+**All of it is written, but not merged there.** It is on three local branches, two for ModelHarbor and one for Berth, that the user has to look at and push. They are in the folder `sister-changes` of the user's checkout, which Git ignores, with a README about how to take them. In the evening of 2026-12-25 they were brought up to the newest `main` of both projects, with all tests there passed again, and Berth's was tried together with ModelKnots in Berth's demo. If a `main` has moved on since, look for conflicts before a merge.
 
 - **ModelHarbor** shows the latest results and a link on a model's page, read-only, and leaves benchmark traffic out of its usage counts. Written on 2026-12-25 on the branch `claude/modelknots-results`. Tested with all of its own tests, and in a browser beside this web app with made-up results. Not tried with a real engine or the ModelHarbor in use.
   - It asks this app, never the other way round: `/api/latest` for the page, `/api/tests` for the counts, each time its worker runs. So ModelKnots needs no key that may change ModelHarbor.
