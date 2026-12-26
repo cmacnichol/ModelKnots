@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from threading import Timer
 
 import pytest
@@ -161,7 +162,8 @@ def test_the_question_comes_after_the_tests_in_order_and_what_is_unloaded(start,
 # Others use the provider
 
 
-def test_nothing_is_unloaded_before_every_request_has_ended(start, omlx):
+def test_nothing_is_unloaded_before_every_request_has_ended(start, omlx, monkeypatch):
+    monkeypatch.setattr(measure, "BUSY_S", 30)
     omlx.models[1].loaded = omlx.models[2].loaded = True
     unloaded = []
 
@@ -188,7 +190,8 @@ def test_a_test_is_skipped_when_a_request_does_not_end(
 ):
     monkeypatch.setattr(measure, "BUSY_S", 2)
     omlx.models[2].loaded = True
-    began = []
+    second = []
+    """What the second test has asked for."""
 
     def meanwhile() -> str:
         omlx.models[2].running = 1
@@ -196,10 +199,18 @@ def test_a_test_is_skipped_when_a_request_does_not_end(
         return "y"
 
     def finishes(path: str) -> None:
-        began.append(time.monotonic())
-        # In the middle of the time that the second test waits.
-        if time.monotonic() - began[0] > 3:
+        # Not after so many seconds: on a slow computer the first test would still be waiting.
+        if second or is_first_skipped():
+            second.append(path)
+        # It has seen by then that it has to wait.
+        if second.count("/admin/api/activity") == 2:
             omlx.models[2].running = 0
+
+    def is_first_skipped() -> bool:
+        # Before the run is stored, there are no tables.
+        with suppress(Exception), opened(tmp_path) as db:
+            return bool(db.execute("SELECT 1 FROM test WHERE skip_reason != ''").fetchone())
+        return False
 
     result = start(models=[QWEN, GEMMA], answer=meanwhile)
 
@@ -216,9 +227,8 @@ def test_a_test_is_skipped_when_a_request_does_not_end(
 
 
 def test_unloading_has_its_full_time_after_a_long_wait(start, omlx, monkeypatch):
-    monkeypatch.setattr(measure, "BUSY_S", 0.8)
-    monkeypatch.setattr(measure, "UNLOAD_S", 0.7)
-    omlx.unload_s = 0.4
+    monkeypatch.setattr(measure, "UNLOAD_S", 1.5)
+    omlx.unload_s = 0.5
     omlx.models[1].loaded = True
     began = []
 
@@ -229,7 +239,8 @@ def test_unloading_has_its_full_time_after_a_long_wait(start, omlx, monkeypatch)
 
     def finishes(path: str) -> None:
         began.append(time.monotonic())
-        if time.monotonic() - began[0] > 0.6:
+        # With the unload it is longer than an unload may take.
+        if time.monotonic() - began[0] > 1.2:
             omlx.models[1].running = 0
 
     assert start(answer=meanwhile).code == 0

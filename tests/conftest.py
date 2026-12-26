@@ -145,6 +145,14 @@ def folder_of_its_own(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 
 
+@pytest.fixture(autouse=True)
+def without_the_keys_of_the_user(monkeypatch) -> None:
+    """A test must neither find them nor send them anywhere."""
+    for name in os.environ:
+        if name.startswith("MODELKNOTS_") and not name.startswith("MODELKNOTS_TEST_"):
+            monkeypatch.delenv(name)
+
+
 @pytest.fixture(autouse=bool(SERVER))
 def empty_database(database, monkeypatch):
     monkeypatch.setenv(PASSWORD_ENV, urlsplit(SERVER).password)
