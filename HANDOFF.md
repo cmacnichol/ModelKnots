@@ -588,7 +588,13 @@ An earlier trial on the same day, with a throwaway image:
 
 **Done when** a job with at least two models has run at its set time from the Swarm without anyone present, one of them copied for it. Its results are beside those from the workstation. The same model tested from both places shows no clear difference, or the difference is explained. Stopping the service in the middle of a test leaves nothing loaded, and no model assigned to the SSD that was not before.
 
-**Partly reached on 2026-12-26:** one model was tested from the user's Swarm on the real host, started by hand, with the speeds of earlier runs. Left are a job at its set time with two models, and a model copied for it. The copy needs a ModelHarbor that the Swarm can reach, and the one in use answers on its own computer only.
+**Partly reached on 2026-12-26:** one model was tested from the user's Swarm on the real host, started by hand, with the speeds of earlier runs. A job with two models then started by itself from there, once. It waited 5 minutes, until nobody used the host. But another program went on asking for a third model about once a minute, which oMLX loaded beside the tested one:
+
+- The first model has 3 valid samples, with no clear difference to the run started by hand. Its first answer was disturbed twice, so its end-to-end time does not count.
+- The second model failed after its first valid sample, because it was unloaded over and over. That is stored with the reason.
+- Nothing was left loaded, and the other program's answers were waited for.
+
+Left are the same job at a time when nobody else uses the host, and a model copied for a job. The copy needs a ModelHarbor that the Swarm can reach, and the one in use answers on its own computer only.
 
 ### The first release
 
