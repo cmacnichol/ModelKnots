@@ -44,7 +44,7 @@ from modelknots.comparing import Entry
 from modelknots.modelharbor import Library, ModelHarbor
 from modelknots.problems import Problem
 from modelknots.providers.base import DEFAULT, Snapshot
-from modelknots.results import FAILED, TESTED, Place, Results, StoredRun
+from modelknots.results import FAILED, TESTED, Place, Results, StoredRun, with_providers
 from modelknots.service import Service
 from modelknots.storage import NoResults, StorageFailed
 from modelknots.web import chart
@@ -222,7 +222,7 @@ class _Pages:
 
     def _settings(self) -> config.Config:
         """Again each time, as every command does it."""
-        return config.load(self._config_path)
+        return with_providers(config.load(self._config_path), self._place)
 
     # Results
 

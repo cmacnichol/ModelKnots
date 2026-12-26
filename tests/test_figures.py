@@ -763,7 +763,8 @@ def test_the_login_of_the_readme_reads_them_and_nothing_else(run, charted, chang
             "AND tablename != 'figures'"
         )]
     assert {
-        "run", "test", "sample", "copy", "copied", "layout", "prompt", "job", "job_start", "service"
+        "run", "test", "sample", "copy", "copied", "layout", "prompt", "job", "job_start",
+        "service", "provider",
     } == set(others)
     with login_for_charts() as charts:
         rows = charts.execute("SELECT * FROM modelknots.figures ORDER BY test_id").fetchall()

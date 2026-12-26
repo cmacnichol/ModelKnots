@@ -6,7 +6,7 @@ the values a provider's name, its address and the variables that `key_env` and t
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +99,13 @@ class ProviderConfig:
     """The Berth on its host, if there is one. Not for a provider that is Berth itself."""
     admin_key_env: str | None = None
     """The same as `key_env` for Berth's admin key. Only a provider that is Berth has one."""
+    is_stored: bool = field(default=False, compare=False)
+    """Whether it is stored with the results. Otherwise it is from the config file."""
+
+    @property
+    def place_of_settings(self) -> str:
+        """Where to change one, for a message that names the setting before this."""
+        return f"of the provider {self.name}" if self.is_stored else "in the config file"
 
     def key(self) -> str | None:
         return None if self.key_env is None else _key(self.key_env, repr(self.name))
@@ -112,15 +119,22 @@ class ProviderConfig:
 class Config:
     where: str
     providers: tuple[ProviderConfig, ...]
+    """Empty when the file has none. Then they may be stored with the results."""
     modelharbor: ModelHarborConfig | None
     postgresql: PostgresConfig | None
+    of_providers: str | None = None
+    """What a message calls the results that the providers are from. None for the config file."""
+    left_out: tuple[str, ...] = ()
+    """The providers of the config file that do not count, because others are stored or the same
+    name is stored with other settings."""
 
     def provider(self, name: str) -> ProviderConfig:
         for provider in self.providers:
             if provider.name == name:
                 return provider
         names = ", ".join(provider.name for provider in self.providers)
-        raise Problem(f"there is no provider {name!r} in {self.where}. It has: {names}")
+        raise Problem(f"there is no provider {name!r} in {self.of_providers or self.where}. "
+                      f"It has: {names}")
 
 
 def secret(variable: str) -> str:
@@ -176,21 +190,22 @@ def _read(path: Path) -> dict[str, Any]:
         line = f", line {mark.line + 1}" if mark else ""
         raise Problem(f"{where}{line}: this is not valid YAML") from None
 
-    if not isinstance(content, dict) or not isinstance(content.get("providers"), list):
-        raise Problem(f"{where} needs a list named providers")
+    if content is None:
+        return {}
+    if not isinstance(content, dict) or not isinstance(content.get("providers", []), list):
+        raise Problem(f"{where} needs settings, with the providers as a list")
     _refuse_unknown(content, KNOWN, where)
     return content
 
 
 def load(path: Path) -> Config:
+    """What is in the file. Which providers count depends on the results too."""
     where = path.as_posix()
     content = _read(path)
     providers = tuple(
         _provider(entry, f"{where}, provider {number}")
-        for number, entry in enumerate(content["providers"], 1)
+        for number, entry in enumerate(content.get("providers", []), 1)
     )
-    if not providers:
-        raise Problem(f"{where} has no providers yet")
     if len({provider.name for provider in providers}) < len(providers):
         raise Problem(f"{where} has two providers with the same name")
     modelharbor = None

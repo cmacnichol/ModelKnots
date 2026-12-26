@@ -644,6 +644,23 @@ providers:
     assert "Show the plan" in browser.press(away, "Look at it", provider="one").text
 
 
+def test_a_stored_provider_counts_without_a_restart(app, run, studio):
+    browser = app("providers: []\n")
+    none = browser.get("/new")
+    assert none.code == 400 and "has no providers yet" in none.text
+
+    run("providers", "store", config=studio)
+    run("prompts", config="providers: []\n")
+    page = browser.get("/new")
+    assert QWEN in page.text
+    browser.press(page, "Show the plan", model=[QWEN])
+    browser.press(browser.wait_for("Start this run?"), "Start")
+    browser.wait_for("See run 1")
+
+    saved = browser.press(browser.get("/new"), "Save job", name="by hand", model=[QWEN])
+    assert saved.path.startswith("/jobs/show") and "by hand" in saved.text
+
+
 def test_models_behind_berth_are_tested_with_their_workloads(app, harbor, monkeypatch):
     with FakeFrontDoor(models=[Entry("phi-5-q4")]).running() as door:
         door.workloads = [Entry("coding", "phi-5-q4", options={"threads": 8})]

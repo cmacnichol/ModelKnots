@@ -1,4 +1,7 @@
 # Example config. Copy it to config/modelknots.yml, which Git ignores, and set real values there.
+#
+# `modelknots providers store` copies the providers to the results. Those in this file do not count any
+# more then.
 
 providers:
   - name: studio                          # what you call it on the command line

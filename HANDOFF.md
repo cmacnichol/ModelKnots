@@ -70,7 +70,7 @@ Made by the user on 2026-12-24:
 | OCR models are skipped unless named | A long text prompt says little about them |
 | Prompt cache kept out | The engine's own switch, else a short unique line at the start of each prompt. Record which |
 | Runs on Docker Swarm | Added on 2026-12-25: a Docker image that tests the inference host over the network, with jobs that start by hand or at a set time. At a set time they start without asking. See [step 4](#step-4-a-service-on-docker-swarm-with-jobs) |
-| Providers in a file, results in SQLite or PostgreSQL | `config/modelknots.yml` and `data/modelknots.db`, both kept out of Git. No keys in either, only the names of environment variables. The file is the default, and a PostgreSQL database takes its place when the config names one (decided on 2026-12-25) |
+| Providers in a file, results in SQLite or PostgreSQL | `config/modelknots.yml` and `data/modelknots.db`, both kept out of Git. No keys in either, only the names of environment variables. The file is the default, and a PostgreSQL database takes its place when the config names one (decided on 2026-12-25). Since 2026-12-26 the providers can be stored with the results, see [step 7](#step-7-providers-and-integrations-in-the-web-app) |
 | Temporary servers until the first release | Decided on 2026-12-25: `docker/temporary-servers.yml` starts PostgreSQL and Grafana on the workstation, with example passwords in this repository. The results move to the real server with the first release, as the README shows. The same file runs ModelKnots in a container |
 | Answers are stored | The prompt is a public text. An answer shows whether a fast result was repetition or nonsense |
 | Faster or slower only when samples do not overlap | Three measured samples against three. Otherwise "no clear difference" |
@@ -99,7 +99,7 @@ A command-line runner with a SQLite file. Python 3.12+ with `uv`, like the siste
 
 | File | Holds | In Git |
 |---|---|---|
-| `config/modelknots.yml` | The providers: name, type, address, the names of the environment variables with the keys (two for Berth), the read speed of the host's SSD, and the optional Berth on that host. Also the optional ModelHarbor address | No, with a tracked example beside it |
+| `config/modelknots.yml` | The providers: name, type, address, the names of the environment variables with the keys (two for Berth), the read speed of the host's SSD, and the optional Berth on that host. The providers can be stored with the results instead. Also the optional ModelHarbor address | No, with a tracked example beside it |
 | `data/modelknots.db` | The results. The path can be changed | No |
 
 **Before a run**, record the versions, list the models and presets to test, and stop if any request is active. Show what will be unloaded and ask for confirmation.
@@ -468,7 +468,7 @@ How the results of a file come over, since issue 23 (`modelknots take-over FILE`
 - **The number of a run says nothing about its age any more**, because older runs can come over later. Go by `started`, as `read_all` does.
 - **Every run now locks itself at its start**, not only once it has a copy. Otherwise a run without a copy could come over half done, and would then count as known.
 - The table `run` is locked for these few seconds. Another run that is going on can store its tests and samples meanwhile. One that begins or ends, or gets a note, waits.
-- A new column comes over by itself. A new table has to be added to `PARTS`, unless it is calculated from the others, as `figures` is. The command has that done after the transaction.
+- A new column comes over by itself. A new table has to be added to `PARTS`, unless it is calculated from the others, as `figures` is, or belongs to no run, as `provider` does. The command has that done after the transaction.
 
 The figures of each test for charts, since issue 25 (layout 11, in the file too). The README has the [columns and the login](README.md#figures-for-charts):
 
@@ -656,6 +656,29 @@ Tested with simulated services, with results in a file and in PostgreSQL, and lo
 - **ModelHarbor's plan** no longer lists "benchmark records" under phase 4 and has the decision for a dedicated app.
 - **Berth can reserve its host for a test**, on its `main` since 2026-12-25 and in no release yet. ModelKnots uses it where it is offered ([how](#reserving-the-host)). Left to do: update the Berth in use, and try it on the inference host, with the LLM gateway in front of it. **Before that Berth is updated, ask the user about the jobs that are saved with a set time:** they then keep everybody else out for as long as they run, and the user agreed to them before that. The command that loads a model without a request is there ([Berth #103](https://github.com/cmacnichol/Berth/issues/103), done).
 - **Berth** could also tell the type and version of each engine, and what it was started with. Without that, no result through it has a fingerprint, and samples of its oMLX are unverified. The versions are asked for there ([Berth #130](https://github.com/cmacnichol/Berth/issues/130), open), the rest is not.
+
+### Step 7: providers and integrations in the web app
+
+**Only the storage is built** ([issue 31](https://github.com/cmacnichol/ModelKnots/issues/31), 2026-12-26). Neither page is there yet. Asked for by the user on 2026-12-26: a page where providers are added, edited and removed, and one that lists ModelHarbor as an integration. The tickets are under [issue 30](https://github.com/cmacnichol/ModelKnots/issues/30), with the criteria for completion. [Issue 32](https://github.com/cmacnichol/ModelKnots/issues/32), the list, is next, and [issue 35](https://github.com/cmacnichol/ModelKnots/issues/35) can be done at any time.
+
+Decided by the user on 2026-12-26:
+
+- **Providers are stored with the results,** in the file or in PostgreSQL. No key is: as before, only the name of its environment variable.
+- **One source at a time.** The providers of the config file count until the first one is stored, and then only the stored ones.
+- `postgresql` and `modelharbor` stay in the config file. The page for integrations is read-only.
+- A provider's name is fixed once it is stored, because runs, jobs and series go by it.
+- The Berth on a provider's host stays a part of that provider and is no integration.
+
+[ADR 0002](docs/adr/0002-providers-with-the-results.md) has the reasons. How the storage works (`stored_providers.py`, layout 13):
+
+- **`results.with_providers` is the one place that decides which providers count.** Commands and the web app ask it each time, so a change counts without a restart.
+- A command that uses a provider reads the results first, also `models`. It fails when they are away. `serve` does not ask, so the service still starts and waits for its database.
+- `modelknots providers store` goes through the config file, so the same checks hold. It checks the type too, which the config file only does when a provider is used.
+- A comparison of two `ProviderConfig` leaves out `is_stored`. That is how the note finds what differs in the config file.
+- **Nothing can change or remove a stored provider until [issue 33](https://github.com/cmacnichol/ModelKnots/issues/33).** Whoever stores them before that is stuck with them.
+- The layout goes up with the first command of this version. An older ModelKnots at work on the same database, such as a service in a container, then refuses it, so update that at the same time.
+
+Tested with simulated services, with results in a file and in PostgreSQL. Not tried with the real host.
 
 ## What is known about the APIs
 

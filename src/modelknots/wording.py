@@ -8,6 +8,7 @@ from modelknots import comparing
 from modelknots.berth import LOADED, HostCheck, OtherModel
 from modelknots.choosing import Choice
 from modelknots.comparing import MEASURES, Measure
+from modelknots.config import Config, ProviderConfig
 from modelknots.judging import Sample, State
 from modelknots.modelharbor import Brought, CopiedModel, Copyable, Loan, gb
 from modelknots.results import Load, StoredRun, StoredTest
@@ -216,6 +217,28 @@ def table(rows: Sequence[Sequence[str]]) -> list[str]:
         ).rstrip()
         for row in rows
     ]
+
+
+def keys(provider: ProviderConfig) -> str:
+    """Where its keys are, by the names of the variables. Never a key."""
+    berth = provider.berth and provider.berth.key_env
+    named = [
+        f"{what} in {variable}" for what, variable in (
+            ("key", provider.key_env), ("admin key", provider.admin_key_env),
+            ("key of its Berth", berth),
+        ) if variable
+    ]
+    return ", ".join(named) or "no key"
+
+
+def left_out(settings: Config) -> str | None:
+    """That the config file has providers which do not count, if it does."""
+    if not settings.left_out:
+        return None
+    return (
+        f"{settings.where} has other settings for {', '.join(settings.left_out)}, which do not "
+        f"count. The providers in {settings.of_providers} do"
+    )
 
 
 def copying(model: Copyable) -> str:

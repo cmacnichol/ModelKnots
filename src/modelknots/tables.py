@@ -7,7 +7,7 @@ from contextlib import suppress
 from modelknots.problems import Problem
 from modelknots.storage import NoResults, Storage
 
-LAYOUT = 12
+LAYOUT = 13
 """Kept with the tables, in a file as its `user_version`. Raise it with every change of them, and
 add the way from the one before to `CHANGES`."""
 TABLES = (
@@ -197,6 +197,22 @@ TABLES = (
         started TEXT NOT NULL
     )
     """,
+    """
+    CREATE TABLE provider (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        type TEXT NOT NULL,
+        address TEXT NOT NULL,
+        key_env TEXT,
+        admin_key_env TEXT,
+        skip TEXT NOT NULL,
+        modelharbor_engine TEXT,
+        ssd_bytes_per_s REAL,
+        berth_address TEXT,
+        berth_key_env TEXT,
+        stored TEXT NOT NULL
+    )
+    """,
 )
 """A sample has the number 0 when it is a first answer, and `load_s` is then the load before it. A
 test has a `load_s` only for a load after which the first answer never came. With `load_within`, the
@@ -238,7 +254,10 @@ that starts on certain `days`, such as `mon,thu`. These and `latest_end` go by t
 computer with the service, which stores when a job is `next_due`. A `prompt` never changes, because
 that would begin a new series. `job_start` has each time at which a job was due, and the name of the
 job, also of one that is gone. Without a `run_id` it is still waiting, unless it was `given_up`. The
-`reason` says why there is no run. `service` has one row, for the service that had the jobs last."""
+`reason` says why there is no run. `service` has one row, for the service that had the jobs last.
+A `provider` has what an entry of the config file has. As soon as there is one, those of the config
+file do not count any more. `key_env`, `admin_key_env` and `berth_key_env` are the **names** of
+environment variables. No key is in any table. `skip` is a list as JSON."""
 NAMES = tuple(name for table in TABLES for name in re.findall(r"CREATE TABLE (\w+)", table))
 CHANGES = {
     1: (
@@ -470,6 +489,24 @@ CHANGES = {
             computer TEXT NOT NULL,
             zone TEXT NOT NULL,
             started TEXT NOT NULL
+        )
+        """,
+    ),
+    12: (
+        """
+        CREATE TABLE provider (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            type TEXT NOT NULL,
+            address TEXT NOT NULL,
+            key_env TEXT,
+            admin_key_env TEXT,
+            skip TEXT NOT NULL,
+            modelharbor_engine TEXT,
+            ssd_bytes_per_s REAL,
+            berth_address TEXT,
+            berth_key_env TEXT,
+            stored TEXT NOT NULL
         )
         """,
     ),

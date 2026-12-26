@@ -1,10 +1,11 @@
 """Takes the results of a file over into the database, so that the history does not begin anew. The
-SQL for the database is PostgreSQL's own, because nothing is taken over into a file."""
+providers that are stored there come along, because the runs were made through them. The SQL for the
+database is PostgreSQL's own, because nothing is taken over into a file."""
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import batched
 from pathlib import Path
 from typing import Any
@@ -40,20 +41,26 @@ class Taken:
     """Those that the database had already. They stay as they are there."""
     cut_off: Sequence[int]
     """Those of them that have ended in the file since, but not in the database."""
+    new_providers: Sequence[str] = ()
+    known_providers: Sequence[str] = ()
+    """The names that the database had already. Its providers stay as they are."""
 
 
 def take_over(file: Path, database: PostgresConfig) -> Taken:
     """All of it or nothing. Only what the database does not have yet, and the file is only read."""
     with closing(_read(file)) as old:
         runs = old.execute("SELECT * FROM run ORDER BY id")
-        if not runs:
+        providers = old.execute("SELECT * FROM provider ORDER BY id")
+        if not runs and not providers:
             raise Problem(f"there is no run in {old.where} yet")
         # Only here, because its driver is optional.
         from modelknots.postgresql import PostgresStorage
 
         with closing(PostgresStorage(database)) as new, new.all_or_nothing():
             Results(new, create=True)  # Makes the tables or brings them up to date.
-            return _take(runs, old, new)
+            taken = _take(runs, old, new)
+            added, known = _take_providers(providers, new)
+            return replace(taken, new_providers=added, known_providers=known)
 
 
 def _read(file: Path) -> FileStorage:
@@ -115,6 +122,19 @@ def _take(runs: Sequence[Row], old: Storage, new: Storage) -> Taken:
     # Unlike `nextval`, this is undone too when something fails.
     new.execute(f"ALTER TABLE run ALTER COLUMN id RESTART WITH {max(numbers.values()) + 1}")
     return Taken(numbers, known, cut_off)
+
+
+def _take_providers(providers: Sequence[Row], new: Storage) -> tuple[list[str], list[str]]:
+    """The names of those that are new there, and of those that it had already."""
+    new.execute("LOCK TABLE provider IN SHARE ROW EXCLUSIVE MODE")
+    there = {row["name"] for row in new.execute("SELECT name FROM provider")}
+    missing = [row for row in providers if row["name"] not in there]
+    for row in missing:
+        new.insert("provider", new.number("provider"), {
+            name: value for name, value in dict(row).items() if name != "id"
+        })
+    known = [row["name"] for row in providers if row["name"] in there]
+    return [row["name"] for row in missing], known
 
 
 def _known(runs: Iterable[Row], there: Iterable[Row]) -> dict[int, int]:

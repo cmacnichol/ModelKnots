@@ -597,7 +597,7 @@ class ModelHarbor:
             for host in answer["hosts"]
             for engine in host["engines"]
         ]
-        named = "modelharbor_engine in the config file"
+        named = f"modelharbor_engine {self._provider.place_of_settings}"
         address, wanted = self._provider.address, self._provider.modelharbor_engine
         if wanted:
             found = [each for each in listed if each[0] == wanted]

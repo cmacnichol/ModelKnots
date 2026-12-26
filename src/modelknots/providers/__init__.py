@@ -22,9 +22,13 @@ SETTINGS_BY_NAME = {"llama-server"}
 chooses a name like a preset."""
 
 
-def connect(config: ProviderConfig) -> Provider:
+def check_type(config: ProviderConfig) -> None:
     if config.type not in TYPES:
         raise Problem(f"the type of provider {config.name!r} must be one of: {', '.join(TYPES)}")
+
+
+def connect(config: ProviderConfig) -> Provider:
+    check_type(config)
     return TYPES[config.type](config)
 
 
@@ -46,7 +50,7 @@ def mark_skipped(
     """The same, with a reason to skip each model that the user never wants, or that is `leaving`
     the SSD."""
     reasons = dict.fromkeys(leaving, "ModelHarbor takes it off the SSD")
-    reasons |= dict.fromkeys(config.skip, "named under skip in the config file")
+    reasons |= dict.fromkeys(config.skip, f"named under skip {config.place_of_settings}")
     models = tuple(
         replace(model, skip_reason=model.skip_reason or reasons.get(model.id))
         for model in snapshot.models

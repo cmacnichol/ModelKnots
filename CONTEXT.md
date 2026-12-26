@@ -5,7 +5,7 @@ ModelKnots records the end-to-end performance of local models, with the configur
 ## Providers
 
 **Provider**:
-A connection the user has set up under a name, through which ModelKnots loads models and sends requests. It leads to an engine or to a front door such as Berth.
+A connection the user has set up under a name, through which ModelKnots loads models and sends requests. It leads to an engine or to a front door such as Berth. Providers are in the config file or **stored** with the results, and only one of the two counts.
 _Avoid_: profile, "engine profile" (in Berth and ModelHarbor, a model's load settings)
 
 **Engine**:

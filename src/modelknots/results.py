@@ -16,7 +16,7 @@ from typing import Any
 from modelknots import __version__
 from modelknots.berth import HostCheck, Moment
 from modelknots.choosing import Choice
-from modelknots.config import PostgresConfig, ProviderConfig
+from modelknots.config import Config, PostgresConfig, ProviderConfig
 from modelknots.configuration import Configuration
 from modelknots.jobs import Jobs
 from modelknots.judging import Sample, State, Verdict, for_median, together
@@ -42,6 +42,7 @@ from modelknots.storage import (
     TakenOver,
     insertion,
 )
+from modelknots.stored_providers import StoredProviders, that_count
 from modelknots.tables import NAMES, prepare, try_to_make
 
 DEFAULT_PATH = Path("data/modelknots.db")
@@ -313,6 +314,11 @@ class Results:
     def jobs(self) -> Jobs:
         """They are stored beside the results."""
         return Jobs(self._storage)
+
+    @property
+    def providers(self) -> StoredProviders:
+        """The same."""
+        return StoredProviders(self._storage)
 
     def check_that_nobody_tests(self, provider: ProviderConfig) -> None:
         """Before anything is asked or changed. Raises who does."""
@@ -702,6 +708,17 @@ def _set_figures(
                 f"{', '.join(f'{name} = excluded.{name}' for name in names)}",
                 [row[name] for row in rows for name in names],
             )
+
+
+def with_providers(settings: Config, place: Place) -> Config:
+    """The config with the providers that count: those stored with these results, or else its own.
+    It makes no results."""
+    try:
+        with closing(Results(place, create=False)) as store:
+            stored = store.providers.all()
+    except NoResults:
+        stored = []
+    return that_count(settings, stored, _name(place))
 
 
 @contextmanager

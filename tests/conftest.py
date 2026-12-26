@@ -49,6 +49,7 @@ ADDED = {
     },
     11: {"figures": ()},
     12: {"run": ("computer", "job"), "job_start": (), "job": (), "prompt": (), "service": ()},
+    13: {"provider": ()},
 }
 """The columns that came with each layout of the results file. A table without any is new itself."""
 

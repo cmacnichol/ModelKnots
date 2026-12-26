@@ -372,12 +372,13 @@ def test_a_connection_that_is_lost_during_the_question_or_right_after_it_costs_n
         return fate if len(seen) == which + 1 else None
 
     def answer():
-        cable.on_statement = lose
+        # Whatever has connected before only read something.
+        cable.on_statement, cable.connected = lose, 0
         return "y"
 
     result = start(answer=answer)
 
-    assert result.code == 0 and cable.connected == 2 and result.err == ""
+    assert result.code == 0 and cable.connected == 1 and result.err == ""
     assert "Waiting for the database" not in result.out
     counted = [stored(f"SELECT count(*) FROM {table}")[0][0] for table in ("run", "test", "sample")]
     assert counted == [2, 2, 8]

@@ -22,7 +22,7 @@ Copy the example config, which Git then ignores, and edit the copy:
 Copy-Item config/modelknots.example.yml config/modelknots.yml
 ```
 
-Each entry under `providers` is one provider, a connection through which ModelKnots reaches an engine:
+Each entry under `providers` is one provider, a connection through which ModelKnots reaches an engine. They can also be [stored with the results](#providers-stored-with-the-results).
 
 | Setting | Required | Description |
 |---|---|---|
@@ -153,6 +153,36 @@ Reserves  the host. Berth refuses the requests of everybody else until the run e
 
 Samples of its oMLX stay unverified, because someone can still use that oMLX without Berth or change its settings.
 
+### Providers stored with the results
+
+ModelKnots can keep the providers beside the results, in the results file or in [PostgreSQL](#results-in-postgresql). Computers that share a database then share its providers too. This copies those of the config file there:
+
+```powershell
+uv run modelknots providers store
+```
+
+```text
+Stored    studio, workstation
+The providers in data/modelknots.db count now, and those in config/modelknots.yml do not
+```
+
+**Only one of the two counts.** As long as no provider is stored, those of the config file do. From the first stored one on, only the stored ones do, for every command, job and page. When the config file then has a provider that is not stored, or has other settings for one, the commands that use a provider say so. You can also take `providers` out of the file.
+
+**There is no command or page yet that changes or removes a stored provider.** Until there is, store them only when their settings are settled. A name that is stored already stays as it is when you store again.
+
+`modelknots providers` lists the providers that count and says where they are from:
+
+```text
+Providers in data/modelknots.db
+  studio       omlx at http://ai-01.example.lan:8000, key in MODELKNOTS_STUDIO_KEY
+  workstation  llama-server at http://127.0.0.1:8080, no key
+```
+
+- **No key is stored,** only the name of its variable. Each computer that uses the provider needs that variable.
+- **An address is the same for every computer.** `127.0.0.1` means a different one on each of them, and in a container the container itself. In a database that several share, use the name of the host.
+- With `--results PATH`, the providers in that file count, or those of the config file when it has none.
+- `postgresql` and `modelharbor` stay in the config file.
+
 ### Results in PostgreSQL
 
 Results go into a file unless the config file names a PostgreSQL database. Several computers can then share them, and see from each other which run is still going on. Add it on the same level as `providers`:
@@ -205,7 +235,7 @@ Into      the database modelknots at db-01.example.lan:5432
 Taken     runs 1 to 20, as runs 1 to 20
 ```
 
-Everything comes over: the tests with their samples and configurations, the notes, and what a stopped run left on the SSD, which the next `run` then offers to undo. ModelKnots only reads the file, also one from an older version.
+Everything comes over: the tests with their samples and configurations, the notes, and what a stopped run left on the SSD, which the next `run` then offers to undo. So do the [providers that are stored](#providers-stored-with-the-results) in the file, except for names that the database has already. ModelKnots only reads the file, also one from an older version.
 
 - **In an empty database the runs keep their numbers.** Beside other runs they get new ones, and "Taken" says which. `show`, `compare` and `series` go by when a run began and not by its number, so the older runs still come first.
 - **You can do it again**, for example after another run with `--results`. Only the runs that the database does not have yet come over. The others are listed under "Known" and stay as they are in the database, also when their note has changed in the file since.
@@ -443,7 +473,7 @@ The dashboard is then on port 13000 of any node, at `/d/modelknots`. Log in as `
 uv run modelknots models studio
 ```
 
-It only reads: nothing is loaded, unloaded, copied or changed. `--config PATH` uses another config file.
+It only reads: nothing is loaded, unloaded, copied or changed. `--config PATH` uses another config file, and `--results PATH` the [providers stored](#providers-stored-with-the-results) in that file.
 
 ```text
 Provider  studio at http://ai-01.example.lan:8000
@@ -639,7 +669,7 @@ Right after [ModelHarbor copied a model](#a-model-that-is-not-on-the-ssd), a par
 
 ### Other models on the host
 
-Models in other engines on the same host share its GPU and memory, so they can slow a test down. When the provider has a `berth` in the config file, ModelKnots asks it:
+Models in other engines on the same host share its GPU and memory, so they can slow a test down. When the provider has a `berth`, ModelKnots asks it:
 
 | When | What ModelKnots does |
 |---|---|

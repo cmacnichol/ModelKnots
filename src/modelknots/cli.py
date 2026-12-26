@@ -46,6 +46,8 @@ from modelknots.storage import NoResults, StorageFailed
 
 WEB = "127.0.0.1:8642"
 """Where the web app is unless the user says so. Only this computer reaches it there."""
+STORE = "store"
+"""What `providers` does with those of the config file when it is asked to."""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -60,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGBREAK, signal.default_int_handler)
     commands = {"models": _models, "run": _run, "show": _show, "compare": _compare,
                 "series": _series, "note": _note, "take-over": _take_over, "job": _job,
-                "prompts": _prompts, "serve": _serve}
+                "prompts": _prompts, "providers": _providers, "serve": _serve}
     try:
         return commands[arguments.command](arguments)
     except Problem as problem:
@@ -87,7 +89,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     run = commands.add_parser("run", help=description, description=description)
     for command in (models, run):
-        command.add_argument("provider", help="its name in the config file")
+        command.add_argument("provider", help="its name, as `modelknots providers` lists it")
     _add_what_to_test(run, "what to remember about this run. `modelknots note` adds or changes it "
                       "later")
 
@@ -125,8 +127,8 @@ def _parser() -> argparse.ArgumentParser:
         'empty one ("") removes that',
     )
     description = (
-        "take every run of a results file over into the database that the config file names. The "
-        "file is only read, and doing it again adds nothing twice"
+        "take every run and every provider of a results file over into the database that the "
+        "config file names. The file is only read, and doing it again adds nothing twice"
     )
     take_over = commands.add_parser("take-over", help=description, description=description)
     take_over.add_argument(
@@ -137,6 +139,15 @@ def _parser() -> argparse.ArgumentParser:
     of_jobs = _add_jobs(commands)
     description = "list the prompts that a run or a job can take by name"
     prompts = commands.add_parser("prompts", help=description, description=description)
+    description = "list the providers, or store those of the config file with the results"
+    of_providers = commands.add_parser("providers", help=description, description=description)
+    of_providers.add_argument(
+        "action",
+        nargs="?",
+        choices=[STORE],
+        help="copy the providers of the config file to the results. From then on only those that "
+        "are stored count. One whose name is stored already stays as it is there",
+    )
     description = (
         "stay at work and start each job at its set times, without asking. Only one service has "
         "the jobs at a time. Ctrl+C ends it, after a run that is going on has cleaned up"
@@ -150,15 +161,16 @@ def _parser() -> argparse.ArgumentParser:
         help=f"also serve the web app, at {WEB} unless given. At an address that other computers "
         "reach, it takes a password from MODELKNOTS_WEB_PASSWORD",
     )
-    for command in (models, run, show, compare, series, note, take_over, prompts, serve,
-                    *of_jobs):
+    for command in (models, run, show, compare, series, note, take_over, prompts, of_providers,
+                    serve, *of_jobs):
         command.add_argument(
             "--config",
             type=Path,
             metavar="PATH",
             help=f"the config file, {config.DEFAULT_PATH.as_posix()} unless given",
         )
-    for command in (run, show, compare, series, note, prompts, serve, *of_jobs):
+    for command in (models, run, show, compare, series, note, prompts, of_providers, serve,
+                    *of_jobs):
         command.add_argument(
             "--results",
             type=Path,
@@ -213,7 +225,7 @@ def _add_jobs(
     )
     add = actions.add_parser("add", help=description, description=description)
     add.add_argument("name", type=_one_line, help="how to call it")
-    add.add_argument("provider", help="its name in the config file")
+    add.add_argument("provider", help="its name, as `modelknots providers` lists it")
     _add_what_to_test(add, "what to remember about each of its runs")
     add.add_argument(
         "--at",
@@ -270,8 +282,49 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _models(arguments: argparse.Namespace) -> int:
+def _settings(arguments: argparse.Namespace) -> tuple[config.Config, results.Place]:
+    """For a command that uses a provider: with those that count, and where the results are."""
     settings = config.load(arguments.config or config.DEFAULT_PATH)
+    place = _place(arguments, settings)
+    settings = results.with_providers(settings, place)
+    if note := wording.left_out(settings):
+        print(f"note: {note}", file=sys.stderr)
+    return settings, place
+
+
+def _providers(arguments: argparse.Namespace) -> int:
+    if arguments.action == STORE:
+        return _store_providers(arguments)
+    settings, _ = _settings(arguments)
+    print(f"Providers in {settings.of_providers or settings.where}")
+    width = max(len(each.name) for each in settings.providers)
+    for each in settings.providers:
+        print(f"  {each.name:{width}}  {each.type} at {each.address}, {wording.keys(each)}")
+    return 0
+
+
+def _store_providers(arguments: argparse.Namespace) -> int:
+    settings = config.load(arguments.config or config.DEFAULT_PATH)
+    if not settings.providers:
+        raise Problem(f"{settings.where} has no provider that could be stored")
+    for each in settings.providers:
+        # Otherwise only noticed when it is used, and then it could not be corrected in the file.
+        providers.check_type(each)
+    place = _place(arguments, settings)
+    with closing(results.Results(place, create=True)) as store:
+        new = store.providers.add_missing(settings.providers)
+    settings = results.with_providers(settings, place)
+    known = [each.name for each in settings.providers if each.name not in new]
+    print(f"Stored    {', '.join(new) or 'nothing'}")
+    if known:
+        print(wording.headed("Known", [", ".join(known), "What was there stays as it is"]))
+    print(f"The providers in {settings.of_providers} count now, and those in {settings.where} do "
+          "not")
+    return 0
+
+
+def _models(arguments: argparse.Namespace) -> int:
+    settings, _ = _settings(arguments)
     setup = settings.provider(arguments.provider)
     provider = providers.connect(setup)
     snapshot = providers.mark_skipped(provider.look(), setup)
@@ -351,13 +404,13 @@ def _prompts(arguments: argparse.Namespace) -> int:
 
 
 def _run(arguments: argparse.Namespace) -> int:
-    settings = config.load(arguments.config or config.DEFAULT_PATH)
+    settings, place = _settings(arguments)
     settings.provider(arguments.provider)
     until = arguments.until
     order = _Order(
         arguments.provider,
         arguments.model,
-        prompt.find(arguments.prompt, lambda: _stored_prompts(_place(arguments, settings))),
+        prompt.find(arguments.prompt, lambda: _stored_prompts(place)),
         arguments.output_tokens,
         arguments.note or None,
         jobs.next_at(until, datetime.now(UTC)) if until else None,
@@ -639,13 +692,14 @@ def _note(arguments: argparse.Namespace) -> int:
 
 
 def _job(arguments: argparse.Namespace) -> int:
-    settings = config.load(arguments.config or config.DEFAULT_PATH)
-    place = _place(arguments, settings)
     if arguments.action == "start":
-        return _start_job(arguments, settings, place)
+        return _start_job(arguments, *_settings(arguments))
     is_new = arguments.action == "add"
     if is_new:
-        job = _new_job(arguments, settings)
+        settings, place = _settings(arguments)
+        job = _new_job(arguments, settings, place)
+    else:
+        place = _place(arguments, config.load(arguments.config or config.DEFAULT_PATH))
     with closing(results.Results(place, create=is_new)) as store:
         if is_new:
             store.jobs.add(job)
@@ -664,13 +718,15 @@ def _job(arguments: argparse.Namespace) -> int:
     return 0
 
 
-def _new_job(arguments: argparse.Namespace, settings: config.Config) -> jobs.Job:
+def _new_job(
+    arguments: argparse.Namespace, settings: config.Config, place: results.Place
+) -> jobs.Job:
     settings.provider(arguments.provider)
     return jobs.Job(
         arguments.name,
         arguments.provider,
         tuple(arguments.model),
-        prompt.find(arguments.prompt, lambda: _stored_prompts(_place(arguments, settings))),
+        prompt.find(arguments.prompt, lambda: _stored_prompts(place)),
         arguments.output_tokens,
         arguments.note or None,
         jobs.new_schedule(arguments.at, arguments.every),
@@ -750,6 +806,16 @@ def _take_over(arguments: argparse.Namespace) -> int:
                 f"run {run} was taken over before it had ended. The rest of it is only in the file"
             )
         print(wording.headed("Known", lines))
+    lines = []
+    if taken.new_providers:
+        lines += [
+            ", ".join(taken.new_providers),
+            f"The providers in {database} count now, and those in {path.as_posix()} do not",
+        ]
+    if taken.known_providers:
+        lines.append(f"Already there, and left as they are: {', '.join(taken.known_providers)}")
+    if lines:
+        print(wording.headed("Providers", lines))
     # Last, because the runs are there whatever comes of it.
     with closing(results.Results(database, create=False)) as store:
         _bring_figures_up_to_date(store)
