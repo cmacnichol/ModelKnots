@@ -544,7 +544,9 @@ Added by the user on 2026-12-25. ModelKnots runs as a Docker image on the user's
 - **A node with a running job was switched off:** the service was on another node after about 25 seconds, and after 58 when that node led the Swarm. The model stayed loaded, and the run is shown as not ended. A new run was accepted right after that, unloaded the model and had valid samples.
 - An update to another tag and another config went through, and the results were still there after `docker stack rm` and a new `deploy`.
 
-**Not tried:** a registry with a login, and `docker/stack.example.yml` against the real host. The stacks of the user's Swarm belong in a repository of their own, whose rules ask for the user's approval of each change to it. Images there come from `ghcr.io`, and `image.yml` has published one tagged `trial`. The image of a private repository needs a login on the nodes.
+**It runs on the user's real Swarm as a trial since 2026-12-26,** with the user's go-ahead: three nodes, the private `trial` image from `ghcr.io` with a login on one manager and `--with-registry-auth`, and a database of its own. Grafana, the open port of the database and ModelHarbor are left out. The web app answers on every node, `models` in the container lists what the real oMLX has, and the other services of the Swarm were not disturbed. It has no job. The files and how to undo it are in the ignored folder `local/swarm-trial`.
+
+**Not tried:** a run on the real host from the Swarm. The stacks of the user's Swarm belong in a repository of their own, whose rules ask for the user's approval of each change to it. Images there come from `ghcr.io`, and `image.yml` has published one tagged `trial`. The image of a private repository needs a login on the nodes.
 
 An earlier trial on the same day, with a throwaway image:
 
