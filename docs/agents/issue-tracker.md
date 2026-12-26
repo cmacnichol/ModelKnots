@@ -17,7 +17,7 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 ## The issues become public
 
-The repo is private until the first release. Then it becomes public, and its issues with it. Issue titles, bodies, comments and labels use placeholders (`ai-01.example.lan`, `192.0.2.0/24`) and role names (inference host, provisioning repo). Never put real hostnames, addresses, share paths or account names into an issue. See `AGENTS.md`, "Guardrails".
+The repo is private until the user makes it public, and its issues with it. Issue titles, bodies, comments and labels use placeholders (`ai-01.example.lan`, `192.0.2.0/24`) and role names (inference host, provisioning repo). Never put real hostnames, addresses, share paths or account names into an issue. See `AGENTS.md`, "Guardrails".
 
 ## Pull requests as a triage surface
 
