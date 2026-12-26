@@ -546,7 +546,9 @@ Added by the user on 2026-12-25. ModelKnots runs as a Docker image on the user's
 
 **It runs on the user's real Swarm as a trial since 2026-12-26,** with the user's go-ahead: three nodes, the private `trial` image from `ghcr.io` with a login on one manager and `--with-registry-auth`, and a database of its own. Grafana, the open port of the database and ModelHarbor are left out. The web app answers on every node, `models` in the container lists what the real oMLX has, and the other services of the Swarm were not disturbed. It has no job. The files and how to undo it are in the ignored folder `local/swarm-trial`.
 
-**Not tried:** a run on the real host from the Swarm. The stacks of the user's Swarm belong in a repository of their own, whose rules ask for the user's approval of each change to it. Images there come from `ghcr.io`, and `image.yml` has published one tagged `trial`. The image of a private repository needs a login on the nodes.
+**A run on the real host from the Swarm** followed on the same day: one model, 3 valid samples. Its speeds are within the range of the five earlier runs of that model, and reading the prompt was 1% slower than from the container on the workstation. The web app there is reached directly on its port, by http and with its own password. It is not behind the user's proxy and its login yet.
+
+**Not tried:** the web app behind a proxy with HTTPS and a login of its own. The stacks of the user's Swarm belong in a repository of their own, whose rules ask for the user's approval of each change to it. Images there come from `ghcr.io`, and `image.yml` has published one tagged `trial`. The image of a private repository needs a login on the nodes.
 
 An earlier trial on the same day, with a throwaway image:
 
