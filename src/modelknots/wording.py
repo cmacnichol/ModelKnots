@@ -11,6 +11,7 @@ from modelknots.comparing import MEASURES, Measure
 from modelknots.config import Config, ProviderConfig
 from modelknots.judging import Sample, State
 from modelknots.modelharbor import Brought, CopiedModel, Copyable, Loan, gb
+from modelknots.providers.base import Active, Snapshot
 from modelknots.results import Load, StoredRun, StoredTest
 
 NOTHING = "-"
@@ -229,6 +230,40 @@ def keys(provider: ProviderConfig) -> str:
         ) if variable
     ]
     return ", ".join(named) or "no key"
+
+
+def loaded(snapshot: Snapshot) -> str:
+    return ", ".join(
+        f"{model.id} (still loading)" if model.loading else model.id
+        for model in snapshot.models
+        if model.loaded or model.loading
+    ) or "nothing"
+
+
+def active(snapshot: Snapshot) -> str:
+    return ", ".join(f"{each.model} ({_use(each)})" for each in snapshot.active) or "no requests"
+
+
+def _use(active: Active) -> str:
+    if active.preparing:
+        return "preparing a request"
+    if active.running is None:
+        return "nobody can tell whether it is in use"
+    waiting = "" if active.waiting is None else f", {active.waiting} waiting"
+    return f"{active.running} running{waiting}"
+
+
+def unseen(snapshot: Snapshot) -> str:
+    return f"nobody can tell now what {' and '.join(snapshot.unseen)} has in memory"
+
+
+def unknown_to_skip(provider: ProviderConfig, snapshot: Snapshot) -> str | None:
+    """That a model to skip is not there, which may be a slip of the pen."""
+    known = {model.id for model in snapshot.models}
+    unknown = [name for name in provider.skip if name not in known]
+    if not unknown:
+        return None
+    return f"skip names {', '.join(unknown)}, which {provider.name} does not have"
 
 
 def left_out(settings: Config) -> str | None:

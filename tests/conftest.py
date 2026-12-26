@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing
@@ -8,14 +9,19 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
+from browsing import Browser
 from fake_modelharbor import NAS, SSD, Artifact, Engine, FakeModelHarbor
 from fake_omlx import FakeOmlx, Model
-from keeping import DATABASE, PASSWORD_ENV, SERVER, on_the_server, opened, section
+from keeping import DATABASE, PASSWORD_ENV, SERVER, on_the_server, opened, place, section
 
-from modelknots import cli, copying, measure
+from modelknots import cli, config, copying, measure, service
 from modelknots.cli import main
+from modelknots.web.access import PASSWORD
+from modelknots.web.server import open_to
 
 KEY_ENV = "MODELKNOTS_TEST_KEY"
+SECRET = "correct horse"
+"""The password of the web app, when it has one."""
 REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 ADDED = {
@@ -363,3 +369,44 @@ def charted(tmp_path):
             return [SimpleNamespace(**dict(zip(names, row, strict=True))) for row in found]
 
     return charted
+
+
+@pytest.fixture
+def app(run, studio, start):
+    """Opens the web app, with the simulated oMLX as `studio`, and a browser for it."""
+    opened, browsers = [], []
+
+    def app(config_text: str = studio, address: str = "127.0.0.1:0") -> Browser:
+        run("prompts", config=config_text)
+        said: list[str] = []
+        at_work = service.Service(place(), [], said.append)
+        web = open_to(address, at_work, config.DEFAULT_PATH, place(), said.append)
+        web.__enter__()
+        opened.append((web, at_work))
+        [port] = re.findall(r"^The web app is at http://\S+:(\d+)$", said[0])
+        browsers.append(Browser(f"http://127.0.0.1:{port}"))
+        browsers[-1].service, browsers[-1].said = at_work, said
+        return browsers[-1]
+
+    yield app
+    for browser in browsers:
+        browser.close()
+    for web, at_work in opened:
+        if at_work.is_busy:
+            at_work.command.stop()
+            at_work.command.wait(60)
+        web.__exit__(None, None, None)
+
+
+@pytest.fixture
+def with_password(monkeypatch):
+    monkeypatch.setenv(PASSWORD, SECRET)
+
+
+@pytest.fixture
+def no_requests(monkeypatch):
+    """Fails when the web app asks anyone."""
+    def ask(*_, **__):
+        raise AssertionError("a provider was asked")
+
+    monkeypatch.setattr("modelknots.http.Api.__init__", ask)

@@ -2,6 +2,7 @@
 what they start is a command of it."""
 
 import re
+import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp
 
 from modelknots import (
+    checking,
     comparing,
     config,
     figures,
@@ -41,15 +43,24 @@ from modelknots import (
 )
 from modelknots.command import Command
 from modelknots.comparing import Entry
-from modelknots.modelharbor import Library, ModelHarbor
+from modelknots.modelharbor import EngineOf, Library, ModelHarbor, engines_of
 from modelknots.problems import Problem
-from modelknots.providers.base import DEFAULT, Snapshot
+from modelknots.providers.base import DEFAULT, Snapshot, engine_name
 from modelknots.results import FAILED, TESTED, Place, Results, StoredRun, with_providers
 from modelknots.service import Service
 from modelknots.storage import NoResults, StorageFailed
-from modelknots.stored_providers import NoProviders
-from modelknots.web import chart
-from modelknots.web.access import COOKIE, HEALTH, LARGEST, LASTS_S, Access, page_after_login
+from modelknots.stored_providers import ChangedMeanwhile, NoProviders
+from modelknots.web import chart, provider_form
+from modelknots.web.access import (
+    COOKIE,
+    HEALTH,
+    LARGEST,
+    LASTS_S,
+    PASSWORD,
+    TOKEN,
+    Access,
+    page_after_login,
+)
 
 HERE = Path(__file__).parent
 LATEST = 6
@@ -123,6 +134,8 @@ class _Pages:
         self._service = service
         self._config_path = config_path
         self._place = place
+        self._checking: dict[str, threading.Lock] = {}
+        """Held while the provider of that name is checked."""
         self._templates = Environment(
             loader=FileSystemLoader(HERE / "templates"),
             autoescape=True,
@@ -132,7 +145,7 @@ class _Pages:
         )
         self._templates.globals |= {
             "wording": wording, "of_jobs": report_jobs, "link": _link, "DAYS": jobs.DAYS,
-            "names": _names, "tone": _tone,
+            "names": _names, "tone": _tone, "engine_name": engine_name,
         }
 
     @property
@@ -158,6 +171,14 @@ class _Pages:
             post("/jobs/remove", self.remove_job),
             get("/providers", self.providers),
             get("/providers/show", self.provider),
+            get("/providers/copy", self.ask_to_copy_providers),
+            post("/providers/copy", self.copy_providers),
+            get("/providers/new", self.new_provider),
+            get("/providers/edit", self.edit_provider),
+            post("/providers/save", self.save_provider),
+            post("/providers/remove", self.remove_provider),
+            post("/providers/check", self.check_provider),
+            get("/integrations", self.integrations),
             get("/prompts", self.prompts),
             post("/prompts", self.add_prompt),
             get("/prompts/show", self.prompt),
@@ -226,6 +247,13 @@ class _Pages:
     def _settings(self) -> config.Config:
         """Again each time, as every command does it."""
         return with_providers(config.load(self._config_path), self._place)
+
+    def _settings_so_far(self) -> tuple[config.Config, str]:
+        """The same, also while there is no provider. Then with the reason."""
+        try:
+            return self._settings(), ""
+        except NoProviders as none:
+            return config.load(self._config_path), str(none)
 
     # Results
 
@@ -550,20 +578,36 @@ class _Pages:
     # Providers. Nothing here asks one, so it is there at once also when a host is away.
 
     def providers(self, request: Request, form: FormData) -> Response:
-        try:
-            settings = self._settings()
-        except NoProviders as none:
-            return self._page("providers.html", request, settings=None, why=str(none))
+        settings, why_none = self._settings_so_far()
         return self._page(
             "providers.html", request,
             settings=settings,
+            why_none=why_none,
             left_out=wording.left_out(settings),
             found=[(each, _keys(each)) for each in settings.providers],
         )
 
     def provider(self, request: Request, form: FormData) -> Response:
+        return self._page_of_provider(request, request.query_params.get("name", ""))
+
+    def check_provider(self, request: Request, form: FormData) -> Response:
+        """The one page here that asks a provider, and only when the user wants it. Each has its own
+        thread, so nobody else waits for a host that does not answer."""
+        setup = self._settings().provider(_line(form, "name"))
+        lock = self._checking.setdefault(setup.name, threading.Lock())
+        if not lock.acquire(blocking=False):
+            raise Problem(f"{setup.name} is being checked already. Wait for that to end")
+        try:
+            found = checking.check(setup)
+        finally:
+            lock.release()
+        return self._page_of_provider(request, setup.name, found)
+
+    def _page_of_provider(
+        self, request: Request, name: str, check: checking.Check | None = None
+    ) -> Response:
         settings = self._settings()
-        setup = settings.provider(request.query_params.get("name", ""))
+        setup = settings.provider(name)
         trouble = None
         try:
             providers.check_type(setup)
@@ -572,6 +616,159 @@ class _Pages:
         return self._page(
             "provider.html", request,
             settings=settings, provider=setup, keys=_keys(setup), trouble=trouble,
+            removing=self._removing(settings, setup) if setup.is_stored else None,
+            seen=provider_form.mark(setup),
+            check=check,
+        )
+
+    def _removing(self, settings: config.Config, setup: config.ProviderConfig) -> dict[str, Any]:
+        """What there is to know before."""
+        in_file = config.load(self._config_path).providers if len(settings.providers) == 1 else ()
+        back = [each.name for each in in_file]
+        with self._stored() as store:
+            all_jobs = store.jobs.all()
+        return {
+            "jobs": [job.name for job in all_jobs if job.provider == setup.name],
+            "back": back,
+            "jobs_back": provider_form.with_set_times(all_jobs, back),
+        }
+
+    def ask_to_copy_providers(self, request: Request, form: FormData) -> Response:
+        settings, _ = self._settings_so_far()
+        if not _are_in_the_file(settings):
+            return _to("/providers")
+        return self._page("copy_providers.html", request, settings=settings)
+
+    def copy_providers(self, request: Request, form: FormData) -> Response:
+        settings, _ = self._settings_so_far()
+        # Otherwise someone else was faster, and may have removed one of them again.
+        if _are_in_the_file(settings):
+            for each in settings.providers:
+                providers.check_type(each)
+            with self._stored(create=True) as store:
+                store.providers.add_missing(settings.providers)
+        return _to("/providers")
+
+    def new_provider(self, request: Request, form: FormData) -> Response:
+        settings, _ = self._settings_so_far()
+        if _are_in_the_file(settings):
+            return _to("/providers/copy")
+        return self._form_of_provider(request, provider_form.EMPTY)
+
+    def edit_provider(self, request: Request, form: FormData) -> Response:
+        setup = self._settings().provider(request.query_params.get("name", ""))
+        if not setup.is_stored:
+            return _to("/providers/copy")
+        return self._form_of_provider(
+            request, provider_form.of(setup), seen=provider_form.mark(setup)
+        )
+
+    def _form_of_provider(
+        self, request: Request, filled: provider_form.Filled, *,
+        seen: str = "", trouble: str = "", has_changed: bool = False, code: int = 200,
+    ) -> Response:
+        """`seen` is what the provider was like when the user began to edit it."""
+        return self._page(
+            "provider_form.html", request, code=code,
+            filled=filled, seen=seen, trouble=trouble, has_changed=has_changed,
+            types=list(providers.TYPES),
+        )
+
+    def save_provider(self, request: Request, form: FormData) -> Response:
+        """Asks no provider and starts nothing."""
+        settings, _ = self._settings_so_far()
+        if _are_in_the_file(settings):
+            raise Problem("copy the providers of the config file first. Otherwise they would not "
+                          "count any more")
+        filled = provider_form.read(
+            {name: str(form.get(name, "")) for name in provider_form.FIELDS} | {
+                "name": _line(form, "name")
+            },
+            self._own_variables(settings),
+        )
+        seen = _line(form, "seen")
+        with self._stored(create=True) as store:
+            if seen and _line(form, "name") not in [each.name for each in store.providers.all()]:
+                raise Problem("someone else has removed the provider meanwhile. Nothing was saved")
+            before = store.providers.find(_line(form, "name")) if seen else None
+            if before and provider_form.mark(before) != seen:
+                return self._form_of_provider(
+                    request, filled, seen=seen, has_changed=True, code=409
+                )
+            if not before and filled.values["name"] in [each.name for each in settings.providers]:
+                filled = provider_form.name_is_taken(filled)
+            after = filled.provider
+            if not after:
+                return self._form_of_provider(request, filled, seen=seen, code=400)
+            questions = provider_form.questions(before, after, store.jobs.all())
+            agreed = provider_form.mark(questions, before, after)
+            if questions and _line(form, "agreed") != agreed:
+                return self._page(
+                    "provider_questions.html", request,
+                    filled=filled, seen=seen, questions=questions, agreed=agreed,
+                )
+            try:
+                if before:
+                    store.change_provider(before, after)
+                elif not store.providers.add_missing([after]):
+                    return self._form_of_provider(
+                        request, provider_form.name_is_taken(filled), code=400
+                    )
+            except ChangedMeanwhile:
+                return self._form_of_provider(
+                    request, filled, seen=seen, has_changed=True, code=409
+                )
+            except Problem as problem:
+                return self._form_of_provider(
+                    request, filled, seen=seen, trouble=str(problem), code=400
+                )
+        return _to(_link("/providers/show", name=after.name))
+
+    def _own_variables(self, settings: config.Config) -> set[str]:
+        """Those that hold what ModelKnots needs for itself. Whoever may use the web app could have
+        them sent anywhere, if a provider could have them."""
+        databases = (settings.postgresql, self._place)
+        named = [each.password_env for each in databases if isinstance(each, config.PostgresConfig)]
+        if settings.modelharbor and settings.modelharbor.key_env:
+            named.append(settings.modelharbor.key_env)
+        return {PASSWORD, TOKEN, *named}
+
+    def remove_provider(self, request: Request, form: FormData) -> Response:
+        with self._stored() as store:
+            before = store.providers.find(_line(form, "name"))
+            if provider_form.mark(before) != _line(form, "seen"):
+                raise Problem(f"someone else has changed {before.name} meanwhile. It is still "
+                              "there. Look at it again")
+            store.change_provider(before, None)
+        return _to("/providers")
+
+    # Integrations
+
+    def integrations(self, request: Request, form: FormData) -> Response:
+        settings, why_none = self._settings_so_far()
+        harbor = settings.modelharbor
+        through_berth = [
+            each.name for each in settings.providers if each.type == config.THROUGH_BERTH
+        ]
+        found: dict[str, EngineOf] = {}
+        problem = None
+        if harbor:
+            others = [each for each in settings.providers if each.name not in through_berth]
+            try:
+                found = engines_of(harbor, others)
+            except Problem as trouble:
+                problem = str(trouble)
+        known = [name for name, engine in found.items() if not engine.problem]
+        return self._page(
+            "integrations.html", request,
+            settings=settings, why_none=why_none, harbor=harbor, problem=problem,
+            token=config.look_at_key(harbor.key_env) if harbor and harbor.key_env else None,
+            found=found, through_berth=through_berth,
+            named=[
+                each.name for each in settings.providers
+                if each.name in known or each.name in through_berth
+            ],
+            copied=known,
         )
 
     # Logging in
@@ -630,6 +827,11 @@ def _prompt(name: str, store: Results) -> prompt.Prompt:
         if name == each.name:
             return prompt.read_built_in(each)
     raise Problem(f"there is no prompt {name}" if name else "choose a prompt")
+
+
+def _are_in_the_file(settings: config.Config) -> bool:
+    """Whether the providers that count are those of the config file."""
+    return bool(settings.providers) and not settings.of_providers
 
 
 def _keys(provider: config.ProviderConfig) -> dict[str, config.KeySeen]:

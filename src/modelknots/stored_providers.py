@@ -16,6 +16,10 @@ class NoProviders(Problem):
     """Neither in the config file nor with the results."""
 
 
+class ChangedMeanwhile(Problem):
+    """Someone else has changed or removed the provider."""
+
+
 class StoredProviders:
     """As they are stored, with the results. Of a key, only the name of its variable is."""
 
@@ -38,6 +42,49 @@ class StoredProviders:
             return [provider.name for provider in new]
 
         return self._storage.once(store)
+
+    def find(self, name: str) -> ProviderConfig:
+        for provider in self.all():
+            if provider.name == name:
+                return provider
+        raise Problem(f"no provider {name} is stored with the results")
+
+    def change(self, before: ProviderConfig, after: ProviderConfig | None) -> None:
+        """Only when it still is as it was `before`. Without `after` it is removed, but not while a
+        job uses it. Its runs stay. `Results.change_provider` keeps runs away meanwhile."""
+        def store(storage: Storage) -> None:
+            with storage.one_at_a_time():
+                name = (before.name,)
+                rows = storage.execute("SELECT * FROM provider WHERE name = ?", name)
+                if not rows or _provider(rows[0]) != before:
+                    did = "changed" if rows else "removed"
+                    raise ChangedMeanwhile(f"someone else has {did} {before.name} meanwhile")
+                if after:
+                    # Its name stays, because runs, jobs and series go by it.
+                    columns = _columns(replace(after, name=before.name))
+                    settings = ", ".join(f"{column} = ?" for column in columns)
+                    storage.execute(
+                        f"UPDATE provider SET {settings} WHERE name = ?", (*columns.values(), *name)
+                    )
+                    return
+                if users := storage.execute(
+                    "SELECT name FROM job WHERE provider = ? ORDER BY name", name
+                ):
+                    jobs = ", ".join(row["name"] for row in users)
+                    raise Problem(f"{before.name} is the provider of {jobs}. Remove that first")
+                storage.execute("DELETE FROM provider WHERE name = ?", name)
+
+        self._storage.once(store)
+
+    def check_that_it_is_still(self, provider: ProviderConfig) -> None:
+        """For a run that was planned with these settings, which the user has agreed to."""
+        stored = self.all()
+        is_same = provider in stored if stored else not provider.is_stored
+        if not is_same:
+            raise Problem(
+                f"the settings of {provider.name} have changed since this run was planned. Nothing "
+                "was started"
+            )
 
 
 def that_count(settings: Config, stored: Sequence[ProviderConfig], where: str) -> Config:

@@ -41,7 +41,7 @@ from modelknots.config import ProviderConfig
 from modelknots.leftovers import DISMISS, Leftovers
 from modelknots.modelharbor import Artifact, Catalog, Library, Loan, ModelHarbor
 from modelknots.problems import Problem
-from modelknots.providers.base import Active, Snapshot, engine_name
+from modelknots.providers.base import Snapshot, engine_name
 from modelknots.storage import NoResults, StorageFailed
 
 WEB = "127.0.0.1:8642"
@@ -498,7 +498,7 @@ def _run_until(
     if reservation:
         print("Reserves  the host. Berth refuses the requests of everybody else until the run ends")
     if snapshot.unseen:
-        print(f"Unseen    {_unseen(snapshot)}. Until someone can, no sample is valid")
+        print(f"Unseen    {wording.unseen(snapshot)}. Until someone can, no sample is valid")
     if host:
         _say_what_else_is_loaded(host, setup)
     if not store:
@@ -518,6 +518,7 @@ def _run_until(
     if not store:
         store = at_the_end.enter_context(closing(results.Results(place, create=True, say=_say)))
     store.have_to_ourselves(setup)
+    store.providers.check_that_it_is_still(setup)
     if reservation:
         # Before it begins, or a Ctrl+C right after that would leave it.
         at_the_end.callback(reservation.end)
@@ -913,33 +914,13 @@ def _say(line: str) -> None:
     print(line, flush=True)
 
 
-def _unseen(snapshot: Snapshot) -> str:
-    names = " and ".join(snapshot.unseen)
-    return f"nobody can tell now what {names} has in memory"
-
-
-def _use(active: Active) -> str:
-    if active.preparing:
-        return "preparing a request"
-    if active.running is None:
-        return "nobody can tell whether it is in use"
-    waiting = "" if active.waiting is None else f", {active.waiting} waiting"
-    return f"{active.running} running{waiting}"
-
-
 def _list(provider: ProviderConfig, snapshot: Snapshot) -> None:
-    loaded = [
-        f"{model.id} (still loading)" if model.loading else model.id
-        for model in snapshot.models
-        if model.loaded or model.loading
-    ]
-    active = [f"{active.model} ({_use(active)})" for active in snapshot.active]
     print(f"Provider  {provider.name} at {provider.address}")
     print(f"Engine    {engine_name(snapshot.engine, snapshot.version)}")
-    print(f"Loaded    {', '.join(loaded) or 'nothing'}")
-    print(f"Active    {', '.join(active) or 'no requests'}")
+    print(f"Loaded    {wording.loaded(snapshot)}")
+    print(f"Active    {wording.active(snapshot)}")
     if snapshot.unseen:
-        print(f"Unseen    {_unseen(snapshot)}")
+        print(f"Unseen    {wording.unseen(snapshot)}")
     if snapshot.reserved_for:
         print(f"Reserved  for {snapshot.reserved_for}")
 
@@ -956,7 +937,5 @@ def _list(provider: ProviderConfig, snapshot: Snapshot) -> None:
         for model in skipped:
             print(f"  {model.id:{width}}  {model.skip_reason}")
 
-    known = {model.id for model in snapshot.models}
-    unknown = [name for name in provider.skip if name not in known]
-    if unknown:
-        print(f"\nnote: skip names {', '.join(unknown)}, which {provider.name} does not have")
+    if note := wording.unknown_to_skip(provider, snapshot):
+        print(f"\nnote: {note}")

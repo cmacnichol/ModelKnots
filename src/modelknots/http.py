@@ -33,6 +33,7 @@ class Api:
         refused: str,
         unclear: str,
         locked: Collection[int] = (401, 403),
+        connect_s: float = CONNECT_S,
     ) -> None:
         """`refused` is what to say when it does not let ModelKnots in, which it does with a status
         in `locked`, and `unclear` what to check when its answers are not as expected."""
@@ -49,7 +50,7 @@ class Api:
             httpx.Client(
                 base_url=address,
                 headers={"Authorization": f"Bearer {self._key}"} if self._key else {},
-                timeout=httpx.Timeout(ANSWER_S, connect=CONNECT_S),
+                timeout=httpx.Timeout(ANSWER_S, connect=connect_s),
                 transport=_Transport(network, keeps_open=keeps_open),
                 # A proxy set for this computer would see the key and add its own time.
                 trust_env=False,

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Save {{ filled.provider.name }}?{% endblock %}
+{% block main %}
+{{ ui.head("Provider", "Save " ~ filled.provider.name ~ "?", "Nothing is saved yet.") }}
+{% for question in questions %}<p class="notice warn">{{ question }}</p>{% endfor %}
+<form class="go" method="post" action="/providers/save">
+  {% for name, value in filled.values.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="agreed" value="{{ agreed }}">
+  <button>Yes, save it</button>
+  <a class="button plain" href="{{ link('/providers/edit', name=filled.provider.name) if seen else '/providers/new' }}" data-back>Back</a>
+</form>
+{% endblock %}

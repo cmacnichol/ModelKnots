@@ -3,6 +3,21 @@
 {% block main %}
 {% call ui.head("Provider", provider.name, provider.type ~ " at " ~ provider.address) %}
 <a class="button plain" href="{{ link('/new', provider=provider.name) }}">{{ ui.icon("new") }}Look at its models</a>
+{% if removing %}
+<a class="button plain" href="{{ link('/providers/edit', name=provider.name) }}">Edit</a>
+<details class="sure"><summary class="button plain">Remove</summary>
+  {% if removing.jobs %}
+  <div class="more"><p>It is the provider of {{ removing.jobs|join(", ") }}. Remove that first, under <a href="/jobs">Jobs</a>.</p></div>
+  {% else %}
+  <form method="post" action="/providers/remove">
+    <p>Its results stay.{% if removing.back %} No other provider is stored, so those in the config file count again: {{ removing.back|join(", ") }}.{% endif %}
+    {% if removing.jobs_back %} The jobs {{ removing.jobs_back|join(", ") }} then start with them at their set times, without asking.{% endif %}</p>
+    <input type="hidden" name="name" value="{{ provider.name }}"><input type="hidden" name="seen" value="{{ seen }}">
+    <button class="danger">Remove {{ provider.name }}</button>
+  </form>
+  {% endif %}
+</details>
+{% endif %}
 {% endcall %}
 {% if trouble %}<p class="notice bad">{{ trouble[:1]|upper }}{{ trouble[1:] }}.</p>{% endif %}
 <section class="card">
@@ -14,8 +29,34 @@
     {% if provider.ssd_bytes_per_s %}<dt>SSD</dt><dd>reads {{ "{:g}".format(provider.ssd_bytes_per_s / 1e9) }} GB per second<small>A faster load came from memory.</small></dd>{% endif %}
     {% if provider.modelharbor_engine %}<dt>ModelHarbor</dt><dd>calls it {{ provider.modelharbor_engine }}</dd>{% endif %}
     {% if provider.berth %}<dt>Berth</dt><dd>{{ provider.berth.address }}<small>On the same host. It says what else is loaded there.</small></dd>{% endif %}
-    <dt>Set up in</dt><dd>{{ settings.of_providers or settings.where }}<small>{{ "Stored with the results" if settings.of_providers else "The config file" }}</small></dd>
+    <dt>Set up in</dt><dd>{{ settings.of_providers or settings.where }}<small>{% if settings.of_providers %}Stored with the results{% else %}The config file. To change it here, <a href="/providers/copy">copy the providers to the results</a>.{% endif %}</small></dd>
   </dl>
+</section>
+<section class="card" id="check">
+  {% call ui.strip("status", "Can it be used?") %}<form method="post" action="/providers/check"><input type="hidden" name="name" value="{{ provider.name }}"><button class="small plain">{{ "Check again" if check else "Check it now" }}</button></form>{% endcall %}
+  {% if not check %}
+  <p class="inside quiet">This asks for its version, its models and what is in use. It loads nothing and sends no prompt. When the host does not answer, it takes up to a minute.</p>
+  {% else %}
+  <dl class="inside">
+    <dt>Provider</dt>
+    {% if check.problem %}<dd><span class="badge bad">Cannot be used</span> {{ check.problem }}</dd>
+    {% else %}
+    <dd><span class="badge good">Can be used</span> It answers{% if provider.admin_key_env %} and takes both keys{% elif provider.key_env %} and takes the key{% endif %}</dd>
+    {% set seen_now = check.snapshot %}
+    <dt>Engine</dt><dd>{{ engine_name(seen_now.engine, seen_now.version) }}</dd>
+    <dt>Models</dt><dd>{{ check.testable }} can be tested{% if check.skipped %}, {{ check.skipped }} skipped{% endif %}{% if wording.unknown_to_skip(provider, seen_now) %}<small>Note: {{ wording.unknown_to_skip(provider, seen_now) }}</small>{% endif %}</dd>
+    <dt>Loaded</dt><dd>{{ wording.loaded(seen_now) }}</dd>
+    <dt>In use</dt><dd>{{ wording.active(seen_now) }}{% if seen_now.reserved_for %}<small>Reserved for {{ seen_now.reserved_for }}</small>{% endif %}</dd>
+    {% if seen_now.unseen %}<dt>Unseen</dt><dd>{{ wording.unseen(seen_now) }}</dd>{% endif %}
+    {% endif %}
+    {% if check.host %}
+    <dt>Its Berth</dt>
+    {% if check.host.problem %}<dd><span class="badge bad">Cannot be used</span> {{ check.host.problem }}</dd>
+    {% else %}<dd><span class="badge good">Can be used</span> It answers and takes the key{% for line in wording.host_check(check.host) %}<small>{{ line }}</small>{% endfor %}</dd>{% endif %}
+    {% endif %}
+    {% if check.unchecked %}<dt>Unchecked</dt><dd>{% for what in check.unchecked %}<span class="block">{{ what[:1]|upper }}{{ what[1:] }}</span>{% endfor %}</dd>{% endif %}
+  </dl>
+  {% endif %}
 </section>
 <section class="card">
   {{ ui.strip("key", "Keys") }}
@@ -29,7 +70,7 @@
     </li>
     {% endfor %}
   </ul>
-  <p class="inside quiet">These are the names of environment variables where the service runs. The page never shows a key, and whether one is right shows only when the provider is asked.</p>
+  <p class="inside quiet">These are the names of environment variables where the service runs. The page never shows a key, and whether one is right shows only when the provider is checked.</p>
   {% else %}<p class="empty">It asks for no key.</p>{% endif %}
 </section>
 {% endblock %}

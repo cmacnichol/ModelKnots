@@ -8,6 +8,10 @@ ModelKnots records the end-to-end performance of local models, with the configur
 A connection the user has set up under a name, through which ModelKnots loads models and sends requests. It leads to an engine or to a front door such as Berth. Providers are in the config file or **stored** with the results, and only one of the two counts.
 _Avoid_: profile, "engine profile" (in Berth and ModelHarbor, a model's load settings)
 
+**Integration**:
+Another program that ModelKnots works with beside its providers, to know more about a result or to have something done. ModelHarbor is the only one. The Berth on a provider's host is a part of that provider and no integration.
+_Avoid_: plugin, connector
+
 **Engine**:
 The program that has the model in memory and generates the text, such as oMLX or `llama-server`. Berth is a provider and never the engine.
 

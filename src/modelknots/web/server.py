@@ -16,10 +16,9 @@ from modelknots.config import secret
 from modelknots.problems import Problem
 from modelknots.results import Place
 from modelknots.service import Service
+from modelknots.web.access import PASSWORD, TOKEN
 from modelknots.web.app import web_app
 
-PASSWORD = "MODELKNOTS_WEB_PASSWORD"
-TOKEN = "MODELKNOTS_API_TOKEN"
 SHORTEST = 8
 """How long a password has to be at least."""
 

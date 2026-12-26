@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Copy the providers{% endblock %}
+{% block main %}
+{{ ui.head("Providers", "Copy them first", "Only one of the two counts: the providers in the config file, or those stored with the results. To add or change one here, they have to be stored.") }}
+<section class="card">
+  {{ ui.strip("providers", "In the config file") }}
+  <ul class="rows">
+    {% for each in settings.providers %}
+    <li><span class="strong">{{ each.name }}</span><span class="grow">{{ each.address }}</span><span class="quiet">{{ each.type }}</span></li>
+    {% endfor %}
+  </ul>
+  <p class="inside quiet">Copying keeps all their settings, so your jobs go on as before. {{ settings.where }} stays as it is, but its providers do not count from then on.</p>
+</section>
+<form class="go" method="post" action="/providers/copy"><button>Copy them to the results</button><a class="button plain" href="/providers">Leave them there</a></form>
+{% endblock %}

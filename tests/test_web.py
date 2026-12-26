@@ -15,6 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 from browsing import Browser
+from conftest import SECRET
 from fake_front_door import Entry, FakeFrontDoor
 from keeping import NAME, place
 from past import (
@@ -30,46 +31,11 @@ from past import (
     with_settings,
 )
 
-from modelknots import config, service
+from modelknots import service
 from modelknots.problems import Problem
 from modelknots.results import Results
 from modelknots.web import access
-from modelknots.web.server import PASSWORD, TOKEN, open_to
-
-SECRET = "correct horse"
-
-
-@pytest.fixture
-def app(run, studio, start):
-    """Opens the web app, with the simulated oMLX as `studio`, and a browser for it."""
-    opened, browsers = [], []
-
-    def app(config_text: str = studio, address: str = "127.0.0.1:0") -> Browser:
-        run("prompts", config=config_text)
-        said: list[str] = []
-        at_work = service.Service(place(), [], said.append)
-        web = open_to(address, at_work, config.DEFAULT_PATH, place(), said.append)
-        web.__enter__()
-        opened.append((web, at_work))
-        [port] = re.findall(r"^The web app is at http://\S+:(\d+)$", said[0])
-        browsers.append(Browser(f"http://127.0.0.1:{port}"))
-        browsers[-1].service, browsers[-1].said = at_work, said
-        return browsers[-1]
-
-    yield app
-    for browser in browsers:
-        browser.close()
-    for web, at_work in opened:
-        if at_work.is_busy:
-            at_work.command.stop()
-            at_work.command.wait(60)
-        web.__exit__(None, None, None)
-
-
-@pytest.fixture
-def with_password(monkeypatch):
-    monkeypatch.setenv(PASSWORD, SECRET)
-
+from modelknots.web.server import PASSWORD, TOKEN
 
 # Who may use it
 
@@ -729,37 +695,19 @@ providers:
 """
 
 
-@pytest.fixture
-def no_requests(monkeypatch):
-    """Fails when the web app asks anyone."""
-    def ask(*_, **__):
-        raise AssertionError("a provider was asked")
-
-    monkeypatch.setattr("modelknots.http.Api.__init__", ask)
-
-
-def rows_of(page) -> list[str]:
-    """What the rows of its lists say."""
-    [found] = re.findall(r'<ul class="rows">(.*?)</ul>', page.html, re.DOTALL)
-    return [
-        " ".join(re.sub(r"<[^>]+>", " ", row).split())
-        for row in re.findall(r"<li>(.*?)</li>", found, re.DOTALL)
-    ]
-
-
 def test_the_providers_are_listed_without_asking_one(app, no_requests, monkeypatch):
     monkeypatch.setenv("MODELKNOTS_TEST_STUDIO", "the-key-of-studio")
     browser = app(TWO)
 
     page = browser.get(browser.get("/").links["Providers"])
 
-    assert rows_of(page) == [
+    assert page.rows == [
         "studio http://ai-01.example.lan:8000 omlx Key missing",
         "work station http://127.0.0.1:9 llama-server No key",
     ]
     assert "These are from the config file, config/modelknots.yml." in page.text
     monkeypatch.setenv("MODELKNOTS_TEST_BERTH", "the-key-of-berth")
-    assert rows_of(browser.get("/providers"))[0].endswith("omlx Keys set")
+    assert browser.get("/providers").rows[0].endswith("omlx Keys set")
     assert browser.get(page.links["work station"]).path == "/providers/show?name=work station"
 
 
@@ -786,7 +734,7 @@ providers:
      key_env: MODELKNOTS_TEST_ONE, admin_key_env: MODELKNOTS_TEST_TWO}
 """).get("/providers/show?name=door")
 
-    assert rows_of(page) == [
+    assert page.rows == [
         "Key MODELKNOTS_TEST_ONE Not set", "Admin key MODELKNOTS_TEST_TWO Not set"
     ]
 
@@ -800,7 +748,7 @@ def test_a_key_is_never_shown_only_whether_there_is_one(app, monkeypatch, tmp_pa
         for page in pages:
             assert secret not in page.html and "secret" not in page.html
             assert str(tmp_path) not in page.html and str(len(secret)) not in page.text
-        return rows_of(pages[1])[0]
+        return pages[1].rows[0]
 
     assert shown() == "Key MODELKNOTS_TEST_STUDIO Not set"
     monkeypatch.setenv("MODELKNOTS_TEST_STUDIO", secret)
@@ -826,7 +774,7 @@ def test_the_page_says_when_the_providers_are_stored_and_what_does_not_count(app
 
     page = browser.get("/providers")
 
-    assert [row.split()[0] for row in rows_of(page)] == ["studio"]
+    assert [row.split()[0] for row in page.rows] == ["studio"]
     assert f"These are stored with the results, in {NAME}." in page.text
     assert "has other settings for studio, work station, which do not count" in page.text
     one = browser.get(page.links["studio"])

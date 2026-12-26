@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Integrations{% endblock %}
+{% block main %}
+{{ ui.head("Integrations", "What ModelKnots works with", "Besides the providers. ModelHarbor is the only one so far. It is set up in the config file, " ~ settings.where ~ ", and this page only shows it.") }}
+{% if not harbor %}
+<section class="card">
+  {% call ui.strip("integrations", "ModelHarbor") %}<span class="badge">Not set up</span>{% endcall %}
+  <div class="inside">
+    <p>With ModelHarbor, each result also names the model's alias, source repository, exact revision, quantization and format. A run can have it copy a model to the SSD for its test.</p>
+    <h3>To set it up, add this to {{ settings.where }}</h3>
+  </div>
+  <pre class="terminal" tabindex="0">modelharbor:
+  address: http://ai-01.example.lan:8765
+  key_env: MODELKNOTS_MODELHARBOR_TOKEN</pre>
+</section>
+<p class="quiet">The last line names the environment variable with ModelHarbor's admin token. Leave it out when it has none. No restart is needed, except to give the service a new variable.</p>
+{% else %}
+<section class="card">
+  {% call ui.strip("integrations", "ModelHarbor") %}<span class="badge {{ 'bad' if problem else 'good' }}">{{ "No answer" if problem else "Answers" }}</span>{% endcall %}
+  <dl class="inside">
+    <dt>Address</dt><dd>{{ harbor.address }}</dd>
+    <dt>Token</dt><dd>{% if token %}{{ token.variable }} <span class="badge {{ 'good' if token.is_usable else 'bad' }}">{{ "Set" if token.is_usable else "Not set" if token.state == "not set" else "Not usable" }}</span>{% if token.state not in ("set", "not set") %}<small>{{ token.state[:1]|upper }}{{ token.state[1:] }}</small>{% endif %}{% else %}None is named{% endif %}</dd>
+    {% if problem %}
+    <dt>Works now</dt><dd>Nothing. {{ problem }}<small>Runs go on without it. Their results then lack what only ModelHarbor knows.</small></dd>
+    {% else %}
+    <dt>Names</dt><dd>{% if named %}Results of {{ named|join(", ") }} name the alias, source repository and revision of each model that ModelHarbor knows{% else %}For no provider now{% endif %}</dd>
+    <dt>Copies</dt><dd>{% if copied %}A model that is not on the SSD can be copied for its test through {{ copied|join(", ") }}{% else %}For no provider now{% endif %}
+      {% if not token %}<small>No token is named, so copies fail if ModelHarbor asks for one.</small>
+      {% elif copied and not token.is_usable %}<small>They fail as long as {{ token.variable }} holds no usable token.</small>
+      {% elif copied %}<small>Whether the token is right shows only at a copy. This page does not send it.</small>{% endif %}</dd>
+    {% endif %}
+  </dl>
+</section>
+<section class="card">
+  {{ ui.strip("providers", "Its engine for each provider") }}
+  {% if settings.providers %}
+  <ul class="rows">
+    {% for each in settings.providers %}
+    {% set engine = found.get(each.name) %}
+    <li>
+      <a class="strong" href="{{ link('/providers/show', name=each.name) }}">{{ each.name }}</a>
+      {% if each.name in through_berth %}<span class="grow">Needs none. Berth itself says which revision it has loaded</span><span class="badge">Not needed</span>
+      {% elif not engine %}<span class="grow quiet">Nobody can tell while ModelHarbor does not answer</span><span class="badge">Unknown</span>
+      {% elif engine.name %}<span class="grow">{{ engine.name }}{% if engine.problem %}<small>{{ engine.problem }}</small>{% endif %}</span><span class="badge {{ 'warn' if engine.problem else 'good' }}">{{ "No report" if engine.problem else "Found" }}</span>
+      {% else %}<span class="grow">{{ engine.problem }}{% if "modelharbor_engine" not in engine.problem %}<small>The setting modelharbor_engine {{ each.place_of_settings }} settles it.</small>{% endif %}{% if each.is_stored %}<small><a href="{{ link('/providers/edit', name=each.name) }}">Edit {{ each.name }}</a></small>{% endif %}</span><span class="badge warn">None found</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="empty">{{ why_none }}. <a href="/providers">See the providers</a>.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

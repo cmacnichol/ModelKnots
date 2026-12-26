@@ -1,6 +1,7 @@
 """A browser for the web app, as far as a test needs one. It fills in and sends the forms that are
 on a page, so a form that lacks something fails a test."""
 
+import re
 import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -87,6 +88,9 @@ class Page(HTMLParser):
         started, attrs, at = self._open.pop()
         assert started == tag, f"<{started}> ends with </{tag}>"
         text = " ".join(" ".join(self._words[at:]).split())
+        if tag == "textarea" and "name" in attrs:
+            values = self.forms[-1].values
+            values[values.index((attrs["name"], ""))] = (attrs["name"], "".join(self._words[at:]))
         if tag == "a":
             self.links[text] = attrs["href"]
         elif tag == "select":
@@ -101,6 +105,15 @@ class Page(HTMLParser):
     def handle_data(self, data):
         if not self._open or self._open[-1][0] not in ("script", "style"):
             self._words.append(data)
+
+    @property
+    def rows(self) -> list[str]:
+        """What the rows of its one list say."""
+        [found] = re.findall(r'<ul class="rows">(.*?)</ul>', self.html, re.DOTALL)
+        return [
+            " ".join(re.sub(r"<[^>]+>", " ", row).split())
+            for row in re.findall(r"<li>(.*?)</li>", found, re.DOTALL)
+        ]
 
     def form(self, button: str) -> Form:
         [found] = [form for form in self.forms if button in form.buttons]

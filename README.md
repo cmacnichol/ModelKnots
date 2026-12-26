@@ -168,7 +168,12 @@ The providers in data/modelknots.db count now, and those in config/modelknots.ym
 
 **Only one of the two counts.** As long as no provider is stored, those of the config file do. From the first stored one on, only the stored ones do, for every command, job and page. When the config file then has a provider that is not stored, or has other settings for one, the commands that use a provider say so. You can also take `providers` out of the file.
 
-**The [web app](#the-web-app) shows the stored providers, but no command or page can change or remove one yet.** Until there is, store them only when their settings are settled. A name that is stored already stays as it is when you store again.
+**Add, edit and remove them in the [web app](#the-web-app),** on the page "Providers". It offers to copy those of the config file first. A change counts from the next command, run or job on, without a restart. No command changes a stored provider, and storing again leaves a name that is there already as it is.
+
+- **The name stays,** because runs, jobs and series go by it. Under another name, a provider begins new series.
+- **A new address is asked about first** when a key would be sent there, or when a [job](#jobs) with a set time would unload the models there without asking.
+- A provider stays as it is while a run tests it, and is not removed while a job uses it. Its results stay when it is removed.
+- When the last stored one is removed, those of the config file count again.
 
 `modelknots providers` lists the providers that count and says where they are from:
 
@@ -968,7 +973,8 @@ It is then at <http://127.0.0.1:8642>. Another address goes behind the option, s
 | New run | Look at a provider, pick models and presets, a prompt and an output length. Or save all of that as a [job](#jobs) |
 | Jobs | Start or remove one, and see what became of its last times |
 | Prompts | Read those that there are, and add your own. They are stored with the results |
-| Providers | How each is set up, whether that is in the config file or [with the results](#providers-stored-with-the-results), and whether its keys are set where the service runs. The keys themselves are never shown. It asks no provider, so it cannot say whether a key is right |
+| Providers | How each is set up, whether that is in the config file or [with the results](#providers-stored-with-the-results), and whether its keys are set where the service runs. The keys themselves are never shown. Add, edit and remove [stored ones](#providers-stored-with-the-results) here. "Check it now" asks one provider, and the Berth on its host, whether ModelKnots can use it: whether it answers and takes the key, its version, its models and what is in use. That loads nothing and sends no prompt. The app never checks by itself, because oMLX refuses a computer for a while after several wrong keys |
+| Integrations | Whether ModelHarbor answers, which of its engines each provider is, and what works with it now. It only reads and does not send the token. Without ModelHarbor, it says how to [set it up](#setting-up) |
 
 **Nothing starts before you say yes.** "Show the plan" runs the same command as `modelknots run`. It lists the tests and what is unloaded, and then asks. While a run is going on, its page shows the output and has a button to stop it, which cleans up as Ctrl+C does. A question that nobody answers for 10 minutes counts as a no, because no job can start until then. Only one thing at a time can be started here.
 
@@ -976,7 +982,7 @@ It is then at <http://127.0.0.1:8642>. Another address goes behind the option, s
 
 | Variable | |
 |---|---|
-| `MODELKNOTS_WEB_PASSWORD` | At least 8 characters. Whoever has it can start runs, and so unload every model of your providers. A login ends after 12 hours or when the service does |
+| `MODELKNOTS_WEB_PASSWORD` | At least 8 characters. Whoever has it can start runs, and so unload every model of your providers. They can also add and change providers. So they decide which addresses ModelKnots connects to, and which environment variables of the service it sends there as a key, except those that ModelKnots has for itself: this password, the token below, the password of the database and the token of ModelHarbor. A login ends after 12 hours or when the service does |
 | `MODELKNOTS_API_TOKEN` | Optional. Lets another program read [the results](#for-another-program) with `Authorization: Bearer TOKEN`, and nothing else |
 
 Both can also come from a file, with `_FILE` at the end of the name, [as keys do](#setting-up). The web app speaks plain HTTP, so anyone who can listen in on the network can read the password. Put a proxy with HTTPS in front of it where that matters. The proxy has to pass on the `Host` header and to set `X-Forwarded-Proto`.

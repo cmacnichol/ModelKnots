@@ -14,6 +14,9 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+PASSWORD = "MODELKNOTS_WEB_PASSWORD"
+TOKEN = "MODELKNOTS_API_TOKEN"
+"""The names of the variables with them."""
 COOKIE = "modelknots"
 HEALTH = "/health"
 """Everyone may ask for it. It says one word, and nothing about models or results."""

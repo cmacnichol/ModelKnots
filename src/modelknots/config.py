@@ -6,7 +6,9 @@ the values a provider's name, its address and the variables that `key_env` and t
 
 import os
 import re
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +40,15 @@ NOT_A_KEY = "has a space, line break or other character that a key cannot have"
 POSTGRESQL_PORT = 5432
 FASTEST_SSD = 100
 """In GB per second. A higher number was meant in MB, and would leave every load unmarked."""
+
+
+class WrongSetting(Problem):
+    """One whose value cannot be. The value is not in it, because it may be a key."""
+
+    def __init__(self, where: str, setting: str, why: str) -> None:
+        super().__init__(f"{where}: {setting} {why}")
+        self.setting = setting
+        self.why = why
 
 
 @dataclass(frozen=True)
@@ -242,6 +253,25 @@ def load(path: Path) -> Config:
     return Config(where, providers, modelharbor, _postgresql(content, where))
 
 
+def provider_of(entry: dict[str, Any]) -> ProviderConfig:
+    """The provider with these settings, for one that is not from the file."""
+    return _provider(entry, f"the provider {entry.get('name', '')}")
+
+
+def mistakes(entry: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
+    """Each setting of a provider whose value cannot be, with the reason. A setting that is missing
+    is none of them. Those of its Berth have `berth_` before their name."""
+    for before, settings, checks in (
+        ("", entry, _CHECKS),
+        ("berth_", entry.get("berth", {}), (_check_address, _check_key_env)),
+    ):
+        for check in checks:
+            try:
+                check(settings, "")
+            except WrongSetting as wrong:
+                yield before + wrong.setting, wrong.why
+
+
 def _provider(entry: Any, where: str) -> ProviderConfig:
     _check(entry, where, REQUIRED, SETTINGS)
     _check_key_env(entry, where)
@@ -250,27 +280,36 @@ def _provider(entry: Any, where: str) -> ProviderConfig:
     skip = entry.get("skip") or []
     if not isinstance(skip, list) or not all(isinstance(name, str) for name in skip):
         raise Problem(f"{where}: skip must be a list of model names")
-    engine = entry.get("modelharbor_engine")
-    if engine is not None and not (isinstance(engine, str) and re.fullmatch("[^/]+/.+", engine)):
-        raise Problem(f"{where}: modelharbor_engine must be a host and an engine as ModelHarbor "
-                      "names them, such as studio/omlx")
+    _check_engine(entry, where)
+    _check_speed(entry, where)
     speed = entry.get("ssd_read_gb_per_s")
-    if speed is not None and not (
-        re.fullmatch(r"\d+(\.\d+)?", str(speed), re.ASCII) and 0 < float(speed) <= FASTEST_SSD
-    ):
-        raise Problem(f"{where}: ssd_read_gb_per_s must be how many GB the SSD reads per second, "
-                      f"as a number up to {FASTEST_SSD}, such as 7.4")
     return ProviderConfig(
         name=entry["name"],
         type=entry["type"],
         address=entry["address"].rstrip("/"),
         key_env=entry.get("key_env"),
         skip=tuple(skip),
-        modelharbor_engine=engine,
+        modelharbor_engine=entry.get("modelharbor_engine"),
         ssd_bytes_per_s=None if speed is None else float(speed) * 1e9,
         berth=_berth(entry["berth"], f"{where}, berth") if "berth" in entry else None,
         admin_key_env=entry.get("admin_key_env"),
     )
+
+
+def _check_engine(entry: Mapping[str, Any], where: str) -> None:
+    engine = entry.get("modelharbor_engine")
+    if engine is not None and not (isinstance(engine, str) and re.fullmatch("[^/]+/.+", engine)):
+        raise WrongSetting(where, "modelharbor_engine", "must be a host and an engine as "
+                           "ModelHarbor names them, such as studio/omlx")
+
+
+def _check_speed(entry: Mapping[str, Any], where: str) -> None:
+    speed = entry.get("ssd_read_gb_per_s")
+    if speed is not None and not (
+        re.fullmatch(r"\d+(\.\d+)?", str(speed), re.ASCII) and 0 < float(speed) <= FASTEST_SSD
+    ):
+        raise WrongSetting(where, "ssd_read_gb_per_s", "must be how many GB the SSD reads per "
+                           f"second, as a number up to {FASTEST_SSD}, such as 7.4")
 
 
 def _check_type(entry: dict[str, Any], where: str) -> None:
@@ -293,14 +332,30 @@ def _berth(entry: Any, where: str) -> BerthConfig:
     return BerthConfig(entry["address"].rstrip("/"), entry["key_env"])
 
 
-def _check_key_env(entry: dict[str, Any], where: str, setting: str = "key_env") -> None:
+def _check_key_env(entry: Mapping[str, Any], where: str, setting: str = "key_env") -> None:
     """So strict that a key pasted here is refused, and not shown as a variable's name."""
     variable = entry.get(setting)
     if variable is not None and not re.fullmatch(r"[A-Z][A-Z0-9]*(_[A-Z0-9]+)+", str(variable)):
         what = setting.removesuffix("_env")
-        raise Problem(f"{where}: {setting} must be the name of an environment variable, in "
-                      f"capitals with an underscore, such as MODELKNOTS_{what.upper()}. The "
-                      f"{what.replace('_', ' ')} goes in that variable")
+        raise WrongSetting(where, setting, "must be the name of an environment variable, in "
+                           f"capitals with an underscore, such as MODELKNOTS_{what.upper()}. The "
+                           f"{what.replace('_', ' ')} goes in that variable")
+
+
+def _check_address(entry: Mapping[str, Any], where: str) -> None:
+    if "address" in entry and not _is_address(entry["address"]):
+        raise WrongSetting(where, "address", "must look like http://ai-01.example.lan:8000, "
+                           "without a user name or password")
+
+
+_CHECKS = (
+    _check_address,
+    _check_key_env,
+    partial(_check_key_env, setting="admin_key_env"),
+    _check_engine,
+    _check_speed,
+)
+"""Of what one can tell about each setting of a provider by itself."""
 
 
 def _modelharbor(entry: Any, where: str) -> ModelHarborConfig:
@@ -333,9 +388,7 @@ def _postgresql(content: dict[str, Any], where: str) -> PostgresConfig | None:
 def _check(entry: Any, where: str, required: tuple[str, ...], known: tuple[str, ...]) -> None:
     """An entry with an address of a web server."""
     _check_texts(entry, where, required, known)
-    if not _is_address(entry["address"]):
-        raise Problem(f"{where}: address must look like http://ai-01.example.lan:8000, "
-                      "without a user name or password")
+    _check_address(entry, where)
 
 
 def _check_texts(

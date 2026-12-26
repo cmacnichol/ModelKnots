@@ -206,6 +206,11 @@ legend { padding: 0; font-weight: 500; }
 .later:not(:has([value="days"]:checked)) .if-days,
 .later:not(:has([value="once"]:checked)) .if-once { display: none; }
 
+.wrong { color: var(--bad); }
+[aria-invalid] { border-color: var(--bad); }
+.typed:has([name="type"][value="berth"]:checked) .not-berth,
+.typed:not(:has([name="type"][value="berth"]:checked)) .if-berth { display: none; }
+
 summary { cursor: pointer; }
 .inside > details { margin-top: 1.25rem; }
 summary.strip { list-style: none; }
@@ -214,7 +219,7 @@ details:not([open]) > summary.strip { border-bottom: 0; border-radius: 15px; }
 details[open] > summary.strip::after { margin-top: 4px; transform: rotate(225deg); }
 .sure { position: relative; }
 .sure > summary { list-style: none; }
-.sure > form { position: absolute; right: 0; z-index: 2; display: grid; gap: .75rem; margin-top: .5rem; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--page); box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+.sure > form, .sure > .more { position: absolute; right: 0; z-index: 2; display: grid; gap: .75rem; margin-top: .5rem; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--page); box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
 
 /* The terminal */
 .terminal {
@@ -259,7 +264,7 @@ details[open] > summary.strip::after { margin-top: 4px; transform: rotate(225deg
 .login { display: grid; gap: 1rem; max-width: 22rem; margin: 12vh auto 0; padding: 2rem; }
 .login h1 { margin-top: -.6rem; }
 
-@media (max-width: 62rem) {
+@media (max-width: 76rem) {
   .bar { grid-template-columns: 1fr auto; }
   .bar nav { grid-column: 1 / -1; order: 3; }
 }

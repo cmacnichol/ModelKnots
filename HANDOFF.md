@@ -659,7 +659,7 @@ Tested with simulated services, with results in a file and in PostgreSQL, and lo
 
 ### Step 7: providers and integrations in the web app
 
-**The storage and the list of providers are built** ([issue 31](https://github.com/cmacnichol/ModelKnots/issues/31) and [issue 32](https://github.com/cmacnichol/ModelKnots/issues/32), 2026-12-26). Nothing can be edited yet, and the page for integrations is missing. Asked for by the user on 2026-12-26: a page where providers are added, edited and removed, and one that lists ModelHarbor as an integration. The tickets are under [issue 30](https://github.com/cmacnichol/ModelKnots/issues/30), with the criteria for completion. [Issue 33](https://github.com/cmacnichol/ModelKnots/issues/33), adding and editing, is next, and [issue 35](https://github.com/cmacnichol/ModelKnots/issues/35) can be done at any time.
+**Built on 2026-12-26, and not tried with the real host yet:** the storage ([issue 31](https://github.com/cmacnichol/ModelKnots/issues/31)), the list ([issue 32](https://github.com/cmacnichol/ModelKnots/issues/32)), adding, editing and removing ([issue 33](https://github.com/cmacnichol/ModelKnots/issues/33)), the check ([issue 34](https://github.com/cmacnichol/ModelKnots/issues/34)) and the page for integrations ([issue 35](https://github.com/cmacnichol/ModelKnots/issues/35)). Asked for by the user on 2026-12-26: a page where providers are added, edited and removed, and one that lists ModelHarbor as an integration. The tickets are under [issue 30](https://github.com/cmacnichol/ModelKnots/issues/30), with the criteria for completion.
 
 Decided by the user on 2026-12-26:
 
@@ -675,14 +675,30 @@ Decided by the user on 2026-12-26:
 - A command that uses a provider reads the results first, also `models`. It fails when they are away. `serve` does not ask, so the service still starts and waits for its database.
 - `modelknots providers store` goes through the config file, so the same checks hold. It checks the type too, which the config file only does when a provider is used.
 - A comparison of two `ProviderConfig` leaves out `is_stored`. That is how the note finds what differs in the config file.
-- **Nothing can change or remove a stored provider until [issue 33](https://github.com/cmacnichol/ModelKnots/issues/33).** Whoever stores them before that is stuck with them.
 - The layout goes up with the first command of this version. An older ModelKnots at work on the same database, such as a service in a container, then refuses it, so update that at the same time.
 
 The page "Providers" (`/providers`, and `/providers/show?name=` for one):
 
-- It asks no engine, so a host that is away does not hold it up. A test makes sure of that.
+- It asks no engine unless the user presses "Check it now", so a host that is away does not hold it up. A test makes sure of that.
 - `config.look_at_key` is all that a page may know about a key: the variable, and whether there is a usable one where the service runs. Never pass on the key or its length.
 - Without any provider, `NoProviders` is raised. This page and "New run" catch it and say what to do. Everywhere else it is a problem like any other.
+
+Adding, editing and removing (`web/provider_form.py` and `Results.change_provider`):
+
+- **A change names what it was made from.** `StoredProviders.change(before, after)` compares and writes in one transaction, so nobody overwrites what somebody else saved meanwhile. The form carries a fingerprint of the settings it showed.
+- **It takes the locks of a run,** so a provider does not change while one tests it. The other way round, a run looks again when it has the locks, and does not start when the provider is not the one of its plan any more.
+- Sending a key to a new address, and taking jobs with set times to one, need a yes. That yes holds only for the settings it was asked about.
+- **No provider gets a variable that ModelKnots has for itself,** also not with `_FILE`: the password and the token of the web app, the password of the database and the token of ModelHarbor. Otherwise whoever has the web password could have them sent to an address of their choice.
+- What may be a key is not shown again after a mistake, and the page says so.
+- The mistakes come from `config.mistakes`, so the config file and the form have the same rules.
+
+The check (`checking.py`):
+
+- It asks each address once, on the user's click only. A second one for the same provider is refused while the first goes on. Its result is the answer to that click and has no address of its own, so going back or loading a page asks nobody.
+- **Both keys of a Berth are checked:** `BerthProvider.look` also asks `GET /v1/models` with the inference key.
+- Reading cannot tell whether a model loads, or whether an engine without a key looks at the one it gets. The page says so.
+
+The page "Integrations" asks ModelHarbor once for `GET /api/engines`, without the token, for all providers together (`modelharbor.engines_of`). It waits 3 seconds to connect and 3 for the answer. Whether the token is right shows only at a copy.
 
 Tested with simulated services, with results in a file and in PostgreSQL, and looked at in a browser with made-up providers, in light and dark and on a narrow screen. Not tried with the real host.
 

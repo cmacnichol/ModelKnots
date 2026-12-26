@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit " ~ filled.values.name if seen else "Add a provider" }}{% endblock %}
+{% macro about(name, text) %}
+{% if name in filled.mistakes %}<small class="wrong" id="{{ name }}-wrong">{{ filled.mistakes[name] }}.</small>{% endif %}
+<small>{{ text }}</small>
+{% endmacro %}
+{% macro line(name, label, text, example="", when="", must=False) %}
+<label{% if when %} class="{{ when }}"{% endif %}>{{ label }}
+  <input name="{{ name }}" value="{{ filled.values[name] }}" placeholder="{{ example }}" autocomplete="off" spellcheck="false"{% if must %} required{% endif %}{% if name in filled.mistakes %} aria-invalid="true" aria-describedby="{{ name }}-wrong"{% endif %}>
+  {{ about(name, text) }}
+</label>
+{% endmacro %}
+{% block main %}
+{{ ui.head("Provider", "Edit " ~ filled.values.name if seen else "Add a provider", "It is stored with the results and counts from the next command, run or job on. Saving asks no engine and starts nothing.") }}
+{% if has_changed %}<p class="notice bad">Someone else has changed or removed {{ filled.values.name }} since you opened this. Nothing was saved. <a href="{{ link('/providers/edit', name=filled.values.name) }}">Begin again with it as it is now</a>.</p>{% endif %}
+{% if trouble %}<p class="notice bad">{{ trouble[:1]|upper }}{{ trouble[1:] }}. Nothing was saved.</p>{% endif %}
+{% if filled.mistakes %}<p class="notice bad">Nothing was saved. {{ "One field needs" if filled.mistakes|length == 1 else filled.mistakes|length ~ " fields need" }} another look.</p>{% endif %}
+<form method="post" action="/providers/save" class="typed">
+<input type="hidden" name="seen" value="{{ seen }}">
+<section class="card">
+  {{ ui.strip("providers", "What it is") }}
+  <div class="inside fields">
+    {% if seen %}
+    <div><strong class="block">{{ filled.values.name }}</strong><input type="hidden" name="name" value="{{ filled.values.name }}">
+      <small>The name stays, because runs, jobs and series go by it. Another name would begin new series.</small></div>
+    {% else %}
+    {{ line("name", "Name", "It cannot be changed later, because runs, jobs and series go by it.", "studio", must=True) }}
+    {% endif %}
+    <fieldset class="segmented">
+      <legend>Type</legend>
+      {% for type in types %}<label><input type="radio" name="type" value="{{ type }}"{% if type == filled.values.type %} checked{% endif %}>{{ type }}</label>{% endfor %}
+      {{ about("type", "What answers at the address.") }}
+    </fieldset>
+    <div class="all">{{ line("address", "Address", "Where it listens, as the computer with the service reaches it.", "http://ai-01.example.lan:8000", must=True) }}</div>
+  </div>
+</section>
+<section class="card">
+  {{ ui.strip("key", "Keys") }}
+  <p class="inside quiet">Never write a key here. A key is in an environment variable where the service runs, or in a file that a variable with <code>_FILE</code> at its end names. Only the name of the variable is stored.</p>
+  <div class="inside fields">
+    {{ line("key_env", "Variable with the key", "Its name, not the key. Empty when the provider asks for none. oMLX needs its main key, Berth an inference key.", "MODELKNOTS_STUDIO_KEY") }}
+    {{ line("admin_key_env", "Variable with the admin key", "Its name, not the key. Berth loads and shows its models only with it.", "MODELKNOTS_BERTH_ADMIN_KEY", "if-berth") }}
+  </div>
+</section>
+<section class="card">
+  {{ ui.strip("settings", "When it is tested") }}
+  <div class="inside fields">
+    <label class="two">Models to skip
+      <textarea name="skip" rows="3" spellcheck="false" placeholder="Some-Large-Model-8bit">{{ filled.values.skip }}</textarea>
+      {{ about("skip", "One in each line, spelled as the provider lists them. They are tested only when you pick them.") }}
+    </label>
+    {{ line("ssd_read_gb_per_s", "SSD, in GB per second", "How fast the SSD of its host reads. A faster load came from memory. Empty when you do not know.", "7.4") }}
+    {{ line("modelharbor_engine", "Engine in ModelHarbor", "What ModelHarbor calls it. Only needed when ModelKnots cannot tell by the address.", "studio/omlx", "not-berth") }}
+  </div>
+</section>
+<section class="card not-berth">
+  {{ ui.strip("providers", "A Berth on the same host") }}
+  <p class="inside quiet">Optional. It says what else is loaded there, and no run starts while it has requests.</p>
+  <div class="inside fields">
+    {{ line("berth_address", "Address of the Berth", "Leave both empty without one.", "http://ai-01.example.lan:8080") }}
+    {{ line("berth_key_env", "Variable with its admin key", "Its name, not the key.", "MODELKNOTS_BERTH_KEY") }}
+  </div>
+</section>
+<div class="go"><button>Save</button><a class="button plain" href="{{ link('/providers/show', name=filled.values.name) if seen else '/providers' }}">Cancel</a></div>
+</form>
+{% endblock %}

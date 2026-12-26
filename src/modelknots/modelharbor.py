@@ -2,7 +2,7 @@
 them. What is known about its API: HANDOFF.md, "ModelHarbor". Only `assign`, `move_once` and
 `cancel` change anything there. Never ask it to remove an artifact: that deletes every copy."""
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 
 from modelknots.config import ModelHarborConfig, ProviderConfig
-from modelknots.http import Api
+from modelknots.http import CONNECT_S, Api
 from modelknots.problems import Problem
 from modelknots.providers.base import skip_reason_by_name
 
@@ -22,6 +22,8 @@ JOBS = 200
 """How many of its latest jobs to look at."""
 CLOCKS_S = 1
 """How much more time than ModelKnots' clock the one of ModelHarbor may count for the same."""
+GLANCE_S = 3
+"""How long a page waits for it, once to connect and once for the answer."""
 REQUESTS = 1000
 """How many of its latest requests to look through for one that was sent before."""
 
@@ -396,6 +398,47 @@ def by_note(requests: list[Request], note: str | None) -> Request | None:
     return next((each for each in requests if note and each.note == note), None)
 
 
+@dataclass(frozen=True)
+class EngineOf:
+    """What ModelHarbor has for a provider."""
+
+    name: str | None = None
+    """The engine, with its host before it."""
+    problem: str | None = None
+    """Why there is none, or why nothing can be told about this one now."""
+
+
+def engines_of(
+    setup: ModelHarborConfig, providers: Sequence[ProviderConfig]
+) -> dict[str, EngineOf]:
+    """By the provider's name. Raises a problem when ModelHarbor does not answer soon. It only
+    reads, so it goes without the token."""
+    def find(answer: Any, provider: ProviderConfig) -> EngineOf:
+        try:
+            name, engine = _engine_of(provider, answer)
+        except Problem as problem:
+            return EngineOf(problem=str(problem))
+        try:
+            _check_report(engine)
+        except Problem as problem:
+            return EngineOf(name, str(problem))
+        return EngineOf(name)
+
+    api = _reading(setup, connect_s=GLANCE_S)
+    return api.get(
+        "/api/engines",
+        lambda answer: {provider.name: find(answer, provider) for provider in providers},
+        within_s=GLANCE_S,
+    )
+
+
+def _reading(setup: ModelHarborConfig, connect_s: float = CONNECT_S) -> Api:
+    return Api(
+        "ModelHarbor", setup.address, refused="asks for a login", unclear="Check its address",
+        connect_s=connect_s,
+    )
+
+
 class ModelHarbor:
     def __init__(
         self,
@@ -407,9 +450,7 @@ class ModelHarbor:
         its models from ModelHarbor and tells itself which revision each one is. ModelHarbor lists
         only those that a front door has loaded."""
         self._setup = setup
-        self._api = setup and Api(
-            "ModelHarbor", setup.address, refused="asks for a login", unclear="Check its address"
-        )
+        self._api = setup and _reading(setup)
         self._changing: Api | None = None
         self._provider = provider
         self._revisions = revisions
@@ -582,40 +623,45 @@ class ModelHarbor:
 
     def _current_engine(self, answer: Any) -> Any:
         engine = self._engine(answer)
-        # ModelHarbor may replace files that an engine uses while it takes that engine to be down.
-        if engine["status"] != "reachable":
-            raise Problem(
-                f"ModelHarbor has no current report about this engine ({engine['status']})"
-            )
+        _check_report(engine)
         return engine
 
     def _engine(self, answer: Any) -> Any:
-        """The one behind the provider. Taking another one for it would store a wrong revision for
-        good, so in doubt it is none."""
-        listed = [
-            (host["host"] + "/" + engine["name"], engine)
-            for host in answer["hosts"]
-            for engine in host["engines"]
-        ]
-        named = f"modelharbor_engine {self._provider.place_of_settings}"
-        address, wanted = self._provider.address, self._provider.modelharbor_engine
-        if wanted:
-            found = [each for each in listed if each[0] == wanted]
-            missing = f"ModelHarbor lists no engine {wanted}. It lists"
-        else:
-            found = [each for each in listed if _place(address) in _places(each[1])]
-            missing = (
-                f"ModelHarbor lists no engine at {address}. "
-                f"If it is one of these, name it as {named}"
-            )
-        if not found:
-            raise Problem(f"{missing}: {_names(listed)}")
-        if len(found) > 1:
-            raise Problem(
-                f"ModelHarbor lists more than one engine at {address}. Name the right one as "
-                f"{named}: {_names(found)}"
-            )
-        return found[0][1]
+        return _engine_of(self._provider, answer)[1]
+
+
+def _check_report(engine: Any) -> None:
+    # ModelHarbor may replace files that an engine uses while it takes that engine to be down.
+    if engine["status"] != "reachable":
+        raise Problem(f"ModelHarbor has no current report about this engine ({engine['status']})")
+
+
+def _engine_of(provider: ProviderConfig, answer: Any) -> tuple[str, Any]:
+    """The one behind the provider, with its name. Taking another one for it would store a wrong
+    revision for good, so in doubt it is none."""
+    listed = [
+        (host["host"] + "/" + engine["name"], engine)
+        for host in answer["hosts"]
+        for engine in host["engines"]
+    ]
+    named = f"modelharbor_engine {provider.place_of_settings}"
+    address, wanted = provider.address, provider.modelharbor_engine
+    if wanted:
+        found = [each for each in listed if each[0] == wanted]
+        missing = f"ModelHarbor lists no engine {wanted}. It lists"
+    else:
+        found = [each for each in listed if _place(address) in _places(each[1])]
+        missing = (
+            f"ModelHarbor lists no engine at {address}. If it is one of these, name it as {named}"
+        )
+    if not found:
+        raise Problem(f"{missing}: {_names(listed)}")
+    if len(found) > 1:
+        raise Problem(
+            f"ModelHarbor lists more than one engine at {address}. Name the right one as "
+            f"{named}: {_names(found)}"
+        )
+    return found[0]
 
 
 def _awaits_refresh(engine: Any) -> bool:

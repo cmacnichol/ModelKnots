@@ -331,6 +331,13 @@ class Results:
         if not all(map(self._storage.lock, _locks(provider))):
             raise Problem(f"{self._who_tests(provider)}. Nothing was started")
 
+    def change_provider(self, before: ProviderConfig, after: ProviderConfig | None) -> None:
+        """Without `after` it is removed. Refused while a run tests it, and no run can begin with it
+        from now on until `close`."""
+        if not all(map(self._storage.lock, _locks(before))):
+            raise Problem(f"{self._who_tests(before)}. It stays as it is until that has ended")
+        self.providers.change(before, after)
+
     def _who_tests(self, provider: ProviderConfig) -> str:
         for run in self._storage.read(
             "SELECT id, started FROM run WHERE ended IS NULL AND (provider = ? OR address = ?) "
