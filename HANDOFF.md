@@ -619,7 +619,7 @@ Tested with simulated services, with results in a file and in PostgreSQL, and lo
 
 ### Step 6: changes in the sister projects
 
-**All of it is written, and Berth's part is merged.** [Berth 136](https://github.com/cmacnichol/Berth/pull/136), the reservation, was merged on 2026-12-25. That does not install it: a Berth in use needs an update first. [ModelHarbor 355](https://github.com/cmacnichol/ModelHarbor/pull/355) for the results was merged on 2026-12-26. [ModelHarbor 356](https://github.com/cmacnichol/ModelHarbor/pull/356) for the draft models was still open then. All tests of both projects passed before that, and Berth's part was tried together with ModelKnots in Berth's demo.
+**All of it is written and merged.** [Berth 136](https://github.com/cmacnichol/Berth/pull/136), the reservation, was merged on 2026-12-25. That does not install it: a Berth in use needs an update first. [ModelHarbor 355](https://github.com/cmacnichol/ModelHarbor/pull/355) for the results and [ModelHarbor 356](https://github.com/cmacnichol/ModelHarbor/pull/356) for the draft models followed on 2026-12-26. All tests of both projects passed before that, and Berth's part was tried together with ModelKnots in Berth's demo.
 
 - **ModelHarbor** shows the latest results and a link on a model's page, read-only, and leaves benchmark traffic out of its usage counts. Written on 2026-12-25 on the branch `claude/modelknots-results`. Tested with all of its own tests, and in a browser beside this web app with made-up results. Not tried with a real engine or the ModelHarbor in use.
   - It asks this app, never the other way round: `/api/latest` for the page, `/api/tests` for the counts, each time its worker runs. So ModelKnots needs no key that may change ModelHarbor.
