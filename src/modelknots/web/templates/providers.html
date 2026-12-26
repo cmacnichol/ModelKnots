@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Providers{% endblock %}
+{% block main %}
+{{ ui.head("Providers", "What models are tested through", "A provider is a connection to an engine, or to a front door such as Berth." ~ (" " ~ ui.where_from(settings)|trim if settings else "")) }}
+{% if settings and left_out %}<p class="notice warn">{{ left_out }}.</p>{% endif %}
+<section class="card">
+  {{ ui.strip("providers", "Providers") }}
+  {% if settings %}
+  <ul class="rows">
+    {% for each, keys in found %}
+    {% set missing = keys.values()|rejectattr("is_usable")|list %}
+    <li>
+      <a class="strong" href="{{ link('/providers/show', name=each.name) }}">{{ each.name }}</a>
+      <span class="grow">{{ each.address }}</span>
+      <span class="quiet">{{ each.type }}</span>
+      {% if missing %}<span class="badge bad">{{ "Key missing" if missing|length == 1 else missing|length ~ " keys missing" }}</span>
+      {% elif keys %}<span class="badge good">{{ "Key set" if keys|length == 1 else "Keys set" }}</span>
+      {% else %}<span class="badge">No key</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="empty">{{ why }}.</p>{% endif %}
+</section>
+{% endblock %}

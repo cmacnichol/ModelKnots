@@ -47,6 +47,7 @@ from modelknots.providers.base import DEFAULT, Snapshot
 from modelknots.results import FAILED, TESTED, Place, Results, StoredRun, with_providers
 from modelknots.service import Service
 from modelknots.storage import NoResults, StorageFailed
+from modelknots.stored_providers import NoProviders
 from modelknots.web import chart
 from modelknots.web.access import COOKIE, HEALTH, LARGEST, LASTS_S, Access, page_after_login
 
@@ -155,6 +156,8 @@ class _Pages:
             get("/jobs/show", self.job),
             post("/jobs/start", self.start_job),
             post("/jobs/remove", self.remove_job),
+            get("/providers", self.providers),
+            get("/providers/show", self.provider),
             get("/prompts", self.prompts),
             post("/prompts", self.add_prompt),
             get("/prompts/show", self.prompt),
@@ -362,7 +365,10 @@ class _Pages:
     # Runs
 
     def new(self, request: Request, form: FormData) -> Response:
-        settings = self._settings()
+        try:
+            settings = self._settings()
+        except NoProviders as none:
+            return self._page("no_provider.html", request, why=str(none))
         name = request.query_params.get("provider") or (
             settings.providers[0].name if len(settings.providers) == 1 else None
         )
@@ -541,6 +547,33 @@ class _Pages:
             store.jobs.remove_prompt(_line(form, "name"))
         return _to("/prompts")
 
+    # Providers. Nothing here asks one, so it is there at once also when a host is away.
+
+    def providers(self, request: Request, form: FormData) -> Response:
+        try:
+            settings = self._settings()
+        except NoProviders as none:
+            return self._page("providers.html", request, settings=None, why=str(none))
+        return self._page(
+            "providers.html", request,
+            settings=settings,
+            left_out=wording.left_out(settings),
+            found=[(each, _keys(each)) for each in settings.providers],
+        )
+
+    def provider(self, request: Request, form: FormData) -> Response:
+        settings = self._settings()
+        setup = settings.provider(request.query_params.get("name", ""))
+        trouble = None
+        try:
+            providers.check_type(setup)
+        except Problem as problem:
+            trouble = str(problem)
+        return self._page(
+            "provider.html", request,
+            settings=settings, provider=setup, keys=_keys(setup), trouble=trouble,
+        )
+
     # Logging in
 
     async def log_in(self, request: Request) -> Response:
@@ -597,6 +630,16 @@ def _prompt(name: str, store: Results) -> prompt.Prompt:
         if name == each.name:
             return prompt.read_built_in(each)
     raise Problem(f"there is no prompt {name}" if name else "choose a prompt")
+
+
+def _keys(provider: config.ProviderConfig) -> dict[str, config.KeySeen]:
+    """Those that it needs, by what they are for."""
+    variables = {
+        "Key": provider.key_env,
+        "Admin key": provider.admin_key_env,
+        "Key of its Berth": provider.berth and provider.berth.key_env,
+    }
+    return {what: config.look_at_key(name) for what, name in variables.items() if name}
 
 
 def _schedule(form: FormData) -> jobs.Schedule | None:

@@ -168,7 +168,7 @@ The providers in data/modelknots.db count now, and those in config/modelknots.ym
 
 **Only one of the two counts.** As long as no provider is stored, those of the config file do. From the first stored one on, only the stored ones do, for every command, job and page. When the config file then has a provider that is not stored, or has other settings for one, the commands that use a provider say so. You can also take `providers` out of the file.
 
-**There is no command or page yet that changes or removes a stored provider.** Until there is, store them only when their settings are settled. A name that is stored already stays as it is when you store again.
+**The [web app](#the-web-app) shows the stored providers, but no command or page can change or remove one yet.** Until there is, store them only when their settings are settled. A name that is stored already stays as it is when you store again.
 
 `modelknots providers` lists the providers that count and says where they are from:
 
@@ -968,6 +968,7 @@ It is then at <http://127.0.0.1:8642>. Another address goes behind the option, s
 | New run | Look at a provider, pick models and presets, a prompt and an output length. Or save all of that as a [job](#jobs) |
 | Jobs | Start or remove one, and see what became of its last times |
 | Prompts | Read those that there are, and add your own. They are stored with the results |
+| Providers | How each is set up, whether that is in the config file or [with the results](#providers-stored-with-the-results), and whether its keys are set where the service runs. The keys themselves are never shown. It asks no provider, so it cannot say whether a key is right |
 
 **Nothing starts before you say yes.** "Show the plan" runs the same command as `modelknots run`. It lists the tests and what is unloaded, and then asks. While a run is going on, its page shows the output and has a button to stop it, which cleans up as Ctrl+C does. A question that nobody answers for 10 minutes counts as a no, because no job can start until then. Only one thing at a time can be started here.
 

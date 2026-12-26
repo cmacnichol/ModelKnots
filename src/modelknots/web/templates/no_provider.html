@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}New run{% endblock %}
+{% block main %}
+{{ ui.head("New run", "Test models", "A run goes through a provider, and there is none yet.") }}
+<section class="card">
+  {{ ui.strip("providers", "Provider") }}
+  <p class="empty">{{ why }}. <a href="/providers">See the providers</a>.</p>
+</section>
+{% endblock %}

@@ -16,6 +16,10 @@ if (theme) {
   });
 }
 
+// On a narrow screen, the page one is on may be outside the part of the bar that shows.
+const here = document.querySelector(".bar nav [aria-current]");
+if (here) here.parentElement.scrollLeft = here.offsetLeft - here.parentElement.offsetLeft - 16;
+
 document.getElementById("provider")?.addEventListener("change", (event) => event.target.form.submit());
 
 all("[data-back]").forEach((link) => link.addEventListener("click", (event) => {

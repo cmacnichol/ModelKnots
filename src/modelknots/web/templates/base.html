@@ -19,6 +19,7 @@
     {% for to, name, sign in [
       ("/", "Status", "status"), ("/results", "Results", "results"), ("/runs", "Runs", "runs"),
       ("/new", "New run", "new"), ("/jobs", "Jobs", "jobs"), ("/prompts", "Prompts", "prompts"),
+      ("/providers", "Providers", "providers"),
     ] %}
     {% set is_here = path == to or (to != "/" and path.startswith(to ~ "/"))
        or (to == "/results" and path == "/series") or (to == "/runs" and path == "/compare") %}

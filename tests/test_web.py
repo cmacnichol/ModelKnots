@@ -16,7 +16,7 @@ import httpx
 import pytest
 from browsing import Browser
 from fake_front_door import Entry, FakeFrontDoor
-from keeping import place
+from keeping import NAME, place
 from past import (
     GEMMA,
     QWEN,
@@ -217,6 +217,8 @@ def test_the_token_of_another_program_only_reads_what_is_meant_for_one(
     assert ask("/api/latest", "another") == 401
     assert ask("/runs", "for-the-harbor") == 303
     assert ask("/live.json", "for-the-harbor") == 401
+    assert ask("/providers", "for-the-harbor") == 303
+    assert ask("/providers/show?name=studio", "for-the-harbor") == 303
 
 
 def test_without_a_token_an_empty_one_opens_nothing(app, with_password):
@@ -647,7 +649,8 @@ providers:
 def test_a_stored_provider_counts_without_a_restart(app, run, studio):
     browser = app("providers: []\n")
     none = browser.get("/new")
-    assert none.code == 400 and "has no providers yet" in none.text
+    assert none.code == 200 and "has no providers yet" in none.text
+    assert browser.get(none.links["See the providers"]).code == 200
 
     run("providers", "store", config=studio)
     run("prompts", config="providers: []\n")
@@ -704,6 +707,158 @@ providers:
         door.reserve_for("nightly-bench")
         page = browser.get("/new")
         assert "Reserved for nightly-bench until " in page.text and "Idle" not in page.text
+
+
+# Providers
+
+TWO = """
+providers:
+  - name: studio
+    type: omlx
+    address: http://ai-01.example.lan:8000
+    key_env: MODELKNOTS_TEST_STUDIO
+    skip: [Phi-5, Huge-Model]
+    modelharbor_engine: studio/omlx
+    ssd_read_gb_per_s: 7.4
+    berth:
+      address: http://ai-01.example.lan:8080
+      key_env: MODELKNOTS_TEST_BERTH
+  - name: work station
+    type: llama-server
+    address: http://127.0.0.1:9
+"""
+
+
+@pytest.fixture
+def no_requests(monkeypatch):
+    """Fails when the web app asks anyone."""
+    def ask(*_, **__):
+        raise AssertionError("a provider was asked")
+
+    monkeypatch.setattr("modelknots.http.Api.__init__", ask)
+
+
+def rows_of(page) -> list[str]:
+    """What the rows of its lists say."""
+    [found] = re.findall(r'<ul class="rows">(.*?)</ul>', page.html, re.DOTALL)
+    return [
+        " ".join(re.sub(r"<[^>]+>", " ", row).split())
+        for row in re.findall(r"<li>(.*?)</li>", found, re.DOTALL)
+    ]
+
+
+def test_the_providers_are_listed_without_asking_one(app, no_requests, monkeypatch):
+    monkeypatch.setenv("MODELKNOTS_TEST_STUDIO", "the-key-of-studio")
+    browser = app(TWO)
+
+    page = browser.get(browser.get("/").links["Providers"])
+
+    assert rows_of(page) == [
+        "studio http://ai-01.example.lan:8000 omlx Key missing",
+        "work station http://127.0.0.1:9 llama-server No key",
+    ]
+    assert "These are from the config file, config/modelknots.yml." in page.text
+    monkeypatch.setenv("MODELKNOTS_TEST_BERTH", "the-key-of-berth")
+    assert rows_of(browser.get("/providers"))[0].endswith("omlx Keys set")
+    assert browser.get(page.links["work station"]).path == "/providers/show?name=work station"
+
+
+def test_a_provider_shows_what_is_set_and_nothing_else(app, no_requests):
+    browser = app(TWO)
+
+    full = browser.get("/providers/show?name=studio").text
+    for shown in (
+        "Type omlx", "Address http://ai-01.example.lan:8000", "Skips Phi-5 Huge-Model",
+        "SSD reads 7.4 GB per second", "ModelHarbor calls it studio/omlx",
+        "Berth http://ai-01.example.lan:8080", "Set up in config/modelknots.yml",
+    ):
+        assert shown in full
+    bare = browser.get("/providers/show?name=work%20station")
+    assert "It asks for no key" in bare.text
+    for absent in ("Skips", "SSD", "ModelHarbor", "Berth"):
+        assert absent not in bare.text
+
+
+def test_a_provider_that_is_berth_names_both_keys(app, no_requests):
+    page = app("""
+providers:
+  - {name: door, type: berth, address: "http://ai-01.example.lan:8080",
+     key_env: MODELKNOTS_TEST_ONE, admin_key_env: MODELKNOTS_TEST_TWO}
+""").get("/providers/show?name=door")
+
+    assert rows_of(page) == [
+        "Key MODELKNOTS_TEST_ONE Not set", "Admin key MODELKNOTS_TEST_TWO Not set"
+    ]
+
+
+def test_a_key_is_never_shown_only_whether_there_is_one(app, monkeypatch, tmp_path):
+    secret, file = "a-very-secret-key-1234", tmp_path / "key"
+    browser = app(TWO)
+
+    def shown() -> str:
+        pages = [browser.get(path) for path in ("/providers", "/providers/show?name=studio")]
+        for page in pages:
+            assert secret not in page.html and "secret" not in page.html
+            assert str(tmp_path) not in page.html and str(len(secret)) not in page.text
+        return rows_of(pages[1])[0]
+
+    assert shown() == "Key MODELKNOTS_TEST_STUDIO Not set"
+    monkeypatch.setenv("MODELKNOTS_TEST_STUDIO", secret)
+    assert shown() == "Key MODELKNOTS_TEST_STUDIO Set"
+    monkeypatch.setenv("MODELKNOTS_TEST_STUDIO", f"{secret} and more")
+    assert shown() == (
+        "Key MODELKNOTS_TEST_STUDIO Set, but has a space, line break or other character that a key "
+        "cannot have Not usable"
+    )
+    monkeypatch.delenv("MODELKNOTS_TEST_STUDIO")
+    monkeypatch.setenv("MODELKNOTS_TEST_STUDIO_FILE", str(file))
+    assert "names could not be read (FileNotFoundError) Not usable" in shown()
+    file.write_text(f"{secret}\n", encoding="utf-8")
+    assert shown() == (
+        "Key MODELKNOTS_TEST_STUDIO Set through MODELKNOTS_TEST_STUDIO_FILE Set"
+    )
+
+
+def test_the_page_says_when_the_providers_are_stored_and_what_does_not_count(app, run, studio):
+    browser = app()
+    run("providers", "store", config=studio)
+    run("prompts", config=TWO)
+
+    page = browser.get("/providers")
+
+    assert [row.split()[0] for row in rows_of(page)] == ["studio"]
+    assert f"These are stored with the results, in {NAME}." in page.text
+    assert "has other settings for studio, work station, which do not count" in page.text
+    one = browser.get(page.links["studio"])
+    assert f"Set up in {NAME} Stored with the results" in one.text
+
+
+def test_without_a_provider_the_page_says_how_to_add_one(app):
+    page = app("providers: []\n").get("/providers")
+
+    assert page.code == 200
+    assert "config/modelknots.yml has no providers yet. Add one, as" in page.text
+
+
+def test_a_problem_with_a_provider_is_shown(app, run):
+    browser = app(TWO)
+    unknown = browser.get("/providers/show?name=laptop")
+    assert unknown.code == 400 and "It has: studio, work station" in unknown.text
+    run("prompts", config=TWO.replace("llama-server", "other"))
+    assert "The type of provider 'work station' must be one of" in browser.get(
+        "/providers/show?name=work%20station"
+    ).text
+    run("prompts", config=TWO.replace("7.4", "7400"))
+    for path in ("/providers", "/providers/show?name=studio"):
+        wrong = browser.get(path)
+        assert wrong.code == 400 and "ssd_read_gb_per_s must be" in wrong.text
+
+
+def test_new_run_leads_to_the_providers_and_back(app):
+    browser = app()
+    page = browser.get(browser.get("/new").links["How they are set up"])
+    one = browser.get(page.links["studio"])
+    assert QWEN in browser.get(one.links["Look at its models"]).text
 
 
 # Jobs and prompts

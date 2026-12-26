@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ provider.name }}{% endblock %}
+{% block main %}
+{% call ui.head("Provider", provider.name, provider.type ~ " at " ~ provider.address) %}
+<a class="button plain" href="{{ link('/new', provider=provider.name) }}">{{ ui.icon("new") }}Look at its models</a>
+{% endcall %}
+{% if trouble %}<p class="notice bad">{{ trouble[:1]|upper }}{{ trouble[1:] }}.</p>{% endif %}
+<section class="card">
+  {{ ui.strip("settings", "How it is set up") }}
+  <dl class="inside">
+    <dt>Type</dt><dd>{{ provider.type }}</dd>
+    <dt>Address</dt><dd>{{ provider.address }}</dd>
+    {% if provider.skip %}<dt>Skips</dt><dd>{% for name in provider.skip %}<span class="block">{{ name }}</span>{% endfor %}<small>Tested only when you pick them.</small></dd>{% endif %}
+    {% if provider.ssd_bytes_per_s %}<dt>SSD</dt><dd>reads {{ "{:g}".format(provider.ssd_bytes_per_s / 1e9) }} GB per second<small>A faster load came from memory.</small></dd>{% endif %}
+    {% if provider.modelharbor_engine %}<dt>ModelHarbor</dt><dd>calls it {{ provider.modelharbor_engine }}</dd>{% endif %}
+    {% if provider.berth %}<dt>Berth</dt><dd>{{ provider.berth.address }}<small>On the same host. It says what else is loaded there.</small></dd>{% endif %}
+    <dt>Set up in</dt><dd>{{ settings.of_providers or settings.where }}<small>{{ "Stored with the results" if settings.of_providers else "The config file" }}</small></dd>
+  </dl>
+</section>
+<section class="card">
+  {{ ui.strip("key", "Keys") }}
+  {% if keys %}
+  <ul class="rows">
+    {% for what, key in keys.items() %}
+    <li>
+      <span class="strong">{{ what }}</span>
+      <span class="grow">{{ key.variable }}{% if key.state not in ("set", "not set") %}<small>{{ key.state[:1]|upper }}{{ key.state[1:] }}</small>{% endif %}</span>
+      <span class="badge {{ 'good' if key.is_usable else 'bad' }}">{{ "Set" if key.is_usable else "Not set" if key.state == "not set" else "Not usable" }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="inside quiet">These are the names of environment variables where the service runs. The page never shows a key, and whether one is right shows only when the provider is asked.</p>
+  {% else %}<p class="empty">It asks for no key.</p>{% endif %}
+</section>
+{% endblock %}

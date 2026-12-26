@@ -659,7 +659,7 @@ Tested with simulated services, with results in a file and in PostgreSQL, and lo
 
 ### Step 7: providers and integrations in the web app
 
-**Only the storage is built** ([issue 31](https://github.com/cmacnichol/ModelKnots/issues/31), 2026-12-26). Neither page is there yet. Asked for by the user on 2026-12-26: a page where providers are added, edited and removed, and one that lists ModelHarbor as an integration. The tickets are under [issue 30](https://github.com/cmacnichol/ModelKnots/issues/30), with the criteria for completion. [Issue 32](https://github.com/cmacnichol/ModelKnots/issues/32), the list, is next, and [issue 35](https://github.com/cmacnichol/ModelKnots/issues/35) can be done at any time.
+**The storage and the list of providers are built** ([issue 31](https://github.com/cmacnichol/ModelKnots/issues/31) and [issue 32](https://github.com/cmacnichol/ModelKnots/issues/32), 2026-12-26). Nothing can be edited yet, and the page for integrations is missing. Asked for by the user on 2026-12-26: a page where providers are added, edited and removed, and one that lists ModelHarbor as an integration. The tickets are under [issue 30](https://github.com/cmacnichol/ModelKnots/issues/30), with the criteria for completion. [Issue 33](https://github.com/cmacnichol/ModelKnots/issues/33), adding and editing, is next, and [issue 35](https://github.com/cmacnichol/ModelKnots/issues/35) can be done at any time.
 
 Decided by the user on 2026-12-26:
 
@@ -678,7 +678,13 @@ Decided by the user on 2026-12-26:
 - **Nothing can change or remove a stored provider until [issue 33](https://github.com/cmacnichol/ModelKnots/issues/33).** Whoever stores them before that is stuck with them.
 - The layout goes up with the first command of this version. An older ModelKnots at work on the same database, such as a service in a container, then refuses it, so update that at the same time.
 
-Tested with simulated services, with results in a file and in PostgreSQL. Not tried with the real host.
+The page "Providers" (`/providers`, and `/providers/show?name=` for one):
+
+- It asks no engine, so a host that is away does not hold it up. A test makes sure of that.
+- `config.look_at_key` is all that a page may know about a key: the variable, and whether there is a usable one where the service runs. Never pass on the key or its length.
+- Without any provider, `NoProviders` is raised. This page and "New run" catch it and say what to do. Everywhere else it is a problem like any other.
+
+Tested with simulated services, with results in a file and in PostgreSQL, and looked at in a browser with made-up providers, in light and dark and on a narrow screen. Not tried with the real host.
 
 ## What is known about the APIs
 

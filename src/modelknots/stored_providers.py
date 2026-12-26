@@ -12,6 +12,10 @@ from modelknots.problems import Problem
 from modelknots.storage import Row, Storage
 
 
+class NoProviders(Problem):
+    """Neither in the config file nor with the results."""
+
+
 class StoredProviders:
     """As they are stored, with the results. Of a key, only the name of its variable is."""
 
@@ -41,7 +45,9 @@ def that_count(settings: Config, stored: Sequence[ProviderConfig], where: str) -
     the stored ones are. Raises a problem when there is none at all."""
     if not stored:
         if not settings.providers:
-            raise Problem(f"{settings.where} has no providers yet. Add one, as {EXAMPLE} shows")
+            raise NoProviders(
+                f"{settings.where} has no providers yet. Add one, as {EXAMPLE} shows"
+            )
         return settings
     left_out = tuple(
         provider.name for provider in settings.providers if provider not in stored

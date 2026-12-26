@@ -4,7 +4,7 @@
 {{ ui.head("New run", "Test models", "Each model is loaded, answers the prompt once, and then three more times. Every model of the provider is unloaded before each test. You see the whole plan and are asked before anything starts.") }}
 
 <section class="card">
-  {{ ui.strip("settings", "Provider") }}
+  {% call ui.strip("settings", "Provider") %}<a class="button plain small" href="/providers">How they are set up</a>{% endcall %}
   <form class="inside inline">
     <select name="provider" aria-label="Provider" id="provider">
       {% if not chosen %}<option value="" disabled selected>Choose a provider</option>{% endif %}

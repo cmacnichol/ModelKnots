@@ -34,6 +34,7 @@ else."""
 OF_BERTH = ("address", "key_env")
 OF_MODELHARBOR = ("address", "key_env")
 OF_POSTGRESQL = ("address", "database", "user", "password_env")
+NOT_A_KEY = "has a space, line break or other character that a key cannot have"
 POSTGRESQL_PORT = 5432
 FASTEST_SSD = 100
 """In GB per second. A higher number was meant in MB, and would leave every load unmarked."""
@@ -158,13 +159,40 @@ def secret(variable: str) -> str:
     return value
 
 
+@dataclass(frozen=True)
+class KeySeen:
+    """What one may know about a key without seeing it."""
+
+    variable: str
+    is_usable: bool
+    """As far as anyone can tell without asking whoever it is for."""
+    state: str
+
+
+def look_at_key(variable: str) -> KeySeen:
+    """Whether there is one, where ModelKnots runs. Neither the key nor its length is in it."""
+    try:
+        key = secret(variable).strip()
+    except Problem as problem:
+        return KeySeen(variable, False, str(problem))
+    if not key:
+        return KeySeen(variable, False, "not set")
+    if not _can_be_sent(key):
+        return KeySeen(variable, False, f"set, but {NOT_A_KEY}")
+    through = "" if os.environ.get(variable) else f" through {variable}_FILE"
+    return KeySeen(variable, True, f"set{through}")
+
+
+def _can_be_sent(key: str) -> bool:
+    return bool(re.fullmatch(r"[!-~]+", key))
+
+
 def _key(variable: str, whose: str, what: str = "key") -> str:
     key = secret(variable).strip()
     if not key:
         raise Problem(f"{variable}, the variable with the {what} of {whose}, is not set")
-    if not re.fullmatch(r"[!-~]+", key):
-        raise Problem(f"the key in {variable} has a space, line break or other character that a "
-                      "key cannot have")
+    if not _can_be_sent(key):
+        raise Problem(f"the key in {variable} {NOT_A_KEY}")
     return key
 
 

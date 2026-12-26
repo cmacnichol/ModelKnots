@@ -7,9 +7,11 @@
 {% elif name == "new" %}<path d="M6 3.5 16 10 6 16.5Z"/>
 {% elif name == "jobs" %}<circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/>
 {% elif name == "prompts" %}<path d="M4 3h8l4 4v10H4ZM12 3v4h4M7 11h6M7 14h4"/>
+{% elif name == "providers" %}<path d="M3.5 4h13v5h-13ZM3.5 11h13v5h-13ZM6.5 6.5h.01M6.5 13.5h.01"/>
 {% elif name == "text" %}<path d="m4 6 4 4-4 4M10 15h6"/>
 {% elif name == "chart" %}<path d="M3 3v14h14M6 13l3-4 3 2 4-6"/>
 {% elif name == "settings" %}<path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/>
+{% elif name == "key" %}<circle cx="6.5" cy="13.5" r="3"/><path d="m8.7 11.3 7.3-7.3M13 7l2.5 2.5"/>
 {% elif name == "note" %}<path d="m4 16 1-4 8-8 3 3-8 8Z"/>
 {% elif name == "compare" %}<path d="M4 7h12l-3-3M16 13H4l3 3"/>
 {% elif name == "theme" %}<circle cx="10" cy="10" r="6.5"/><path class="solid" d="M10 3.5a6.5 6.5 0 0 1 0 13Z"/>
@@ -79,6 +81,10 @@
   </tbody>
 </table>
 </div>
+{% endmacro %}
+
+{% macro where_from(settings) %}
+{% if settings.of_providers %}These are stored with the results, in {{ settings.of_providers }}.{% else %}These are from the config file, {{ settings.where }}.{% endif %}
 {% endmacro %}
 
 {% macro service_badge(service) %}
