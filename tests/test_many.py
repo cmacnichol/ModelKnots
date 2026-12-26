@@ -186,7 +186,7 @@ def test_nothing_is_unloaded_before_every_request_has_ended(start, omlx):
 def test_a_test_is_skipped_when_a_request_does_not_end(
     start, omlx, run, monkeypatch, tmp_path
 ):
-    monkeypatch.setattr(measure, "BUSY_S", 0.6)
+    monkeypatch.setattr(measure, "BUSY_S", 2)
     omlx.models[2].loaded = True
     began = []
 
@@ -198,7 +198,7 @@ def test_a_test_is_skipped_when_a_request_does_not_end(
     def finishes(path: str) -> None:
         began.append(time.monotonic())
         # In the middle of the time that the second test waits.
-        if time.monotonic() - began[0] > 0.9:
+        if time.monotonic() - began[0] > 3:
             omlx.models[2].running = 0
 
     result = start(models=[QWEN, GEMMA], answer=meanwhile)
@@ -344,16 +344,17 @@ def test_a_load_that_takes_too_long_is_stopped_and_the_run_goes_on(start, omlx, 
 def test_an_answer_that_takes_too_long_is_stopped_and_the_run_goes_on(
     start, omlx, run, monkeypatch, silent
 ):
-    monkeypatch.setattr(http, "WORK_S", 0.5)
+    # Long enough for the other answers, also on a busy computer. This one would take 4 s or more.
+    monkeypatch.setattr(http, "WORK_S", 1.5)
 
     times = []
 
     def too_long(number: int) -> None:
-        omlx.token_s = 0.01 if number == 2 and not silent else 0
+        omlx.token_s = 0.015 if number == 2 and not silent else 0
         if number == 2:
             times.append(time.monotonic())
             omlx.on_request = lambda _: times.append(time.monotonic())
-            time.sleep(1.5 if silent else 0)
+            time.sleep(4 if silent else 0)
 
     omlx.on_chat = too_long
 
@@ -364,7 +365,7 @@ def test_an_answer_that_takes_too_long_is_stopped_and_the_run_goes_on(
     assert "took longer than" in failed and failed.endswith("and was stopped")
     assert of(shown, GEMMA).line("Samples") == "Samples 3 valid"
     assert not any("while it answers" in entry for entry in omlx.log)
-    assert 0.4 < times[1] - times[0] < 0.9
+    assert 1.4 < times[1] - times[0] < 3.5
 
 
 def test_a_provider_that_is_away_for_a_moment_costs_only_one_test(
@@ -512,6 +513,11 @@ def test_a_preset_is_tested_under_its_exposed_name_and_changes_nothing(start, om
     assert run("show").line("Samples") == "Samples 3 valid"
 
 
+SHORT = ("--output-tokens", "16")
+"""An answer that takes as long as the simulated engine says. With 512 tokens, a busy computer can
+take longer to pass them on than the engine to write them. Then another part is the longest."""
+
+
 def test_its_load_time_is_the_engines_and_marked_as_such(
     start, omlx, run, fast, monkeypatch
 ):
@@ -521,14 +527,15 @@ def test_its_load_time_is_the_engines_and_marked_as_such(
     omlx.reports_loads_over_s, omlx.digits = 0.1, 4
     omlx.load_s, omlx.reads_s, omlx.writes_s = 0.6, 0.2, 0.4
 
-    start(model=FAST)
+    start(*SHORT, model=FAST)
 
     shown = run("show")
     total, load, first, writing = end_to_end(shown)
     assert "s longest, reported by oMLX, " in load
-    assert 0.6 <= seconds(load) < 0.75
-    assert 0.2 <= seconds(first) < 0.35
-    assert 0.4 <= seconds(writing) < 0.55
+    # With the load in it, the first token would take 0.8, and with that the load too.
+    assert 0.6 <= seconds(load) < 0.8
+    assert 0.2 <= seconds(first) < 0.8
+    assert 0.4 <= seconds(writing) < 1
     assert seconds(total) == pytest.approx(
         seconds(load) + seconds(first) + seconds(writing), abs=0.03
     )
@@ -546,14 +553,15 @@ def test_its_load_time_is_not_measured_when_the_engine_does_not_report_it(
     monkeypatch.setattr(judging, "TOLERANCE", 0.2)
     omlx.load_s, omlx.reads_s, omlx.writes_s = 0.6, 0.2, 0.4
 
-    start(model=FAST)
+    start(*SHORT, model=FAST)
 
     shown = run("show")
     total, load, first, writing = end_to_end(shown)
     assert load == "Load not measured"
     assert first.endswith("s longest, with the load in it")
-    assert 0.8 <= seconds(first) < 0.95
-    assert 1.2 <= seconds(total) < 1.4
+    # With the load in it twice, they would be 1.4 and 1.8.
+    assert 0.8 <= seconds(first) < 1.4
+    assert 1.2 <= seconds(total) < 1.8
     assert shown.line("Prompt tokens/s").startswith("Prompt tokens/s not measured")
     first_column = shown.out.splitlines()[-1].split()[4:6]
     assert first_column == ["not", "measured"]

@@ -34,6 +34,18 @@ services:
     networks: [inside]
     ports:
       - 8642:8642
+    # Swarm replaces the container when this fails, which ends a run in it. So it answers as long as
+    # the service looks at the clock, also while a run is going on or the database is away.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as ask; ask.urlopen('http://127.0.0.1:8642/health', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     deploy:
       replicas: 1
       update_config:
@@ -58,6 +70,9 @@ services:
       - 5432:5432
     healthcheck:
       test: pg_isready --host=127.0.0.1 --username=modelknots
+      interval: 30s
+      timeout: 10s
+      retries: 3
       start_period: 60s
     deploy:
       placement:
@@ -99,6 +114,9 @@ services:
       - 13000:3000
     healthcheck:
       test: wget -q --spider http://127.0.0.1:3000/api/health
+      interval: 30s
+      timeout: 10s
+      retries: 3
       start_period: 60s
 
 configs:

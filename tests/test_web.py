@@ -164,6 +164,23 @@ def test_the_login_is_kept_from_scripts_and_other_sites(app, with_password):
     assert "Secure" in behind_https.headers["set-cookie"]
 
 
+def test_everyone_may_ask_whether_it_works_and_hears_nothing_else(app, with_password, monkeypatch):
+    browser = app()
+    def ask():
+        return browser.client.get("/health", follow_redirects=False)
+
+    assert (ask().status_code, ask().text) == (200, "at work")
+    assert browser.client.post("/health", headers={"Origin": browser.address}, data={}
+                               ).status_code == 405
+    assert browser.client.get("/health/x", follow_redirects=False).status_code == 303
+
+    monkeypatch.setattr(service, "STUCK_S", 0)
+    assert (ask().status_code, ask().text) == (503, "stuck")
+    # One that ends does not look at the clock any more, and may take minutes to clean up.
+    browser.service._is_stopping.set()
+    assert ask().status_code == 200
+
+
 def test_a_login_ends_after_a_while(app, with_password, monkeypatch):
     browser = app()
     monkeypatch.setattr(access, "LASTS_S", 0)

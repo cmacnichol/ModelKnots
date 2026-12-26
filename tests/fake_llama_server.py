@@ -3,7 +3,6 @@ do. Tests change what it holds and how it behaves."""
 
 import json
 import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -11,7 +10,9 @@ from http.server import BaseHTTPRequestHandler
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from serving import serving
+from serving import pause, serving
+
+from modelknots import clock
 
 PROGRAM = "/home/someone/llama.cpp/llama-server"
 FOLDER = "/home/someone/models"
@@ -158,9 +159,9 @@ class FakeLlamaServer:
         assert model
 
         def go() -> None:
-            time.sleep(after_s)
+            pause(after_s)
             model.running += 1
-            time.sleep(answer_s)
+            pause(answer_s)
             model.running -= 1
 
         threading.Thread(target=go, daemon=True).start()
@@ -257,7 +258,7 @@ class FakeLlamaServer:
 
     def _slots(self, model: Model) -> tuple[int, Any]:
         if model.ending:
-            time.sleep(self.exit_s)
+            pause(self.exit_s)
             return _error(500, "proxy error: Could not establish connection")
         if not model.shows_slots:
             return _error(501, "This server does not support slots endpoint. Start it with "
@@ -270,7 +271,7 @@ class FakeLlamaServer:
     def _wake(self, model: Model) -> None:
         if model.status == "sleeping":
             self.log.append(f"wake {model.id}")
-            time.sleep(self.load_s)
+            pause(self.load_s)
             model.status = "loaded"
 
     def _load(self, model: Model) -> tuple[int, Any]:
@@ -282,7 +283,7 @@ class FakeLlamaServer:
             self.on_load()
 
         def go() -> None:
-            time.sleep(self.load_s)
+            pause(self.load_s)
             if model.status != "loading":
                 return
             model.exit_code = self.fails_to_load.get(model.id)
@@ -300,7 +301,7 @@ class FakeLlamaServer:
         model.ending = True
 
         def go() -> None:
-            time.sleep(self.exit_s)
+            pause(self.exit_s)
             model.status, model.ending = "unloaded", False
 
         threading.Thread(target=go, daemon=True).start()
@@ -352,16 +353,16 @@ class FakeLlamaServer:
         request.send_header("Content-Type", "text/event-stream")
         request.send_header("Connection", "close")
         request.end_headers()
-        began = time.perf_counter()
+        began = clock.now()
         send([part(role="assistant", content=None)])
-        time.sleep(self.read_s)
-        first = time.perf_counter()
+        pause(self.read_s)
+        first = clock.now()
         send([part(content="It was")])
         if self.on_chat:
             self.on_chat(number)
-        time.sleep(self.generate_s)
+        pause(self.generate_s)
         send([part(content=" a dark night.")])
-        ended = time.perf_counter()
+        ended = clock.now()
         send([part("length" if count == asked else "stop")])
         read = self.prompt_tokens - cached
         usage = {"completion_tokens": count, "prompt_tokens": self.prompt_tokens,

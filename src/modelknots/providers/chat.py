@@ -1,11 +1,11 @@
 """A timed answer over the OpenAI chat API, which every engine so far speaks."""
 
 import json
-import time
 from collections.abc import Callable, Mapping
 from typing import Any
 from uuid import uuid4
 
+from modelknots import clock
 from modelknots.http import Api, message
 from modelknots.problems import Problem
 from modelknots.providers.base import Answer
@@ -49,10 +49,10 @@ def ask(
     done = False
     parts: dict[str, list[str]] = {"reasoning_content": [], "content": []}
 
-    started = time.perf_counter()
+    started = clock.now()
     with api.stream(path, body, headers, check) as lines, api.understanding(path):
         for line in lines:
-            now = time.perf_counter()
+            now = clock.now()
             if not line.startswith("data:"):
                 continue  # a comment that only keeps the connection open
             data = line.removeprefix("data:").strip()

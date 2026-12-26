@@ -14,6 +14,7 @@ providers:
 #   address: http://host.docker.internal:8765
 #   key_env: MODELKNOTS_MODELHARBOR_TOKEN
 
+# Leave this out to keep the results in a file, which only compose.example.yml has a place for.
 postgresql:
   address: db:5432
   database: modelknots

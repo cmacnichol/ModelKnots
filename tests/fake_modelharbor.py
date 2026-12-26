@@ -3,7 +3,6 @@ and, for moves and jobs, of 75c9978 does. Tests change what it knows and how it 
 
 import json
 import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -15,8 +14,10 @@ from fake_omlx import FakeOmlx
 from fake_omlx import Model as OmlxModel
 from serving import serving
 
+from modelknots import clock
+
 SSD, NAS = "ssd", "nas"
-_BEGAN = time.perf_counter()
+_BEGAN = clock.now()
 
 
 @dataclass
@@ -532,7 +533,7 @@ class FakeModelHarbor:
         return newer
 
     def now(self) -> datetime:
-        since = timedelta(seconds=time.perf_counter() - _BEGAN)
+        since = timedelta(seconds=clock.now() - _BEGAN)
         return datetime(2026, 12, 25, tzinfo=UTC) + since + self.clock_is_off
 
     def _wanted(self) -> list[Action]:

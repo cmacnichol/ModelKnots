@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable, Collection, Iterable
 from datetime import datetime
 
+from modelknots import clock
 from modelknots.choosing import Choice
 from modelknots.http import Refused
 from modelknots.modelharbor import (
@@ -210,7 +211,7 @@ class CopyForTest:
         self._say(
             f"Waiting for ModelHarbor to copy {self.alias} from {loan.model.source} to {loan.tier}"
         )
-        self._asked_at = time.monotonic()
+        self._asked_at = clock.now()
         ask = self._harbor.assign if loan.is_assigned else self._harbor.move_once
         try:
             self._request = ask(self.artifact, loan.tier, self._note)
@@ -239,7 +240,7 @@ class CopyForTest:
         if self._has_figures:
             return
         self._has_figures = True
-        elapsed_s = time.monotonic() - self._asked_at
+        elapsed_s = clock.now() - self._asked_at
         self._results.set_copied(self._copy, self._copied().within(elapsed_s))
 
     def _copied(self) -> Copied:

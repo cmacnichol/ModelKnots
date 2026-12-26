@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, models that are not on the SSD can be copied there for their tests, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time, on the command line or in its [web app](#the-web-app). The results are in a file or in [PostgreSQL](#results-in-postgresql), where a [dashboard for Grafana](#the-dashboard-for-grafana) can draw them. It works through oMLX, through the `llama-server` of llama.cpp and [through Berth](#berth). It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor that also copied models for their tests, and with one model file under several names on a real `llama-server` (b10099). PostgreSQL 18, Grafana 11.5.2 and ModelKnots itself were tried in containers on one computer, with Docker Compose and as a stack in a Swarm of one node. There, only the engine was a simulated one. The web app was tried in a container with Docker Compose too, but not in a Swarm. Berth as a provider was tried with a real Berth on one computer, but with simulated engines behind it. Everything else, such as the presets of oMLX, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, models that are not on the SSD can be copied there for their tests, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time, on the command line or in its [web app](#the-web-app). The results are in a file or in [PostgreSQL](#results-in-postgresql), where a [dashboard for Grafana](#the-dashboard-for-grafana) can draw them. It works through oMLX, through the `llama-server` of llama.cpp and [through Berth](#berth). It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor that also copied models for their tests, and with one model file under several names on a real `llama-server` (b10099). PostgreSQL 18, Grafana 11.5.2 and ModelKnots itself were tried in containers on one computer, with Docker Compose and as a stack in a Swarm of one node. There, only the engine was a simulated one. The web app was tried in both ways too. Berth as a provider was tried with a real Berth on one computer, but with simulated engines behind it. Everything else, such as the presets of oMLX, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -268,26 +268,29 @@ ModelKnots also runs in a container. There is no published image yet, so build i
 docker build -t modelknots .
 ```
 
-There is an example for each of two ways to run it together with PostgreSQL and Grafana:
+There is an example for each of three ways to run it:
 
 | Where | With | Example |
 |---|---|---|
-| One computer | Docker Compose | [docker/temporary-servers.yml](docker/temporary-servers.yml) |
+| One computer, to try it out | Docker Compose, with PostgreSQL and Grafana | [docker/temporary-servers.yml](docker/temporary-servers.yml) |
+| One computer, to stay | Docker Compose, with PostgreSQL if you want it | [docker/compose.example.yml](docker/compose.example.yml) |
 | A Swarm, also one of a single computer | `docker stack deploy` | [docker/stack.example.yml](docker/stack.example.yml) |
 
-The stack always runs [the service](#the-service), which starts [jobs](#jobs) at their set times and serves [the web app](#the-web-app). With Compose, that one runs only when you ask for it. Every run that you start yourself asks first, as always.
+The last two always run [the service](#the-service), which starts [jobs](#jobs) at their set times and serves [the web app](#the-web-app). With the first, that one runs only when you ask for it. Every run that you start yourself asks first, as always.
 
-In a container, `127.0.0.1` is the container itself. So its config needs addresses that can be reached from there. [docker/modelknots.example.yml](docker/modelknots.example.yml) is an example for both ways. Copy it to `docker/modelknots.yml`, which Git ignores, and edit the copy:
+In a container, `127.0.0.1` is the container itself. So its config needs addresses that can be reached from there. [docker/modelknots.example.yml](docker/modelknots.example.yml) is an example for all three. Copy it to `docker/modelknots.yml`, which Git ignores, and edit the copy:
 
 ```powershell
 Copy-Item docker/modelknots.example.yml docker/modelknots.yml
 ```
 
-**With Docker Desktop, first check that time runs right in a container.** It uses the clock of a virtual machine there. On one Windows PC that ran 3.9% too fast, so everything measured would have been that much too long. A result whose generation or whole answer differs from the engine's own time by more than 2% has a [warning](#which-samples-count). Load times have none. A run started on Windows itself is not affected.
+**Measured times are right even where a container's usual clock is not.** Docker Desktop runs containers in a virtual machine, and on one Windows PC the clock there ran 4 to 8% too fast, because the machine keeps correcting its time of day that way. A time server cannot prevent that. So on Linux, ModelKnots measures with the clock that nobody can adjust (`CLOCK_MONOTONIC_RAW`). It was within 0.02% of two time servers in the same container. The times of day of a run and of jobs still go by the usual clock.
 
-**Stop a container with `docker stop` and not with `docker kill`.** A run in it then ends as after Ctrl+C: everything is unloaded, and a copied model gets its old tier back. That can take minutes. Both examples give it 20, where Docker usually kills a container after 10 seconds.
+**Docker asks the service every 30 seconds whether it still works,** at `/health` of the web app. That needs no login and says only `at work` or `stuck`. It counts as stuck when it has not looked at the clock for 10 minutes. A run that is going on, or a database or an engine that is away, does not make it stuck. A Swarm replaces a stuck service, Compose only shows it as `unhealthy`.
 
-#### With Docker Compose
+**Stop a container with `docker stop` and not with `docker kill`.** A run in it then ends as after Ctrl+C: everything is unloaded, and a copied model gets its old tier back. That can take minutes. All examples give it 20, where Docker usually kills a container after 10 seconds.
+
+#### With Docker Compose, to try it out
 
 This is the file with the [temporary servers](#temporary-servers). Their passwords are public, and they answer only on this computer. ModelKnots runs one command and is gone again:
 
@@ -321,6 +324,57 @@ docker run --rm -it --stop-timeout 1200 -e MODELKNOTS_STUDIO_KEY -v ./config:/va
 ```
 
 On Linux, add `--user "$(id -u):$(id -g)"` when the folder `data` belongs to you.
+
+#### With Docker Compose, to stay
+
+This runs the service on one computer, with passwords of your own. PostgreSQL is optional.
+
+1. **The files:** copy both examples, and edit the copies, which Git ignores. To keep the results in a file, take the section `postgresql` out of `modelknots.yml`. To use a server of your own, name it there.
+
+   ```powershell
+   Copy-Item docker/compose.example.yml docker/compose.yml
+   ```
+
+   ```powershell
+   Copy-Item docker/modelknots.example.yml docker/modelknots.yml
+   ```
+
+2. **The passwords and keys** go into a file `docker/.env`, which Git ignores too. Choose the two passwords yourself, that of the web app with at least 8 characters. The other one is only for PostgreSQL:
+
+   ```text
+   TZ=Europe/Berlin
+   MODELKNOTS_WEB_PASSWORD=choose one
+   MODELKNOTS_DB_PASSWORD=choose another
+   MODELKNOTS_STUDIO_KEY=the key
+   ```
+
+3. **Start it.** **From then on, a [job](#jobs) with a set time starts by itself and unloads every model of its provider.** With the PostgreSQL server of the example:
+
+   ```powershell
+   docker compose -f docker/compose.yml --profile postgresql up -d --wait
+   ```
+
+   With the results in a file or on a server of your own:
+
+   ```powershell
+   docker compose -f docker/compose.yml up -d --wait
+   ```
+
+The web app is then at <http://127.0.0.1:8642>. Every other command runs in the same container:
+
+```powershell
+docker compose -f docker/compose.yml exec modelknots modelknots run studio
+```
+
+The password of the database is set when it starts for the first time. To change it later takes `ALTER ROLE` in the database too. **`down` keeps the results, `down -v` deletes them.** This writes a backup of the database into the folder `data`, also while a run is going on:
+
+```powershell
+docker compose -f docker/compose.yml exec db pg_dump -U modelknots -n modelknots --no-owner --no-acl -Fc -f /tmp/modelknots.dump modelknots
+```
+
+```powershell
+docker compose -f docker/compose.yml cp db:/tmp/modelknots.dump data/modelknots.dump
+```
 
 #### As a stack in a Swarm
 

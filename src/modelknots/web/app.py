@@ -15,7 +15,13 @@ from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData, UploadFile
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp
@@ -42,7 +48,7 @@ from modelknots.results import FAILED, TESTED, Place, Results, StoredRun
 from modelknots.service import Service
 from modelknots.storage import NoResults, StorageFailed
 from modelknots.web import chart
-from modelknots.web.access import COOKIE, LARGEST, LASTS_S, Access, page_after_login
+from modelknots.web.access import COOKIE, HEALTH, LARGEST, LASTS_S, Access, page_after_login
 
 HERE = Path(__file__).parent
 LATEST = 6
@@ -155,10 +161,18 @@ class _Pages:
             post("/prompts/remove", self.remove_prompt),
             get("/api/latest", self.latest),
             get("/api/tests", self.asked),
+            Route(HEALTH, self.health, methods=["GET"]),
             Route("/login", self.log_in, methods=["GET", "POST"]),
             Route("/logout", self.log_out, methods=["POST"]),
             Mount("/static", StaticFiles(directory=HERE / "static")),
         ]
+
+    async def health(self, _: Request) -> Response:
+        """For the health check of a container. Whether the results or an engine can be reached is
+        not in it: a new container would change nothing about that, and end the run of this one."""
+        if self._service.is_well:
+            return PlainTextResponse("at work")
+        return PlainTextResponse("stuck", 503)
 
     # How a page is made
 

@@ -7,7 +7,8 @@
 #
 # Everyone can read the passwords here. So all of it answers on this computer only, and none of the
 # passwords may be used anywhere else. The README says how to use them and how the results get to
-# another server. For a Swarm there is stack.example.yml.
+# another server. For ModelKnots on one computer to stay there is compose.example.yml, and for a Swarm
+# stack.example.yml.
 
 name: modelknots-temporary
 
@@ -103,6 +104,14 @@ services:
     hostname: service  # what the results call the computer
     ports:
       - 127.0.0.1:18642:8642
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as ask; ask.urlopen('http://127.0.0.1:8642/health', timeout=5)"
+      start_period: 60s
+      start_interval: 1s
     environment:
       <<: *environment
       MODELKNOTS_WEB_PASSWORD: temporary-web

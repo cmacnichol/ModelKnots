@@ -13,14 +13,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Windows takes four to five times as long, so four computers share its tests.
   test:
-    name: test (${{ matrix.os }})
+    name: test (${{ matrix.os }}, ${{ matrix.part }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, part: 1/1 }
+          - { os: windows-latest, part: 1/4 }
+          - { os: windows-latest, part: 2/4 }
+          - { os: windows-latest, part: 3/4 }
+          - { os: windows-latest, part: 4/4 }
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -35,6 +41,8 @@ jobs:
         run: uv run --with mypy --with types-PyYAML mypy --strict src
       - name: Test
         run: uv run pytest -q
+        env:
+          MODELKNOTS_TEST_PART: ${{ matrix.part }}
 
   # The same tests with the results in PostgreSQL. The server lives only for this job, and its
   # password is used nowhere else.
@@ -85,5 +93,6 @@ jobs:
           docker logs service 2>&1 | grep -q "is at work"
           curl -fsSL http://127.0.0.1:8642/ | grep -q "Log in"
           curl -fsS http://127.0.0.1:8642/static/style.css > /dev/null
+          docker exec service python -c "import urllib.request as ask; ask.urlopen('http://127.0.0.1:8642/health', timeout=5)"
           docker stop --time 30 service
           test "$(docker inspect -f '{{.State.ExitCode}}' service)" = 0

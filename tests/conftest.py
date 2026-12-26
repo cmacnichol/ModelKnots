@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing
@@ -117,6 +118,15 @@ class Result:
             else:
                 found.append(words)
         return found
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """`MODELKNOTS_TEST_PART=2/4` runs the second of four parts, so that several processes or
+    computers can share the tests. It takes every fourth, because the slow ones are next to each
+    other."""
+    part, _, parts = os.environ.get("MODELKNOTS_TEST_PART", "1/1").partition("/")
+    assert 1 <= int(part) <= int(parts)
+    items[:] = items[int(part) - 1 :: int(parts)]
 
 
 @pytest.fixture(scope="session")

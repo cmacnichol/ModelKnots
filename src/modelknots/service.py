@@ -24,6 +24,9 @@ Also when to look for results that were away."""
 ANSWER_S = 600
 """When to take no for the answer to a question that was asked in the web app. No job can start
 while it is open."""
+STUCK_S = 600
+"""After how long without a look at the clock the service counts as stuck. That is far longer than a
+look with a database that does not answer, because whoever replaces a stuck service ends its run."""
 
 
 class Service:
@@ -44,6 +47,7 @@ class Service:
         """When to try each start again."""
         self._trouble: str | None = None
         self._is_stopping = threading.Event()
+        self._looked_at = time.monotonic()
 
     # What the web app needs
 
@@ -55,6 +59,12 @@ class Service:
     @property
     def is_busy(self) -> bool:
         return self._command is not None and not self._command.is_over
+
+    @property
+    def is_well(self) -> bool:
+        """Whether it still looks at the clock. One that waits for its results or for another
+        service does, and one that ends has nothing to look at any more."""
+        return self._is_stopping.is_set() or time.monotonic() - self._looked_at < STUCK_S
 
     def begin(self, command: Sequence[str], names: Sequence[str]) -> Command:
         """What the user starts here. It asks as in a window. The `names` are what the command is
@@ -78,6 +88,7 @@ class Service:
         """Until it is interrupted. Then it has the run that is going on clean up."""
         try:
             while True:
+                self._looked_at = time.monotonic()
                 try:
                     self._work_while_the_results_are_there()
                 except StorageFailed as trouble:
@@ -90,6 +101,7 @@ class Service:
         with closing(Results(self._place, create=True)) as results:
             jobs = results.jobs
             while not jobs.take_charge(this_computer()):
+                self._looked_at = time.monotonic()
                 seen = jobs.service()
                 self._report(
                     f"another service has the jobs{f', on {seen.computer}' if seen else ''}. "
@@ -107,6 +119,7 @@ class Service:
                 time.sleep(LOOK_S)
 
     def _look(self, results: Results) -> None:
+        self._looked_at = time.monotonic()
         self._take_no_for_an_answer()
         now = datetime.now(UTC)
         jobs = results.jobs

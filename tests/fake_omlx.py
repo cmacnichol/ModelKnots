@@ -12,7 +12,9 @@ from os.path import commonprefix
 from typing import Any
 from urllib.parse import unquote
 
-from serving import serving
+from serving import pause, serving
+
+from modelknots import clock
 
 MARKITDOWN = {
     "id": "markitdown",
@@ -426,7 +428,7 @@ class FakeOmlx:
         model.loading = True
         if self.on_load:
             self.on_load()
-        time.sleep(self.load_s)
+        pause(self.load_s)
         model.loading = False
         if model.id in self.load_fails:
             return self.load_fails[model.id]
@@ -443,11 +445,11 @@ class FakeOmlx:
             with self.lock:
                 model.loading = True
                 began.set()
-                time.sleep(load_s)
+                pause(load_s)
                 model.loading, model.loaded, model.variant = False, True, ""
                 self.loads += 1
                 model.running += 1
-            time.sleep(answer_s)
+            pause(answer_s)
             model.running -= 1
 
         threading.Thread(target=go, daemon=True).start()
@@ -458,9 +460,9 @@ class FakeOmlx:
         model = next(model for model in self.models if model.id == name)
 
         def go() -> None:
-            time.sleep(after_s)
+            pause(after_s)
             model.running += 1
-            time.sleep(answer_s)
+            pause(answer_s)
             model.running -= 1
 
         threading.Thread(target=go, daemon=True).start()
@@ -479,7 +481,7 @@ class FakeOmlx:
         """What a request does first: it loads the model, or loads it again with other settings."""
         if model.loaded and model.variant == variant:
             return 200, "", 0
-        began = time.perf_counter()
+        began = clock.now()
         with self.lock:
             if model.loaded and model.running:
                 return 409, f"Model {model.id} is busy: cannot reload runtime settings variant", 0
@@ -488,7 +490,7 @@ class FakeOmlx:
             self.log.append(f"load {model.id} within a request with {in_use}")
             model.loaded = False
             status, message = self._bring_in(model, variant)
-        return status, message, time.perf_counter() - began
+        return status, message, clock.now() - began
 
     def _unload(self, model: Model) -> tuple[int, str]:
         if model.loading or not model.loaded:
@@ -509,9 +511,9 @@ class FakeOmlx:
             return 200, "ok"
 
         def go() -> None:
-            time.sleep(self.unload_s / 2)
+            pause(self.unload_s / 2)
             self.lingering, model.loaded = model.size, False
-            time.sleep(self.unload_s / 2)
+            pause(self.unload_s / 2)
             self.lingering = 0
 
         threading.Thread(target=go, daemon=True).start()
@@ -568,13 +570,13 @@ class FakeOmlx:
         )
         model.running += 1
         counted = True
-        began = time.perf_counter()
+        began = clock.now()
         try:
             request.wfile.write(b": keep-alive\n\n")
             delta(role="assistant", content="")  # a keepalive, not a token
             delta(role="assistant")
-            time.sleep(self.reads_s)
-            first = time.perf_counter() - began
+            pause(self.reads_s)
+            first = clock.now() - began
             count = self.stops_at.get(number, sent["max_tokens"])
             for token in range(count):
                 reasons = token < self.reasoning_tokens
@@ -583,8 +585,8 @@ class FakeOmlx:
                 if token == 0:
                     if self.on_chat:
                         self.on_chat(number)
-                    time.sleep(self.writes_s)
-                time.sleep(self.token_s)
+                    pause(self.writes_s)
+                pause(self.token_s)
                 if fails and token == 1:
                     if fails == "during":
                         message = f"Metal ran out of memory\nfor Bearer {self.key}"
@@ -592,7 +594,7 @@ class FakeOmlx:
                         request.wfile.write(b"data: [DONE]\n\n")
                     return
             delta(finish="length")
-            total = time.perf_counter() - began
+            total = clock.now() - began
             usage = {
                 "prompt_tokens": self.prompt_tokens,
                 "completion_tokens": count,
@@ -612,7 +614,7 @@ class FakeOmlx:
                 send(choices=[], usage=kept)
             request.wfile.write(b"data: [DONE]\n\n")
             if self.lingers_s:
-                time.sleep(self.lingers_s)
+                pause(self.lingers_s)
                 model.preparing = False
         except ConnectionError:
             pass  # the client has left

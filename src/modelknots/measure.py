@@ -7,6 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
+from modelknots import clock
 from modelknots.berth import HostCheck, Moment
 from modelknots.choosing import Choice, check
 from modelknots.configuration import Configuration
@@ -355,9 +356,9 @@ class _TestInProgress:
     def _first_answer(self, attempt: int) -> Sample:
         model, is_fixed = self.choice.model, self.plan.is_fixed
         self.say("First answer" if is_fixed else f"Loading {model}, then the first answer")
-        asked = time.perf_counter()
+        asked = clock.now()
         is_loaded = self._load()
-        load_s = None if is_fixed else time.perf_counter() - asked
+        load_s = None if is_fixed else clock.now() - asked
         if not is_loaded:
             answer = replace(self._answer(), holds_load=True)
             reported_s = answer.engine_figures.get("load_s")

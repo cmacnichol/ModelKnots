@@ -1,0 +1,93 @@
+# An example for Docker Compose on one computer: ModelKnots as the service that starts jobs and serves
+# the web app and, if you want it, a PostgreSQL server for the results. Copy it to docker/compose.yml,
+# which Git ignores, and change there what is yours. The README says what to prepare.
+#
+#   docker compose -f docker/compose.yml --profile postgresql up -d --wait
+#
+# Without `--profile postgresql` there is no database. Then the results are in a file, or on a server of
+# yours, as docker/modelknots.yml says. For a Swarm there is stack.example.yml.
+
+name: modelknots
+
+services:
+  # From the moment it runs, a job that is due unloads every model of its provider.
+  modelknots:
+    image: modelknots
+    build: ..
+    command: [serve, --web, "0.0.0.0:8642"]
+    restart: unless-stopped
+    hostname: modelknots  # what the results call the computer
+    # A stopped run waits for answers to end, and gives a copied model its tier back.
+    stop_grace_period: 20m
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false  # so that it also starts without that profile
+    environment:
+      TZ: ${TZ:-Etc/UTC}  # such as Europe/Berlin. The times of jobs go by it
+      # Without a value, each comes from the shell or from the file docker/.env, which Git ignores. Add
+      # the keys that your config names.
+      MODELKNOTS_WEB_PASSWORD:
+      MODELKNOTS_DB_PASSWORD:
+      MODELKNOTS_STUDIO_KEY:
+    volumes:
+      # A copy of modelknots.example.yml. Git ignores it.
+      - type: bind
+        source: ./modelknots.yml
+        target: /var/lib/modelknots/config/modelknots.yml
+        read_only: true
+        bind:
+          create_host_path: false  # Docker Desktop makes a folder all the same when it is missing
+      # The results, when they are in a file.
+      - data:/var/lib/modelknots/data
+    ports:
+      # Only this computer reaches it. Whoever has the password can start runs, so think twice before
+      # you leave out the address.
+      - 127.0.0.1:8642:8642
+    extra_hosts:
+      - host.docker.internal:host-gateway  # what this computer is called in a container
+    healthcheck:
+      # It answers as long as the service looks at the clock, also while a run is going on or the
+      # database is away.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as ask; ask.urlopen('http://127.0.0.1:8642/health', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+
+  # Optional. Leave it out if you have a PostgreSQL server, and name yours in modelknots.yml.
+  db:
+    image: postgres:18-alpine
+    profiles: [postgresql]
+    restart: unless-stopped
+    environment:
+      # This user also administers the server, which is there for ModelKnots only.
+      POSTGRES_USER: modelknots
+      POSTGRES_DB: modelknots
+      POSTGRES_PASSWORD: ${MODELKNOTS_DB_PASSWORD:-}  # The server does not start without one
+    volumes:
+      - results:/var/lib/postgresql
+    healthcheck:
+      # Over the network, where it does not answer before it is set up.
+      test: pg_isready --host=127.0.0.1 --username=modelknots
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+
+networks:
+  default:
+    ipam:
+      config:
+        # Of its own, because Docker may choose a range that covers the network of the inference host.
+        - subnet: 10.213.79.0/28
+
+volumes:
+  data:
+  results:

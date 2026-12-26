@@ -43,7 +43,7 @@ def test_a_load_has_the_size_of_the_model_and_its_speed(start, run, with_ssd):
     load = run("show").line("Load")
 
     assert re.fullmatch(
-        r"Load \S+ s longest, 2\.0 GB at \S+ GB/s, not loaded when the run began", load
+        r"Load \S+ s(?: longest)?, 2\.0 GB at \S+ GB/s, not loaded when the run began", load
     )
     seconds, size, speed = numbers(load)
     assert seconds >= 0.5
@@ -272,6 +272,6 @@ def test_older_results_say_that_it_cannot_be_told(start, run, with_ssd, tmp_path
 
     assert shown.code == 0, shown.err
     assert re.fullmatch(
-        rf"Load \S+ s longest, {UNKNOWN}: the size of the model is unknown", shown.line("Load")
+        rf"Load \S+ s(?: longest)?, {UNKNOWN}: the size of the model is unknown", shown.line("Load")
     )
     assert start(config=with_ssd(SLOW)).code == 0

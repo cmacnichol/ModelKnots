@@ -7,8 +7,9 @@ import sqlite3
 import pytest
 from keeping import SERVER
 
-from modelknots import providers
+from modelknots import judging, providers
 from modelknots.providers import chat
+from modelknots.providers.base import Answer
 from modelknots.providers.omlx import Omlx
 
 QWEN = "Qwen3-30B-4bit"
@@ -481,9 +482,34 @@ def test_says_before_the_start_that_other_models_are_unloaded_in_between(start, 
 # ModelKnots' clock against the engine's own
 
 
-def test_no_warning_when_both_clocks_agree(start, omlx, run):
-    # Long enough that what a busy computer adds to one of them stays below 2%.
-    omlx.reads_s, omlx.writes_s, omlx.digits = 0.1, 3, 4
+@pytest.mark.parametrize(
+    ("first_token_s", "total_s", "far_apart"),
+    [
+        (0.91, 9.91, []),
+        (0.89, 9.89, ["time to first token"]),
+        (1, 9.85, []),
+        (1, 9.81, ["generation"]),
+        (1, 9.79, ["generation", "total time"]),
+        (1, 10.21, ["generation", "total time"]),
+    ],
+)
+def test_how_far_apart_the_times_may_be(first_token_s, total_s, far_apart):
+    """2%, and 0.1 s as well for the first token. The times are made up here, because a busy
+    computer adds that much to measured ones."""
+    answer = Answer(
+        first_token_s=1, total_s=10, prompt_tokens=1000, cached_tokens=0, output_tokens=512,
+        cache_kept_out=None, reasoning="", text="",
+        engine_figures={"first_token_s": first_token_s, "total_s": total_s},
+    )
+    sample = judging.Sample(1, 1, answer, None, judging.Verdict(judging.State.VALID, None))
+
+    assert [each.part for each in judging.differences([sample])] == far_apart
+
+
+def test_no_warning_when_both_clocks_agree(start, omlx, run, monkeypatch):
+    # A busy computer can add more than 2% to one of them.
+    monkeypatch.setattr(judging, "TOLERANCE", 0.2)
+    omlx.reads_s, omlx.writes_s, omlx.digits = 1, 2, 4
 
     assert start("--output-tokens", "8").code == 0
 
@@ -494,15 +520,13 @@ def test_no_warning_when_both_clocks_agree(start, omlx, run):
     ("own", "warnings"),
     [
         # Here it is 0.2 s to the first token, 0.3 s of generation and so 0.5 s in total.
-        ({"time_to_first_token": 0.2, "total_time": 0.4}, ["generation", "total time"]),
+        ({"time_to_first_token": 0.28, "total_time": 0.4}, ["generation", "total time"]),
         ({"time_to_first_token": 0.05, "total_time": 0.3},
          ["time to first token", "generation", "total time"]),
         ({"time_to_first_token": 0.05}, ["time to first token"]),
-        # Far more than 2%, but less than 0.1 s: the engine made the prompt ready first.
-        ({"time_to_first_token": 0.15}, []),
         ({}, []),
     ],
-    ids=["writing", "reading", "no total", "less than 0.1 s", "nothing to compare"],
+    ids=["writing", "reading", "no total", "nothing to compare"],
 )
 def test_warns_when_the_engines_own_times_differ(start, omlx, run, own, warnings):
     omlx.reads_s, omlx.writes_s = 0.2, 0.3

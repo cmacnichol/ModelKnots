@@ -3,6 +3,7 @@
 local/
 config/modelknots.yml
 docker/modelknots.yml
+docker/compose.yml
 docker/stack.yml
 data/
 *.db

@@ -15,6 +15,8 @@ from starlette.responses import JSONResponse, PlainTextResponse, RedirectRespons
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 COOKIE = "modelknots"
+HEALTH = "/health"
+"""Everyone may ask for it. It says one word, and nothing about models or results."""
 LASTS_S = 12 * 60 * 60
 """How long a login does."""
 WRONG_S = 1
@@ -100,7 +102,7 @@ class Access:
                 return PlainTextResponse("How long is it?", 411)
             if int(size) > LARGEST:
                 return PlainTextResponse(f"That is more than {LARGEST:,} bytes", 413)
-        if path.startswith("/static/") or path == "/login" or self._is_known(request):
+        if path.startswith("/static/") or path in ("/login", HEALTH) or self._is_known(request):
             return None
         if path.startswith("/api/"):
             return JSONResponse({"error": "a token or a login is needed"}, 401)

@@ -1,14 +1,26 @@
 """What the simulated services have in common."""
 
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingTCPServer
 from typing import Any
 
-NOBODY = "http://127.0.0.1:0"
-"""An address where nothing listens. Windows takes 2 s to say so for any other port."""
+from modelknots import clock
+
+NOBODY = "http://127.0.0.1:1"
+"""An address where nothing listens. Not port 0: httpx takes that for none and goes to port 80,
+where a computer may well have a web server. Windows takes 2 s to say that nobody is there."""
+
+
+def pause(seconds: float) -> None:
+    """By the clock that ModelKnots measures with. The one of `time.sleep` can be faster, and is in
+    Docker Desktop. Then a load of 0.6 s would be over after 0.56."""
+    until = clock.now() + seconds
+    while (left := until - clock.now()) > 0:
+        time.sleep(left)
 
 
 @contextmanager

@@ -20,6 +20,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from modelknots import clock
+
 PROGRAM = os.environ.get("MODELKNOTS_TEST_LLAMA_SERVER")
 MODEL = os.environ.get("MODELKNOTS_TEST_GGUF")
 KEY, KEY_ENV = "key-of-the-real-one", "MODELKNOTS_TEST_KEY"
@@ -162,7 +164,7 @@ def test_the_load_time_is_that_of_the_server(router, modelknots):
                     continue
                 event = json.loads(line.removeprefix("data:"))
                 status = (event.get("data") or {}).get("status")
-                began.setdefault(status, time.perf_counter())
+                began.setdefault(status, clock.now())
                 if status == "loaded":
                     took.append(began["loaded"] - began["loading"])
                     return

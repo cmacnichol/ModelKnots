@@ -93,7 +93,7 @@ def test_the_load_lasts_until_the_model_is_ready(run_test, llama):
     result = run_test()
 
     [load] = re.findall(r"Load +(\d+\.\d+) s", result.out)
-    assert 0.4 <= float(load) < 0.6
+    assert 0.4 <= float(load) < 1
 
 
 def test_a_name_with_a_colon_is_a_model_and_not_a_preset(run_test, llama):

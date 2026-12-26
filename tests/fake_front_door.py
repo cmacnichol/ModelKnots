@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler
 from typing import Any
 from uuid import uuid4
 
-from serving import serving
+from serving import pause, serving
 
 OMLX, LLAMA_SERVER, MLX_SERVE = "omlx", "gguf-engine", "mlx-serve"
 """What the owner of the host called the engines. The second shows that it need not be the type."""
@@ -250,9 +250,9 @@ class FakeFrontDoor:
 
     def someone_asks(self, load: Load, after_s: float, answer_s: float) -> None:
         def go() -> None:
-            time.sleep(after_s)
+            pause(after_s)
             load.in_flight += 1
-            time.sleep(answer_s)
+            pause(answer_s)
             load.in_flight -= 1
 
         threading.Thread(target=go, daemon=True).start()
@@ -387,7 +387,7 @@ class FakeFrontDoor:
         self.loads.append(load)
 
         def go() -> None:
-            time.sleep(self.load_s)
+            pause(self.load_s)
             if load not in self.loads:
                 return
             if self.copies:
@@ -435,7 +435,7 @@ class FakeFrontDoor:
                 self.to_come_back.append(load.entry.name)
 
             def go() -> None:
-                time.sleep(self.exit_s)
+                pause(self.exit_s)
                 self.loads = [each for each in self.loads if each is not load]
 
             threading.Thread(target=go, daemon=True).start()
