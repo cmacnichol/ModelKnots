@@ -11,7 +11,7 @@ services:
   # The service that starts jobs at their set times and serves the web app. Other commands are run in it
   # with `docker exec`.
   modelknots:
-    image: registry.example.lan/modelknots:0.0.1
+    image: ghcr.io/cmacnichol/modelknots:v1.0.0
     command: [serve, --web, "0.0.0.0:8642"]
     hostname: "{{.Node.Hostname}}"  # so that each result names the node it was tested from
     # A stopped run waits for answers to end, and gives a copied model its tier back.

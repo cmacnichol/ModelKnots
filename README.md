@@ -6,7 +6,7 @@ ModelKnots records the end-to-end performance of local models. It stores the con
 
 ## Status
 
-**Early.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, models that are not on the SSD can be copied there for their tests, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time, on the command line or in its [web app](#the-web-app). The results are in a file or in [PostgreSQL](#results-in-postgresql), where a [dashboard for Grafana](#the-dashboard-for-grafana) can draw them. It works through oMLX, through the `llama-server` of llama.cpp and [through Berth](#berth). It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor that also copied models for their tests, and with one model file under several names on a real `llama-server` (b10099). PostgreSQL 18, Grafana 11.5.2 and ModelKnots itself were tried in containers on one computer, with Docker Compose and as a stack in a Swarm of one node. There, only the engine was a simulated one. The web app was tried in both ways too. Berth as a provider was tried with a real Berth on one computer, but with simulated engines behind it. Everything else, such as the presets of oMLX, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
+**Version 1.0.0.** It can test many models and presets in one run, judge the samples and store each result with its configuration. With [ModelHarbor](https://github.com/cmacnichol/ModelHarbor), each result also names the exact revision of the model, models that are not on the SSD can be copied there for their tests, and with [Berth](https://github.com/cmacnichol/Berth) what else was loaded on the host. It compares two runs and follows one model over time, on the command line or in its [web app](#the-web-app). The results are in a file or in [PostgreSQL](#results-in-postgresql), where a [dashboard for Grafana](#the-dashboard-for-grafana) can draw them. It works through oMLX, through the `llama-server` of llama.cpp and [through Berth](#berth). It has been tried with five models on a real oMLX (0.8.9), together with a real ModelHarbor that also copied models for their tests, and with one model file under several names on a real `llama-server` (b10099). PostgreSQL 18, Grafana 11.5.2 and ModelKnots with its web app were tried in containers, with Docker Compose and as a stack in a Swarm of three nodes, both with a simulated engine. ModelKnots also tested one model on the real oMLX from a container and from a Swarm in use, there without Grafana. Berth as a provider was tried with a real Berth on one computer, but with simulated engines behind it. Everything else, such as the presets of oMLX, is tested with simulated services. The goal, the decisions and the plan are in [HANDOFF.md](HANDOFF.md), and the vocabulary is in [CONTEXT.md](CONTEXT.md).
 
 ## Setting up
 
@@ -380,14 +380,14 @@ docker compose -f docker/compose.yml cp db:/tmp/modelknots.dump data/modelknots.
 
 `docker stack deploy` needs a Swarm. `docker swarm init` makes one, also of a single computer. The commands here are for a terminal on one of its managers, in the folder of this repository.
 
-1. **The image** has to be where every node of the Swarm can get it, such as in a registry of your own:
+1. **The image** of the release is `ghcr.io/cmacnichol/modelknots:v1.0.0`, for amd64 and arm64. The example names it already. If you build one yourself, it has to be where every node of the Swarm can get it, such as in a registry of your own:
 
    ```bash
-   docker build -t registry.example.lan/modelknots:0.0.1 .
-   docker push registry.example.lan/modelknots:0.0.1
+   docker build -t registry.example.lan/modelknots:1.0.0 .
+   docker push registry.example.lan/modelknots:1.0.0
    ```
 
-2. **The files:** copy both examples, and edit the copies, which Git ignores. In `stack.yml`, set the image and the time zone. In `modelknots.yml`, name the hosts as they are called in your network. Leave out the server that you have already.
+2. **The files:** copy both examples, and edit the copies, which Git ignores. In `stack.yml`, set the time zone, and the image if it is your own. In `modelknots.yml`, name the hosts as they are called in your network. Leave out the server that you have already.
 
    ```bash
    cp docker/stack.example.yml docker/stack.yml

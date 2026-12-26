@@ -1,6 +1,6 @@
 [project]
 name = "modelknots"
-version = "0.0.1"
+version = "1.0.0"
 description = "Records the end-to-end performance of local models with the configuration each was tested with"
 readme = "README.md"
 license = "MIT"

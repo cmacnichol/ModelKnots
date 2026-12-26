@@ -3,6 +3,7 @@
 import ipaddress
 import json
 import re
+import tomllib
 from itertools import combinations
 from pathlib import Path
 
@@ -113,6 +114,15 @@ def test_the_stack_is_one_that_a_swarm_accepts():
         assert all(str(port).count(":") == 1 for port in service.get("ports", []))
     for each in STACK["configs"].values():
         assert "content" not in each and re.search(r"-\d+$", each["name"])
+
+
+def test_the_examples_name_the_image_of_this_version():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    version = project["version"]
+    image = f"ghcr.io/cmacnichol/modelknots:v{version}"
+
+    assert STACK["services"]["modelknots"]["image"] == image
+    assert f"`{image}`" in README and f"**Version {version}.**" in README
 
 
 def test_its_network_has_a_range_of_its_own():
