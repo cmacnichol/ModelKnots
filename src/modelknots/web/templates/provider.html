@@ -34,6 +34,7 @@
 </section>
 <section class="card" id="check">
   {% call ui.strip("status", "Can it be used?") %}<form method="post" action="/providers/check"><input type="hidden" name="name" value="{{ provider.name }}"><button class="small plain">{{ "Check again" if check else "Check it now" }}</button></form>{% endcall %}
+  {% if outdated %}<p class="notice bad">{{ provider.name }} was changed during the check, so what it found is not shown. Check it again.</p>{% endif %}
   {% if not check %}
   <p class="inside quiet">This asks for its version, its models and what is in use. It loads nothing and sends no prompt. When the host does not answer, it takes up to a minute.</p>
   {% else %}

@@ -137,6 +137,29 @@ def test_a_host_that_hangs_holds_up_nobody_else(app, omlx, monkeypatch):
     assert shown_of(check(browser))["Provider"].startswith("Can be used")
 
 
+def test_a_result_is_not_shown_for_other_settings(app, omlx, run):
+    browser = app()
+    run("providers", "store")
+    form = browser.get("/providers/show?name=studio")
+    omlx.hangs = threading.Event()
+    pages = []
+    waiting = threading.Thread(target=lambda: pages.append(browser.press(form, "Check it now")))
+    waiting.start()
+    try:
+        while not omlx.received:
+            time.sleep(0.01)
+        edit = browser.get("/providers/edit?name=studio")
+        browser.press(edit, "Save", key_env="MODELKNOTS_TEST_OTHER")
+        assert "MODELKNOTS_TEST_OTHER" in browser.get("/providers/show?name=studio").text
+    finally:
+        omlx.hangs.set()
+        waiting.join(20)
+    assert "studio was changed during the check" in pages[0].text
+    assert "Can be used" not in pages[0].text and "Provider" not in shown_of(pages[0])
+    omlx.hangs = None
+    assert "is not set" in shown_of(check(browser))["Provider"]
+
+
 def test_only_a_form_of_the_app_starts_a_check(app, omlx):
     browser = app()
     assert browser.client.get("/providers/check?name=studio").status_code == 405

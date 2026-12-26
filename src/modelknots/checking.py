@@ -12,6 +12,8 @@ from modelknots.providers.base import Snapshot
 
 @dataclass(frozen=True)
 class Check:
+    setup: ProviderConfig
+    """What was checked. It says nothing about other settings."""
     snapshot: Snapshot | None
     problem: str | None
     """Why there is none."""
@@ -47,4 +49,4 @@ def check(setup: ProviderConfig) -> Check:
         # Berth always asks for one.
         unchecked.append("whether it looks at the key at all. An engine that asks for none takes "
                          "every key, also a wrong one")
-    return Check(snapshot, problem, host, tuple(unchecked) if snapshot else ())
+    return Check(setup, snapshot, problem, host, tuple(unchecked) if snapshot else ())

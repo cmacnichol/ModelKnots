@@ -613,12 +613,14 @@ class _Pages:
             providers.check_type(setup)
         except Problem as problem:
             trouble = str(problem)
+        # A check takes a while, and someone may have changed the provider meanwhile.
+        outdated = check is not None and check.setup != setup
         return self._page(
             "provider.html", request,
             settings=settings, provider=setup, keys=_keys(setup), trouble=trouble,
             removing=self._removing(settings, setup) if setup.is_stored else None,
             seen=provider_form.mark(setup),
-            check=check,
+            check=None if outdated else check, outdated=outdated,
         )
 
     def _removing(self, settings: config.Config, setup: config.ProviderConfig) -> dict[str, Any]:
