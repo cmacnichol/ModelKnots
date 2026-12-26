@@ -536,7 +536,15 @@ Added by the user on 2026-12-25. ModelKnots runs as a Docker image on the user's
 
 **A run on the real host from a container** was made on 2026-12-26, with `docker compose run` and the temporary servers on the workstation: one model, 3 valid samples. `compare` finds no clear difference in speed or time to first token to a run of the same model from the workstation, and the load is within the range of the earlier ones. ModelHarbor was not running, so this result has no artifact.
 
-**Not tried:** several nodes, a registry, and `docker/stack.example.yml` against the real host.
+**A Swarm of three nodes with a registry** was tried on 2026-12-26, in throwaway containers on the workstation, with the example as it is apart from the names of the images, and with a simulated engine outside the Swarm:
+
+- Every node took its images from the registry. ModelKnots, the database and Grafana ran on one node each, and the web app and Grafana answered on every node.
+- ModelKnots failed twice at the start, until the database answered. Swarm started it again.
+- **A node with a running job was drained:** the test was stored as failed, the model unloaded, and the service was on another node after 20 seconds, with the job's next time.
+- **A node with a running job was switched off:** the service was on another node after about 25 seconds, and after 58 when that node led the Swarm. The model stayed loaded, and the run is shown as not ended. A new run was accepted right after that, unloaded the model and had valid samples.
+- An update to another tag and another config went through, and the results were still there after `docker stack rm` and a new `deploy`.
+
+**Not tried:** a registry with a login, and `docker/stack.example.yml` against the real host. The stacks of the user's Swarm belong in a repository of their own, whose rules ask for the user's approval of each change to it. Images there come from `ghcr.io`, and `image.yml` can publish one tagged `trial` when it is started by hand. The image of a private repository needs a login on the nodes.
 
 An earlier trial on the same day, with a throwaway image:
 
@@ -581,7 +589,7 @@ An earlier trial on the same day, with a throwaway image:
 It is public, under the MIT licence. Prepared on 2026-12-25:
 
 - `LICENSE`, with the same words as Berth's.
-- `.github/workflows/ci.yml` runs the linter, the types and all tests on Linux and Windows, again with PostgreSQL 18, and builds the image. `image.yml` publishes the image as `ghcr.io/cmacnichol/modelknots` when a tag such as `v0.1.0` is pushed. `image.yml` has not run yet.
+- `.github/workflows/ci.yml` runs the linter, the types and all tests on Linux and Windows, again with PostgreSQL 18, and builds the image. `image.yml` publishes the image as `ghcr.io/cmacnichol/modelknots` when a tag such as `v0.1.0` is pushed. Started by hand on a branch, it publishes an image tagged `trial`. `image.yml` has not run yet.
 - **All tests passed in CI on 2026-12-25,** in the second run: on Linux with results in a file and in PostgreSQL 18, and on Windows, where 1,424 passed and 105 were skipped. Windows took 12 minutes on four computers.
 - **The first CI run was earlier that day.** On Linux all tests passed in 8.5 minutes, with PostgreSQL 18 in 13, and the image was built, started and stopped. Windows had no result: the user had it cancelled after 26 minutes, when 969 of 1,511 tests were through. It was four to five times slower than Linux, so four computers share its tests since then (`MODELKNOTS_TEST_PART`, in `conftest.py`). Four tests had failed by then, which pass on the user's Windows computer and passed in the second run. Their names come from their place in the order of the tests, and the messages were lost:
   - `test_berth.py::test_a_berth_that_is_gone` and `test_leftovers.py::test_a_provider_that_does_not_answer_is_found_out_first`: **a likely cause is fixed.** The address where nobody listens had port 0, which httpx takes for none, so the tests asked port 80. With a web server on port 80 of the workstation, both failed there too, and so did `test_modelharbor.py::test_a_modelharbor_that_is_gone`, which GitHub had not reached. Whether GitHub's computers have one was not checked.

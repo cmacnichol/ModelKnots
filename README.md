@@ -430,6 +430,8 @@ docker exec -it $(docker ps -q -f name=modelknots_db) psql -U modelknots modelkn
 The dashboard is then on port 13000 of any node, at `/d/modelknots`. Log in as `admin` with the password of the secret `modelknots_grafana_password`.
 
 - **The ports are open to the whole network.** Swarm ignores an address such as `127.0.0.1` in front of a port. So never deploy `docker/temporary-servers.yml` there.
+- **At the start ModelKnots may fail a few times,** until the database answers. Swarm does not wait for it, and starts ModelKnots again.
+- **When a node is taken out of service** (`docker node update --availability drain`), a run on it ends cleanly and the service goes on at another node. When a node goes off suddenly, the service does too, within about a minute. But then the tested model stays loaded until the next run.
 - **After a change of `modelknots.yml`**, raise the number in the name `modelknots-config-1` in `stack.yml` and deploy again. Swarm refuses to change a config that exists. This also restarts ModelKnots, so a run in progress ends.
 - **To bring your results along**, [move them](#temporary-servers) before the first run there. The user and the empty database exist already.
 - **Each result names the node it was tested from,** and `compare` and `series` name it when it differs. The way through the network is a part of every time.

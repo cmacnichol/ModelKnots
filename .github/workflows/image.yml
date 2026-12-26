@@ -1,9 +1,11 @@
-# Publishes the image of a release: `git tag v0.1.0` and `git push origin v0.1.0` start it.
+# Publishes the image of a release: `git tag v0.1.0` and `git push origin v0.1.0` start it. Started by
+# hand on a branch, it publishes an image to try, tagged `trial`.
 name: Image
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,7 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: The tag is the version
+        if: github.ref_type == 'tag'
         run: test "v$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)" = "$GITHUB_REF_NAME"
+      - name: What the image is called
+        id: image
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY_OWNER/modelknots"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tags="$image:$GITHUB_REF_NAME,$image:latest"; else tags="$image:trial"; fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -28,6 +37,4 @@ jobs:
         with:
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/modelknots:${{ github.ref_name }}
-            ghcr.io/${{ github.repository_owner }}/modelknots:latest
+          tags: ${{ steps.image.outputs.tags }}
