@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -85,6 +86,8 @@ def at_work(run, studio, start):
 
 
 def minutes_ago(minutes: float) -> str:
+    """A job has no seconds, so it is up to a minute longer ago. One that is still to start needs 0:
+    a minute more could be past `jobs.LATE_S` before the service looks."""
     return f"{datetime.now() - timedelta(minutes=minutes):%H:%M}"
 
 
@@ -244,7 +247,7 @@ def test_a_job_that_is_started_by_hand_asks_like_every_run(job, start, omlx, run
 
 def test_no_window_can_do_without_the_question(job, at_work, omlx, as_if_saved):
     """Only the service, for a time that it has noticed itself."""
-    job("add", "nightly", "studio", QWEN, "--at", minutes_ago(1), "--every", "day")
+    job("add", "nightly", "studio", QWEN, "--at", minutes_ago(0), "--every", "day")
     assert "there is no start 1" in job("start", "nightly", "--due", "1").err
 
     as_if_saved(hours=1)
@@ -316,7 +319,7 @@ def test_a_job_waits_while_the_provider_is_in_use_and_is_skipped_in_the_end(
     job, at_work, as_if_saved, omlx, monkeypatch
 ):
     omlx.models = [Model(QWEN, loaded=True, running=1)]
-    job("add", "nightly", "studio", QWEN, "--at", minutes_ago(1), "--every", "day")
+    job("add", "nightly", "studio", QWEN, "--at", minutes_ago(0), "--every", "day")
     as_if_saved(hours=1)
     working = at_work()
 
@@ -369,7 +372,7 @@ def test_a_time_that_passed_without_a_service_is_not_made_up_for(job, at_work, a
 
 
 def test_a_job_that_is_removed_while_it_waits_does_not_start(job, at_work, as_if_saved, stored):
-    job("add", "nightly", "studio", QWEN, "--at", minutes_ago(1), "--every", "day")
+    job("add", "nightly", "studio", QWEN, "--at", minutes_ago(0), "--every", "day")
     as_if_saved(hours=1)
     working = at_work()
     working.results.jobs.look_at_the_clock(datetime.now(UTC))
@@ -383,7 +386,7 @@ def test_a_job_that_is_removed_while_it_waits_does_not_start(job, at_work, as_if
 
 def test_jobs_that_are_due_together_start_one_after_the_other(job, at_work, as_if_saved, stored):
     for name in ("first", "second"):
-        job("add", name, "studio", QWEN, "--at", minutes_ago(1), "--every", "day")
+        job("add", name, "studio", QWEN, "--at", minutes_ago(0), "--every", "day")
     as_if_saved(hours=1)
     working = at_work()
 
@@ -426,7 +429,7 @@ def test_a_job_undoes_at_a_set_time_what_a_job_has_left_and_nothing_else(
     del harbor.moves[1:]
     glm.assigned, glm.copies["ssd"] = "ssd", "verified"
     config = with_harbor()
-    run("job", "add", "nightly", "studio", QWEN, "--at", minutes_ago(1), "--every", "day",
+    run("job", "add", "nightly", "studio", QWEN, "--at", minutes_ago(0), "--every", "day",
         "--prompt", "prompt.txt", config=config)
     as_if_saved(hours=1)
     working = at_work()
@@ -472,12 +475,18 @@ def served(studio, run, tmp_path):
 
 
 def until(process: subprocess.Popen, text: str) -> str:
+    """Ends the process when it takes too long, because nothing else would end the reading."""
+    too_long = threading.Timer(60, process.kill)
+    too_long.start()
     lines = []
-    for line in process.stdout:
-        lines.append(line)
-        if text in line:
-            return "".join(lines)
-    raise AssertionError("".join(lines))
+    try:
+        for line in process.stdout:
+            lines.append(line)
+            if text in line:
+                return "".join(lines)
+    finally:
+        too_long.cancel()
+    raise AssertionError(f"{text!r} did not come. This did:\n{''.join(lines)}")
 
 
 def interrupt(process: subprocess.Popen) -> None:
@@ -487,7 +496,7 @@ def interrupt(process: subprocess.Popen) -> None:
 def test_stopping_the_service_in_mid_test_leaves_nothing_loaded(
     job, served, as_if_saved, omlx, run
 ):
-    job("add", "nightly", "studio", QWEN, "Gemma-4", "--at", minutes_ago(1), "--every", "day")
+    job("add", "nightly", "studio", QWEN, "Gemma-4", "--at", minutes_ago(0), "--every", "day")
     as_if_saved(hours=1)
     omlx.on_chat = lambda number: time.sleep(2)
     process = served()
