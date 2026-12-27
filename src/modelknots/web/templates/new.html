@@ -20,45 +20,48 @@
 {% if snapshot and snapshot.unseen %}<p class="notice warn">Nobody can tell now what {{ snapshot.unseen|join(" and ") }} has in memory. Until someone can, no sample is valid.</p>{% endif %}
 {% if trouble %}<p class="notice bad">{{ trouble }}</p>{% endif %}
 
+{% set KINDS = (("ready", "Ready"), ("copied", "Copied first"), ("not", "Cannot be tested")) %}
 {% if snapshot %}
 <form method="post" action="/new">
 <input type="hidden" name="provider" value="{{ chosen }}">
 
+{% macro about(offer) %}
+{% if offer.details %}<small>{{ offer.details }}</small>{% endif %}{% if offer.says %}<small>{{ offer.says }}</small>{% endif %}
+{% endmacro %}
+
+{% macro presets_of(name, presets) %}
+{% if presets|reject("equalto", DEFAULT)|list %}
+<div class="presets">
+  {% for preset in presets if preset != DEFAULT %}
+  <label><input type="checkbox" name="model" value="{{ name }}:{{ preset }}">{{ preset }}</label>
+  {% endfor %}
+</div>
+{% endif %}
+{% endmacro %}
+
 {% macro choice(name, presets, about=None) %}
 <div class="choice">
-  {% for preset in presets %}
-  {% if preset == DEFAULT %}
+  {% if DEFAULT in presets %}
   <label class="whole"><input type="checkbox" name="model" value="{{ name }}"><strong>{{ name }}</strong>{% if about %}<small>{{ about }}</small>{% endif %}</label>
+  {% else %}
+  <div class="whole"><strong>{{ name }}</strong>{% if about %}<small>{{ about }}</small>{% endif %}</div>
   {% endif %}
-  {% endfor %}
-  {% if presets|length > 1 %}
-  <div class="presets">
-    {% for preset in presets if preset != DEFAULT %}
-    <label><input type="checkbox" name="model" value="{{ name }}:{{ preset }}">{{ preset }}</label>
-    {% endfor %}
-  </div>
-  {% endif %}
+  {{ presets_of(name, presets) }}
 </div>
 {% endmacro %}
 
 <section class="card">
-  {{ ui.strip("results", "Models") }}
+  {% call ui.strip("results", "Models") %}<button type="button" class="plain small" id="open-browse" command="show-modal" commandfor="browse">Browse models</button>{% endcall %}
   <div class="inside">
-    <p class="quiet">Pick a model for its default preset, and a preset below its name to test that one too. With none picked, every chat model is tested with its default preset.</p>
+    <p class="quiet">Pick a model for its default preset, and a preset below its name to test that one too. With none picked, every chat model is tested with its default preset.{% if has_catalog %} "Browse models" also has those that only ModelHarbor lists.{% endif %}</p>
+    <noscript><p class="quiet">Without JavaScript, what you pick under "Browse models" shows only in the plan.</p></noscript>
+    <div id="picked" class="picked" hidden><h3>Picked</h3><div class="choose"></div></div>
     <div class="choices">
       {% for model in snapshot.models if model.can_chat and not model.skip_reason %}
       {{ choice(model.id, model.presets) }}
       {% else %}<p class="quiet">It has no chat model.</p>{% endfor %}
     </div>
-    {% if library and library.copyable %}
-    <h3>ModelHarbor would copy these to {{ library.tier }} first</h3>
-    <div class="choices">
-      {% for model in library.copyable %}
-      {{ choice(model.alias, (DEFAULT,), [wording.size(model.bytes) ~ " from " ~ model.source, wording.copying(model)]|select|join(", ")) }}
-      {% endfor %}
-    </div>
-    {% endif %}
-    {% if no_library %}<p class="quiet">What ModelHarbor could copy is not listed: {{ no_library }}</p>{% endif %}
+    {% if no_catalog %}<p class="quiet">What else ModelHarbor has is not listed: {{ no_catalog }}</p>{% endif %}
     {% set skipped = snapshot.models|selectattr("can_chat")|selectattr("skip_reason")|list %}
     {% if skipped %}
     <details><summary>{{ skipped|length }} that a run skips unless you pick them</summary>
@@ -118,6 +121,66 @@
   <p class="notice warn inside if-time">At its set time the job starts <strong>without asking</strong>, as soon as the provider is idle. It then unloads every model there.</p>
   <div class="inside"><button class="plain" name="do" value="save">Save job</button></div>
 </details>
+
+{# The filters belong to a form of their own, so that they are not sent and Enter in them starts nothing. #}
+<dialog id="browse" class="browse" aria-labelledby="browse-title">
+  <header class="strip">{{ ui.icon("results") }}<h2 id="browse-title">Models for {{ chosen }}</h2></header>
+  <div class="body">
+    <div class="sift">
+      <input type="search" form="filters" id="search" placeholder="Search by name" aria-label="Search by name" autofocus data-script hidden>
+      <div class="inline">
+      {% set kinds = offers|map(attribute="kind.value")|unique|list %}
+      {% if kinds|length > 1 %}
+      <fieldset class="segmented">
+        <legend>Availability</legend>
+        <label><input type="radio" form="filters" name="show" value="" checked>All</label>
+        {%- for kind, says in KINDS if kind in kinds %}<label><input type="radio" form="filters" name="show" value="{{ kind }}">{{ says }}</label>{% endfor %}
+      </fieldset>
+      {% endif %}
+      {% if has_catalog %}
+      <fieldset class="segmented">
+        <legend>Listed by</legend>
+        <label><input type="radio" form="filters" name="source" value="" checked>All</label>
+        {#- No space between them. #}<label><input type="radio" form="filters" name="source" value="provider">{{ chosen }}</label>
+        {#- #}<label><input type="radio" form="filters" name="source" value="modelharbor">Only ModelHarbor</label>
+      </fieldset>
+      {% endif %}
+      </div>
+      {% if filters %}
+      <div class="selects" data-script hidden>
+        {% for name, values in filters.items() %}
+        <select form="filters" data-fact="{{ name }}" aria-label="{{ name }}">
+          <option value="">{{ name }}</option>
+          {% for value in values %}<option value="{{ value }}">{{ value }}</option>{% endfor %}
+        </select>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% if no_catalog %}<p class="quiet inside">What else ModelHarbor has is not listed: {{ no_catalog }}</p>{% endif %}
+    <ul class="rows">
+      {% for offer in offers %}
+      <li class="offer" data-show="{{ offer.kind.value }}" data-source="{{ offer.source.value }}" data-names="{{ offer.name }}{% if offer.model %} {{ offer.model.alias }}{% endif %}" data-facts='{{ offer.facts|tojson }}'>
+        {% if DEFAULT in offer.presets %}
+        <label class="grow"><input type="checkbox" name="model" value="{{ offer.name }}"><span><strong>{{ offer.name }}</strong>{{ about(offer) }}</span></label>
+        {% else %}
+        <div class="grow"><strong>{{ offer.name }}</strong>{{ about(offer) }}</div>
+        {% endif %}
+        {{ presets_of(offer.name, offer.presets) }}
+        <span class="badge {{ {"ready": "good", "copied": "info", "not": ""}[offer.kind.value] }}">{{ dict(KINDS)[offer.kind.value] }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="empty" id="no-match"{% if offers %} hidden{% endif %}>{{ "Nothing matches." if offers else "It has no models." }}</p>
+  </div>
+  <footer>
+    <span class="quiet grow" id="matching" role="status"></span>
+    <button type="reset" form="filters" class="plain small">Clear filters</button>
+    <button type="button" class="plain" command="close" commandfor="browse" value="" data-script hidden>Cancel</button>
+    <button type="button" command="close" commandfor="browse" value="done">Done</button>
+  </footer>
+</dialog>
 </form>
+<form id="filters" method="dialog"></form>
 {% endif %}
 {% endblock %}

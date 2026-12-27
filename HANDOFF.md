@@ -634,7 +634,7 @@ Left is a model copied for a job. That needs a ModelHarbor that the Swarm can re
 - **An answer belongs to one question.** Each form names the command and the line it is about, so an old page cannot say yes to another run.
 - An open question counts as a no after 10 minutes. Decided while building, open to change.
 - **Its look follows the dashboard of oMLX,** as the user asked on 2026-12-25: black, white and greys, choices as pills, cards with a grey strip and a dark terminal, in light and dark. Code, icons and the choice of fonts are its own, and nothing is loaded from elsewhere.
-- Pages are made on the server (Starlette, Jinja2, uvicorn, in the extra `web`), and work without JavaScript, except for the tips of the charts, the search and the copy button. The charts are SVG of our own (`web/chart.py`).
+- Pages are made on the server (Starlette, Jinja2, uvicorn, in the extra `web`), and work without JavaScript, except for the tips of the charts, the search, the copy button and parts of [browsing the models](#step-8-browsing-the-models-for-a-new-run). The charts are SVG of our own (`web/chart.py`).
 - **Access** (`web/access.py`): without a password it only listens on this computer, and only takes requests that name it as such, against a foreign site whose name leads here. Forms are only taken from its own pages. Any other address needs a password. A second secret opens `/api/latest` and `/api/tests` for reading and nothing else, meant for ModelHarbor.
 - The prompt is chosen by name only. The page would otherwise read any file that the service can.
 
@@ -703,6 +703,27 @@ The check (`checking.py`):
 The page "Integrations" asks ModelHarbor once for `GET /api/engines`, without the token, for all providers together (`modelharbor.engines_of`). It waits 3 seconds to connect and 3 for the answer. Whether the token is right shows only at a copy.
 
 Tested with simulated services, with results in a file and in PostgreSQL, and looked at in a browser with made-up providers, in light and dark and on a narrow screen. Not tried with the real host.
+
+### Step 8: browsing the models for a new run
+
+**Built on 2026-12-26** ([issue 39](https://github.com/cmacnichol/ModelKnots/issues/39)), asked for by the user on that day: a modal screen on "New run" to filter and pick among many models, with the whole catalog when there is a ModelHarbor. The [README](README.md#browsing-the-models) says how it works for the user.
+
+Decided by the user on 2026-12-26:
+
+- Models that cannot be tested are shown with the reason and cannot be picked.
+- Through Berth, the whole catalog is shown too, and only what Berth lists as testable can be picked. When none of Berth's models come from ModelHarbor, only Berth's are shown.
+- There is one modal, also without JavaScript, and no separate page.
+
+How it works (`offers.py`, `ModelHarbor.whole_catalog` and `new.html`):
+
+- `offers.offers` decides what each model is to a run: ready, copied first or not testable. It asks `Library.why_not`, as a run does, so the page offers nothing that the run would refuse at that moment. **This also holds for a job:** a model that does not fit now cannot be picked for one, though there may be room at its set time. `modelknots job add` checks only the provider and still takes it.
+- A model of the catalog is taken for one of the provider's by its artifact, never by its name. When the provider lists other files under the same name, the one of the catalog cannot be picked, because a run would take the provider's.
+- Older revisions and removed models are left out, except for what is known about one that the provider still lists.
+- **The boxes are fields of the form of "New run"**, also those in the modal. So picks are sent without JavaScript too. What is picked on the page and in the modal comes twice, and the app takes it once.
+- The filters belong to an empty form of their own. So they are not sent, and Enter in the search does not start a run.
+- The modal is a `<dialog>`, opened by a button with `command="show-modal"`. For a browser without that, `app.js` opens it. The filters for availability and source work in CSS, and the others need `app.js`.
+
+Tested with simulated services, and looked at in Chromium with a made-up catalog of 400 models, which took 0.4 s and 210 KB: in light and dark, on a narrow screen, with the keyboard, with scripts blocked and without `command`. **Not tried:** Firefox, Safari, and a real ModelHarbor or Berth.
 
 ## What is known about the APIs
 
@@ -897,7 +918,7 @@ Reads need no admin token, though a proxy in front may ask for a login. Requests
 | Need | How |
 |---|---|
 | Which artifact an engine's model is | `GET /api/engines`: `hosts[].engines[].models[]` with `model` and `artifact_id`, which is null for an unknown one. For oMLX it lists every model, loaded or not. `url` is where the agent reads the engine, `client_url` only what the owner has set, and `status` says how current the report is |
-| Alias, repository, revision, quantization, size, copies per tier | `GET /api/catalog/artifacts`: `alias`, `repo`, `revision`, `quantization`, `format`, `total_bytes` and `copies[]` with `tier` and `state`. Superseded revisions are listed too. The `repo` of a local artifact is `local/<name>`, without a revision |
+| Alias, repository, revision, quantization, size, copies per tier | `GET /api/catalog/artifacts`: `alias`, `repo`, `revision`, `quantization`, `format`, `total_bytes` and `copies[]` with `tier` and `state`. Superseded revisions are listed too. `tags[]` are the user's own, and an older ModelHarbor has none. The `repo` of a local artifact is `local/<name>`, without a revision |
 | Tier names, levels, roles and room | `GET /api/tiers`: `name`, `level` and `role`. At most one has the role `serving`. `budget_bytes` (null for none), `high_water` and `used_bytes` give the room, `reported_free` is the free space of the disk, and `space_stale` says that this report is old |
 | What a model is and works with | `GET /api/catalog/artifacts`: `role` (`target`, `draft`, `embedding`, `reranker`), `model_type` (`text`, `unknown` and kinds that do not chat), `engine_support[]` with `type` and `state` (`incompatible`, `verified`, `compatible`, `unknown`), `dependencies` as labels, `superseded`, and `removed`, which is null in the library. The `label` is the alias, and for a superseded revision also names the revision |
 | Whether a refresh is pending | `GET /api/engines`: `pending_refresh` of the engine is an object from the change on the serving tier until the agent has finished the refresh, else null. It is always null for an engine behind a front door and for any engine but oMLX. The answer took 0.02 s. Seen as null and as pending on a real one on 2026-12-25 |

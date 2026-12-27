@@ -202,7 +202,7 @@ class Library:
         """Raises a problem when it cannot be copied for a test."""
         found = next((model for model in self.copyable if model.alias == alias), None)
         if found:
-            reason = self._why_not(found)
+            reason = self.why_not(found)
         elif alias in self.listed:
             reason = f"it is on {self.tier} already"
         elif alias in self.unsuited:
@@ -215,7 +215,8 @@ class Library:
             found, self.tier, self.room, found.assigned_tier, found.goes_back_to, self.latest_job
         )
 
-    def _why_not(self, model: Copyable) -> str | None:
+    def why_not(self, model: Copyable) -> str | None:
+        """Why it cannot be copied for a test now. None when it can."""
         if model.assigned_tier == self.tier:
             return f"it is assigned to {self.tier} already, so ModelHarbor copies it by itself"
         if model.asked_for:
@@ -231,6 +232,37 @@ class Library:
             room = f"room for {gb(self.room)}" if self.room > 0 else "no room"
             return f"it has {gb(needed)}{along}, and {self.tier} has {room}"
         return None
+
+
+@dataclass(frozen=True)
+class CatalogModel:
+    """One exact revision in its catalog, with what helps to find it among many."""
+
+    artifact: int
+    alias: str
+    quantization: str | None
+    format: str | None
+    bytes: int | None
+    tiers: tuple[str, ...]
+    """Those with a verified copy."""
+    assigned_tier: str | None
+    tags: tuple[str, ...]
+    """The user's own, in ModelHarbor."""
+    is_current: bool
+    """Off for one that a newer revision has replaced or that was removed."""
+
+
+@dataclass(frozen=True)
+class WholeCatalog:
+    """Everything that ModelHarbor has, to browse for a provider."""
+
+    models: tuple[CatalogModel, ...]
+    names: Mapping[str, int]
+    """The artifact that each model of the provider is, by the provider's name for it. Those that
+    are unknown or not certain are left out."""
+    library: Library | None
+    """What could be copied for a test, and why the others could not. None through a front door,
+    where nothing is copied for a test."""
 
 
 @dataclass(frozen=True)
@@ -489,8 +521,35 @@ class ModelHarbor:
             raise Problem("ModelHarbor is not configured")
         if self._revisions:
             raise Problem("ModelKnots has no model copied for a test through Berth")
-        engine_type, listed = self._get(
-            "/api/engines", lambda answer: _what_it_lists(self._current_engine(answer))
+        return self._with_library(lambda library, models, answer: library)
+
+    def whole_catalog(self) -> WholeCatalog:
+        """Only reads. Raises a problem when it cannot tell, or when none of the provider's models
+        are from there."""
+        if not self._api:
+            raise Problem("ModelHarbor is not configured")
+        if self._revisions:
+            revisions = self._revisions()
+            return self._get(
+                "/api/catalog/artifacts",
+                lambda answer: WholeCatalog(
+                    _catalog_models(answer), _names_by_revision(revisions, answer), None
+                ),
+            )
+        return self._with_library(
+            lambda library, models, answer: WholeCatalog(
+                _catalog_models(answer), _certain(models), library
+            )
+        )
+
+    def _with_library[T](
+        self, read: Callable[[Library, Mapping[str, Collection[int | None]], Any], T]
+    ) -> T:
+        """`read` gets the library, the numbers of the artifacts that each model of the engine is
+        taken for, and the catalog that the library was made from."""
+        (engine_type, listed), models = self._get(
+            "/api/engines",
+            lambda answer: (_what_it_lists(self._current_engine(answer)), self._models(answer)),
         )
         requests = self.requests()
         # Then the tiers before the jobs and the copies, so that a job that began meanwhile is not
@@ -499,7 +558,9 @@ class ModelHarbor:
         jobs = self._jobs(tiers.serving)
         return self._get(
             "/api/catalog/artifacts",
-            lambda answer: _library(engine_type, listed, tiers, jobs, requests, answer),
+            lambda answer: read(
+                _library(engine_type, listed, tiers, jobs, requests, answer), models, answer
+            ),
         )
 
     def refresh_is_pending(self) -> bool:
@@ -736,6 +797,48 @@ def _by_revision(
         if name not in numbers
     }
     return replace(_catalog(known, serving, answer), unknown=unknown)
+
+
+def _names_by_revision(named: Mapping[str, str | None], answer: Any) -> dict[str, int]:
+    """As `_by_revision`, but also of local artifacts: nobody can tell which files of them these
+    are, but it is the same model."""
+    found = _certain(_by_revision(named, (), answer).models)
+    local = {
+        entry["alias"]: entry["id"]
+        for entry in answer
+        if not entry["revision"] and not entry["superseded"]
+    }
+    for model, name in named.items():
+        alias, is_local, _ = (name or "").partition("@lock-")
+        if is_local and alias in local:
+            found[model] = local[alias]
+    if not found:
+        raise Problem("none of Berth's models come from ModelHarbor")
+    return found
+
+
+def _certain(models: Mapping[str, Collection[int | None]]) -> dict[str, int]:
+    """The number of the one artifact that a model is, of those where there is just one."""
+    only = {name: next(iter(found)) for name, found in models.items() if len(found) == 1}
+    return {name: number for name, number in only.items() if number is not None}
+
+
+def _catalog_models(answer: Any) -> tuple[CatalogModel, ...]:
+    return tuple(
+        CatalogModel(
+            entry["id"],
+            entry["alias"],
+            _text(entry["quantization"]),
+            _text(entry["format"]),
+            entry["total_bytes"],
+            tuple(tier for tier, state in _copies(entry).items() if state == "verified"),
+            _text(entry["assigned_tier"]),
+            # An older ModelHarbor has none.
+            tuple(str(tag) for tag in entry.get("tags") or ()),
+            is_current=not (entry["superseded"] or entry["removed"]),
+        )
+        for entry in answer
+    )
 
 
 def _artifact(entry: Any) -> Artifact:

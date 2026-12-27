@@ -47,6 +47,8 @@ class Artifact:
     """Used often enough of late for ModelHarbor to want it on the serving tier."""
     used_by: tuple[str, str] | None = None
     """What keeps it in use, as its kind and name, such as a workload of a front door."""
+    tags: tuple[str, ...] = ()
+    """The user's own."""
     presets: tuple[str, ...] = ()
     """The profiles that an oMLX has for it, all of them exposed as models."""
 
@@ -90,6 +92,7 @@ class Artifact:
                 for tier, state in self.copies.items()
             ],
             "note": "a note of the owner",
+            "tags": [*self.tags],
         }
 
 

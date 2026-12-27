@@ -34,6 +34,7 @@ from modelknots import (
     figures,
     jobs,
     lookup,
+    offers,
     prompt,
     providers,
     report,
@@ -43,7 +44,7 @@ from modelknots import (
 )
 from modelknots.command import Command
 from modelknots.comparing import Entry
-from modelknots.modelharbor import EngineOf, Library, ModelHarbor, engines_of
+from modelknots.modelharbor import EngineOf, ModelHarbor, WholeCatalog, engines_of
 from modelknots.problems import Problem
 from modelknots.providers.base import DEFAULT, Snapshot, engine_name
 from modelknots.results import FAILED, TESTED, Place, Results, StoredRun, with_providers
@@ -401,21 +402,26 @@ class _Pages:
             settings.providers[0].name if len(settings.providers) == 1 else None
         )
         snapshot: Snapshot | None = None
-        library: Library | None = None
-        trouble = no_library = None
+        catalog: WholeCatalog | None = None
+        trouble = no_catalog = None
+        found: list[offers.Offer] = []
         if name:
             setup = settings.provider(name)
             try:
                 provider = providers.connect(setup)
                 snapshot = providers.mark_skipped(provider.look(), setup)
-                if settings.modelharbor and not snapshot.is_fixed:
+                if settings.modelharbor and snapshot.is_fixed:
+                    no_catalog = f"{setup.name} serves only the model it was started with"
+                elif settings.modelharbor:
                     revisions = providers.revisions_of(provider)
-                    library = ModelHarbor(settings.modelharbor, setup, revisions).library()
+                    catalog = ModelHarbor(settings.modelharbor, setup, revisions).whole_catalog()
             except Problem as problem:
                 if snapshot:
-                    no_library = str(problem)
+                    no_catalog = str(problem)
                 else:
                     trouble = str(problem)
+            if snapshot:
+                found = offers.offers(setup, snapshot, catalog)
         with self._stored(create=True) as store:
             stored = store.jobs.prompts()
             service = store.jobs.service()
@@ -425,8 +431,10 @@ class _Pages:
             chosen=name,
             snapshot=snapshot,
             trouble=trouble,
-            library=library,
-            no_library=no_library,
+            offers=found,
+            filters=offers.filters(found),
+            has_catalog=catalog is not None,
+            no_catalog=no_catalog,
             DEFAULT=DEFAULT,
             built_in=prompt.BUILT_IN,
             stored=stored,
@@ -438,7 +446,8 @@ class _Pages:
 
     def start_or_save(self, request: Request, form: FormData) -> Response:
         provider = self._settings().provider(_line(form, "provider")).name
-        models = [str(name) for name in form.getlist("model")]
+        # What is picked both on the page and among all models comes twice.
+        models = list(dict.fromkeys(str(name) for name in form.getlist("model")))
         chosen = _line(form, "prompt")
         output_tokens = lookup.output_tokens(_line(form, "output_tokens"))
         note, until = _line(form, "note"), _line(form, "until")

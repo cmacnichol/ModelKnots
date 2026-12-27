@@ -190,6 +190,33 @@ textarea { resize: vertical; }
 label:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 12px; }
 .fields label:has(:focus-visible) { outline: 0; }
 
+/* All models to choose from */
+:root:has(.browse[open]) { overflow: hidden; }
+.browse { width: min(62rem, calc(100vw - 2rem)); height: min(52rem, calc(100dvh - 2rem)); max-width: none; max-height: none; padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--page); color: var(--ink); }
+.browse[open] { display: flex; flex-direction: column; }
+.browse::backdrop { background: rgb(0 0 0 / .5); }
+.browse .body { flex: 1; min-height: 0; overflow: auto; }
+.browse footer { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; padding: .8rem 1.5rem; border-top: 1px solid var(--line); }
+.sift { position: sticky; top: 0; z-index: 1; display: grid; gap: .9rem; padding: 1.1rem 1.5rem; border-bottom: 1px solid var(--line); background: var(--page); }
+.sift input[type="search"] { width: 100%; padding-block: .5rem; }
+.sift legend { color: var(--ink-3); font-size: 12px; }
+.sift .inline { align-items: flex-start; gap: .75rem 2rem; }
+.selects { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
+.offer .grow { flex-basis: 9rem; }
+.offer label.grow { display: flex; align-items: flex-start; gap: .75rem; cursor: pointer; }
+.offer label.grow input { margin-top: 3px; }
+.offer label.grow span { min-width: 0; }
+.offer div.grow { padding-left: calc(16px + .75rem); }
+.offer .presets { padding: 0; }
+.offer:has(.grow :checked) { background: var(--strip); }
+.browse:has([name="show"][value="ready"]:checked) .offer:not([data-show="ready"]),
+.browse:has([name="show"][value="copied"]:checked) .offer:not([data-show="copied"]),
+.browse:has([name="show"][value="not"]:checked) .offer:not([data-show="not"]),
+.browse:has([name="source"][value="provider"]:checked) .offer:not([data-source="provider"]),
+.browse:has([name="source"][value="modelharbor"]:checked) .offer:not([data-source="modelharbor"]) { display: none; }
+.inside .picked h3 { margin-block: 1rem .5rem; }
+.picked button::after { content: "\00d7"; font-size: 15px; line-height: 1; }
+
 fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 legend { padding: 0; font-weight: 500; }
 .segmented label, .days label { display: inline-flex; font-weight: 500; cursor: pointer; }
@@ -275,6 +302,8 @@ details[open] > summary.strip::after { margin-top: 4px; transform: rotate(225deg
   .segmented, .fields .two { grid-column: auto; }
   .bar nav a { padding-inline: .7rem; }
   .bar nav .icon { display: none; }
+  .sift { position: static; padding-inline: 1rem; }
+  .browse footer { padding-inline: 1rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .choice, button, .button, .bar nav a { transition: background-color .12s, color .12s, border-color .12s; }

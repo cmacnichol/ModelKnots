@@ -52,7 +52,8 @@ class Page(HTMLParser):
             self.forms.append(Form(attrs.get("action", self.path.partition("?")[0]),
                                    attrs.get("method", "get")))
             self.forms[-1].takes_files = attrs.get("enctype") == "multipart/form-data"
-        elif tag in ("input", "select", "textarea") and "name" in attrs:
+        elif tag in ("input", "select", "textarea") and "name" in attrs and "form" not in attrs:
+            # One that names a form belongs to that and not to the one around it.
             self._field(tag, attrs)
         elif tag == "option" and self._select and "disabled" not in attrs:
             form = self.forms[-1]
@@ -95,7 +96,7 @@ class Page(HTMLParser):
             self.links[text] = attrs["href"]
         elif tag == "select":
             self._select = ""
-        elif tag == "button" and attrs.get("type") != "button":
+        elif tag == "button" and attrs.get("type") != "button" and "form" not in attrs:
             form = self.forms[-1]
             sends = (attrs["name"], attrs["value"]) if "name" in attrs else None
             form.buttons[text] = sends

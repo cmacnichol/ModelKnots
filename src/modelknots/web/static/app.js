@@ -1,4 +1,5 @@
-// Every page works without this, except that it then has no tips, no search and no copying.
+// Every page works without this, except that it then has no tips, no search and no copying, and that
+// "Browse models" has only the filters that style.css can do and closing it always keeps the picks.
 "use strict";
 
 const all = (what, within = document) => [...within.querySelectorAll(what)];
@@ -40,6 +41,92 @@ if (filter) {
       row.hidden = !words.every((word) => text.includes(word));
     });
   });
+}
+
+// All models to choose from. The page has a box for some of them as well, so the two go together.
+const browse = document.getElementById("browse");
+if (browse) {
+  const opener = document.getElementById("open-browse");
+  const boxes = all('[name="model"]', browse.closest("form"));
+  const rows = all(".offer", browse).map((row) => ({
+    row, names: row.dataset.names.toLowerCase(), facts: JSON.parse(row.dataset.facts),
+  }));
+  const search = document.getElementById("search");
+  const matching = document.getElementById("matching");
+  const list = document.getElementById("picked");
+  let picked = [];
+
+  const ticked = (some) => [...new Set(some.filter((box) => box.checked).map((box) => box.value))];
+  const within = boxes.filter((box) => browse.contains(box));
+
+  const show = () => {
+    boxes.forEach((box) => { box.checked = picked.includes(box.value); });
+    list.hidden = !picked.length;
+    list.lastElementChild.replaceChildren(...picked.map((name) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "plain small";
+      button.textContent = name;
+      button.setAttribute("aria-label", `Remove ${name}`);
+      button.addEventListener("click", () => {
+        const at = picked.indexOf(name);
+        picked = picked.filter((each) => each !== name);
+        show();
+        const left = list.lastElementChild.children;
+        (left[Math.min(at, left.length - 1)] ?? opener).focus();
+      });
+      return button;
+    }));
+  };
+  // Those that are picked still stay in their order.
+  const pick = (names) => {
+    picked = [...picked.filter((name) => names.includes(name)), ...names.filter((name) => !picked.includes(name))];
+    show();
+  };
+
+  const narrow = () => {
+    const words = search.value.toLowerCase().split(/\s+/);
+    const chosen = (name) => browse.querySelector(`[name="${name}"]:checked`)?.value;
+    const kind = chosen("show"), source = chosen("source");
+    const facts = all("[data-fact]", browse).filter((select) => select.value);
+    let count = 0;
+    rows.forEach(({ row, names, facts: own }) => {
+      row.hidden = !(
+        words.every((word) => names.includes(word))
+        && (!kind || row.dataset.show === kind) && (!source || row.dataset.source === source)
+        && facts.every((select) => own[select.dataset.fact]?.includes(select.value))
+      );
+      count += !row.hidden;
+    });
+    if (rows.length) document.getElementById("no-match").hidden = count > 0;
+    matching.textContent = `${count} of ${rows.length} match, ${ticked(within).length} picked`;
+  };
+
+  all("[data-script]", browse).forEach((each) => { each.hidden = false; });
+  browse.addEventListener("input", narrow);
+  document.getElementById("filters").addEventListener("reset", () => setTimeout(narrow));
+  boxes.filter((box) => !browse.contains(box)).forEach((box) => box.addEventListener("change", () => {
+    pick(box.checked ? [...picked, box.value] : picked.filter((name) => name !== box.value));
+  }));
+
+  opener.addEventListener("click", () => {
+    browse.returnValue = "";
+    show();
+    narrow();
+  });
+  // Esc leaves no value, and so counts as Cancel.
+  browse.addEventListener("close", () => {
+    if (browse.returnValue === "done") pick(ticked(within));
+    else show();
+  });
+  if (!("commandForElement" in HTMLButtonElement.prototype)) {
+    opener.addEventListener("click", () => browse.showModal());
+    all('[command="close"]', browse).forEach((button) => {
+      button.addEventListener("click", () => browse.close(button.value));
+    });
+  }
+  // A browser fills in again what was ticked before, when one comes back to the page.
+  addEventListener("pageshow", () => pick(ticked(boxes)));
 }
 
 function copying(within) {

@@ -970,7 +970,7 @@ It is then at <http://127.0.0.1:8642>. Another address goes behind the option, s
 | Status | The latest results and runs, and the next job |
 | Results | The latest result of each [series](#one-series-over-time). Each leads to its charts, which mark what changed between two tests |
 | Runs | Every run, as `show` prints it. Add a [note](#a-note-about-a-run), or tick two to compare them |
-| New run | Look at a provider, pick models and presets, a prompt and an output length. Or save all of that as a [job](#jobs) |
+| New run | Look at a provider, pick models and presets, a prompt and an output length. [Browse models](#browsing-the-models) finds them among many. Or save all of that as a [job](#jobs) |
 | Jobs | Start or remove one, and see what became of its last times |
 | Prompts | Read those that there are, and add your own. They are stored with the results |
 | Providers | How each is set up, whether that is in the config file or [with the results](#providers-stored-with-the-results), and whether its keys are set where the service runs. The keys themselves are never shown. Add, edit and remove [stored ones](#providers-stored-with-the-results) here. "Check it now" asks one provider, and the Berth on its host, whether ModelKnots can use it: whether it answers and takes the key, its version, its models and what is in use. That loads nothing and sends no prompt. The app never checks by itself, because oMLX refuses a computer for a while after several wrong keys |
@@ -986,6 +986,23 @@ It is then at <http://127.0.0.1:8642>. Another address goes behind the option, s
 | `MODELKNOTS_API_TOKEN` | Optional. Lets another program read [the results](#for-another-program) with `Authorization: Bearer TOKEN`, and nothing else |
 
 Both can also come from a file, with `_FILE` at the end of the name, [as keys do](#setting-up). The web app speaks plain HTTP, so anyone who can listen in on the network can read the password. Put a proxy with HTTPS in front of it where that matters. The proxy has to pass on the `Host` header and to set `X-Forwarded-Proto`.
+
+### Browsing the models
+
+"Browse models" on the page "New run" opens a list of everything there is to choose from, to search, filter and pick several at once. Without ModelHarbor, that is what the provider offers. With it, the list has ModelHarbor's whole catalog as well, each model once:
+
+| | |
+|---|---|
+| Ready | The provider has it. One that a run skips unless it is named says so, and can be picked |
+| Copied first | ModelHarbor would [copy it to the SSD for its test](#a-model-that-is-not-on-the-ssd), with the size and the tier it comes from |
+| Cannot be tested | With the reason, such as a draft model, one that is not known to work with the engine, or one that does not fit now. It cannot be picked |
+
+- **Filters:** the name, whether a model can be tested, and whether only ModelHarbor lists it. For what ModelHarbor knows, also the quantization, format, size, the tiers with a verified copy and your tags there. A filter never drops a pick.
+- "Done" puts the picks on the page, where you can remove them. "Cancel" and Esc change nothing.
+- **Through Berth,** only what Berth lists can be picked. The rest of the catalog says that Berth does not list it. When none of Berth's models come from ModelHarbor, the catalog is left out.
+- When ModelHarbor does not answer, the models of the provider are there all the same, with the reason why the others are not.
+- Looking only reads. It sends no token, and copies and loads nothing.
+- Without JavaScript, the search, the filters for what ModelHarbor knows and "Cancel" are missing, and the picks show only in the plan.
 
 ### For another program
 

@@ -588,8 +588,9 @@ def test_a_name_is_never_taken_for_an_option(app, run):
 def test_models_that_have_to_be_picked_or_copied_are_listed_apart(app, with_harbor, glm):
     text = with_harbor().replace("    type: omlx\n", "    type: omlx\n    skip: [Phi-5]\n")
     page = app(text).get("/new")
-    assert "ModelHarbor would copy these to ssd first glm-5 17.0 GB from nas" in page.text
-    assert "1 that a run skips unless you pick them Phi-5" in page.text
+    on_the_page, _, among_all = page.text.partition("Models for studio")
+    assert "glm-5" not in on_the_page and "Copied from nas to ssd first" in among_all
+    assert "1 that a run skips unless you pick them Phi-5" in on_the_page
 
 
 def test_a_provider_that_is_away_can_be_asked_again(app, omlx):
@@ -648,7 +649,7 @@ modelharbor:
 """)
         page = browser.get("/new")
         assert "Until someone can, no sample is valid" in page.text
-        assert "no model copied for a test through Berth" in page.text
+        assert "is not listed: none of Berth's models come from ModelHarbor" in page.text
 
         browser.press(page, "Show the plan", model=["phi-5-q4:coding"])
         browser.press(browser.wait_for("Start this run?"), "Start")
