@@ -26,7 +26,11 @@
     <dt>Type</dt><dd>{{ provider.type }}</dd>
     <dt>Address</dt><dd>{{ provider.address }}</dd>
     {% if provider.skip %}<dt>Skips</dt><dd>{% for name in provider.skip %}<span class="block">{{ name }}</span>{% endfor %}<small>Tested only when you pick them.</small></dd>{% endif %}
-    {% if provider.ssd_bytes_per_s %}<dt>SSD</dt><dd>reads {{ "{:g}".format(provider.ssd_bytes_per_s / 1e9) }} GB per second<small>A faster load came from memory.</small></dd>{% endif %}
+    {% set typed = "{:g} GB per second".format(provider.ssd_bytes_per_s / 1e9) if provider.ssd_bytes_per_s %}
+    {% set judged %}A load more than {{ "{:.0%}".format(margin) }} faster came from memory.{% endset %}
+    {% if drive and drive.bytes_per_s %}<dt>SSD</dt><dd>reads {{ "{:.1f}".format(drive.bytes_per_s / 1e9) }} GB per second<small>Measured by ModelHarbor's agent on {{ drive.host }}, {{ wording.moment(drive.measured) }}. {{ judged }}</small>{% if typed %}<small>The {{ typed }} set here count only when ModelHarbor has no speed.</small>{% endif %}</dd>
+    {% elif typed %}<dt>SSD</dt><dd>reads {{ typed }}<small>{{ judged }}</small>{% if drive %}<small>As set here, because {{ drive.problem }}.</small>{% endif %}</dd>
+    {% elif drive %}<dt>SSD</dt><dd>Read speed unknown<small>Nobody can tell whether a load came from memory, because {{ drive.problem }}.</small></dd>{% endif %}
     {% if provider.modelharbor_engine %}<dt>ModelHarbor</dt><dd>calls it {{ provider.modelharbor_engine }}</dd>{% endif %}
     {% if provider.berth %}<dt>Berth</dt><dd>{{ provider.berth.address }}<small>On the same host. It says what else is loaded there.</small></dd>{% endif %}
     <dt>Set up in</dt><dd>{{ settings.of_providers or settings.where }}<small>{% if settings.of_providers %}Stored with the results{% else %}The config file. To change it here, <a href="/providers/copy">copy the providers to the results</a>.{% endif %}</small></dd>

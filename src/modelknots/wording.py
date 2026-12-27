@@ -12,7 +12,7 @@ from modelknots.config import Config, ProviderConfig
 from modelknots.judging import Sample, State
 from modelknots.modelharbor import Brought, CopiedModel, Copyable, Loan, gb
 from modelknots.providers.base import Active, Snapshot
-from modelknots.results import Load, StoredRun, StoredTest
+from modelknots.results import Load, SsdSpeed, StoredRun, StoredTest
 
 NOTHING = "-"
 """For a part the test did not get to."""
@@ -55,6 +55,22 @@ def not_stored(run: int, cut_off: Choice | None) -> str:
         else "All that was measured is stored"
     )
     return f"run {run} is not stored to its end. {so}"
+
+
+def ssd(speed: SsdSpeed, provider: str, said: str | None = None) -> list[str]:
+    """How fast it reads and who says so. Nothing for a run without a ModelHarbor. `said` is what
+    the reader was told right before."""
+    if speed.is_measured and speed.bytes_per_s:
+        return [
+            f"SSD       reads {bytes_speed(speed.bytes_per_s)}, measured by ModelHarbor's agent"
+        ]
+    if not speed.not_measured_because:
+        return []
+    is_said = speed.not_measured_because == said
+    why = "for the same reason" if is_said else f"because {speed.not_measured_because}"
+    if speed.bytes_per_s:
+        return [f"SSD       reads {bytes_speed(speed.bytes_per_s)}, as set for {provider}, {why}"]
+    return [f"SSD       read speed unknown, {why}"]
 
 
 def when(run: StoredRun) -> str:

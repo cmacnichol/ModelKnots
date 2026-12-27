@@ -44,10 +44,10 @@ from modelknots import (
 )
 from modelknots.command import Command
 from modelknots.comparing import Entry
-from modelknots.modelharbor import EngineOf, ModelHarbor, WholeCatalog, engines_of
+from modelknots.modelharbor import EngineOf, ModelHarbor, WholeCatalog, drive_of, engines_of
 from modelknots.problems import Problem
 from modelknots.providers.base import DEFAULT, Snapshot, engine_name
-from modelknots.results import FAILED, TESTED, Place, Results, StoredRun, with_providers
+from modelknots.results import FAILED, MARGIN, TESTED, Place, Results, StoredRun, with_providers
 from modelknots.service import Service
 from modelknots.storage import NoResults, StorageFailed
 from modelknots.stored_providers import ChangedMeanwhile, NoProviders
@@ -624,12 +624,14 @@ class _Pages:
             trouble = str(problem)
         # A check takes a while, and someone may have changed the provider meanwhile.
         outdated = check is not None and check.setup != setup
+        harbor = settings.modelharbor
         return self._page(
             "provider.html", request,
             settings=settings, provider=setup, keys=_keys(setup), trouble=trouble,
             removing=self._removing(settings, setup) if setup.is_stored else None,
             seen=provider_form.mark(setup),
             check=None if outdated else check, outdated=outdated,
+            drive=drive_of(harbor, setup) if harbor else None, margin=MARGIN,
         )
 
     def _removing(self, settings: config.Config, setup: config.ProviderConfig) -> dict[str, Any]:
@@ -664,25 +666,26 @@ class _Pages:
         settings, _ = self._settings_so_far()
         if _are_in_the_file(settings):
             return _to("/providers/copy")
-        return self._form_of_provider(request, provider_form.EMPTY)
+        return self._form_of_provider(request, settings, provider_form.EMPTY)
 
     def edit_provider(self, request: Request, form: FormData) -> Response:
-        setup = self._settings().provider(request.query_params.get("name", ""))
+        settings = self._settings()
+        setup = settings.provider(request.query_params.get("name", ""))
         if not setup.is_stored:
             return _to("/providers/copy")
         return self._form_of_provider(
-            request, provider_form.of(setup), seen=provider_form.mark(setup)
+            request, settings, provider_form.of(setup), seen=provider_form.mark(setup)
         )
 
     def _form_of_provider(
-        self, request: Request, filled: provider_form.Filled, *,
+        self, request: Request, settings: config.Config, filled: provider_form.Filled, *,
         seen: str = "", trouble: str = "", has_changed: bool = False, code: int = 200,
     ) -> Response:
         """`seen` is what the provider was like when the user began to edit it."""
         return self._page(
             "provider_form.html", request, code=code,
             filled=filled, seen=seen, trouble=trouble, has_changed=has_changed,
-            types=list(providers.TYPES),
+            types=list(providers.TYPES), harbor=settings.modelharbor, margin=MARGIN,
         )
 
     def save_provider(self, request: Request, form: FormData) -> Response:
@@ -704,13 +707,13 @@ class _Pages:
             before = store.providers.find(_line(form, "name")) if seen else None
             if before and provider_form.mark(before) != seen:
                 return self._form_of_provider(
-                    request, filled, seen=seen, has_changed=True, code=409
+                    request, settings, filled, seen=seen, has_changed=True, code=409
                 )
             if not before and filled.values["name"] in [each.name for each in settings.providers]:
                 filled = provider_form.name_is_taken(filled)
             after = filled.provider
             if not after:
-                return self._form_of_provider(request, filled, seen=seen, code=400)
+                return self._form_of_provider(request, settings, filled, seen=seen, code=400)
             questions = provider_form.questions(before, after, store.jobs.all())
             agreed = provider_form.mark(questions, before, after)
             if questions and _line(form, "agreed") != agreed:
@@ -723,15 +726,15 @@ class _Pages:
                     store.change_provider(before, after)
                 elif not store.providers.add_missing([after]):
                     return self._form_of_provider(
-                        request, provider_form.name_is_taken(filled), code=400
+                        request, settings, provider_form.name_is_taken(filled), code=400
                     )
             except ChangedMeanwhile:
                 return self._form_of_provider(
-                    request, filled, seen=seen, has_changed=True, code=409
+                    request, settings, filled, seen=seen, has_changed=True, code=409
                 )
             except Problem as problem:
                 return self._form_of_provider(
-                    request, filled, seen=seen, trouble=str(problem), code=400
+                    request, settings, filled, seen=seen, trouble=str(problem), code=400
                 )
         return _to(_link("/providers/show", name=after.name))
 
@@ -764,9 +767,8 @@ class _Pages:
         found: dict[str, EngineOf] = {}
         problem = None
         if harbor:
-            others = [each for each in settings.providers if each.name not in through_berth]
             try:
-                found = engines_of(harbor, others)
+                found = engines_of(harbor, settings.providers)
             except Problem as trouble:
                 problem = str(trouble)
         known = [name for name, engine in found.items() if not engine.problem]
@@ -779,7 +781,7 @@ class _Pages:
                 each.name for each in settings.providers
                 if each.name in known or each.name in through_berth
             ],
-            copied=known,
+            copied=[name for name in known if name not in through_berth],
         )
 
     # Logging in

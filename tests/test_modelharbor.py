@@ -442,6 +442,7 @@ def test_only_reading_requests_go_to_modelharbor_and_nothing_private(start_with,
     assert set(harbor.received) == {
         ("GET", "/api/engines"),
         ("GET", "/api/tiers"),
+        ("GET", "/api/agents"),
         ("GET", "/api/catalog/artifacts"),
     }
     sent = [value for headers in harbor.headers for value in headers.values()]

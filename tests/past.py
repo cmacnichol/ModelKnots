@@ -13,7 +13,7 @@ from modelknots.choosing import Choice
 from modelknots.config import ProviderConfig
 from modelknots.configuration import Configuration, Part
 from modelknots.judging import VALID, Sample, State, Verdict
-from modelknots.modelharbor import Artifact, Copied, Copyable, Loan, Origin
+from modelknots.modelharbor import Artifact, Copied, Copyable, Drive, Loan, Origin
 from modelknots.prompt import Prompt
 from modelknots.providers.base import Answer, Snapshot
 from modelknots.results import Place, Results
@@ -147,6 +147,7 @@ def past_run(
     output_tokens: int = 512,
     ended: bool = True,
     ssd_bytes_per_s: float | None = 7.4e9,
+    drive: Drive | None = None,
     where: Place | None = None,
 ) -> int:
     """Stores a run and returns its number."""
@@ -162,7 +163,8 @@ def past_run(
     )
     with closing(Results(where or place(), create=True)) as store:
         snapshot = Snapshot(engine, version, (), ())
-        run = store.start_run(setup, snapshot, Prompt("night.txt", prompt), output_tokens)
+        text = Prompt("night.txt", prompt)
+        run = store.start_run(setup, snapshot, text, output_tokens, drive=drive)
         for test in tests or (Past(),):
             test.write(store, run)
         if ended:

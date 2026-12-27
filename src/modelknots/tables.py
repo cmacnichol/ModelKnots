@@ -7,7 +7,7 @@ from contextlib import suppress
 from modelknots.problems import Problem
 from modelknots.storage import NoResults, Storage
 
-LAYOUT = 13
+LAYOUT = 14
 """Kept with the tables, in a file as its `user_version`. Raise it with every change of them, and
 add the way from the one before to `CHANGES`."""
 TABLES = (
@@ -28,7 +28,9 @@ TABLES = (
         ssd_bytes_per_s REAL,
         note TEXT,
         computer TEXT,
-        job TEXT
+        job TEXT,
+        ssd_measured INTEGER,
+        ssd_unknown_reason TEXT
     )
     """,
     """
@@ -219,9 +221,11 @@ test has a `load_s` only for a load after which the first answer never came. Wit
 load happened within the first answer: `load_s` is then the engine's own time for it, if it reports
 one, and the times of the answer hold it too. The speeds never do. `loaded_bytes` is how much each
 load of the test read, and `was_loaded` whether the model was loaded when the run began. A load came
-from memory when its `load_bytes_per_s` is above the run's `ssd_bytes_per_s`, which the config file
-had for the SSD. The speed of a load and the fingerprint are there for queries: ModelKnots itself
-calculates them again. `host_before` and `host_after` are what Berth saw on the host, as JSON. They
+from memory when its `load_bytes_per_s` is more than 20% above the run's `ssd_bytes_per_s`, which is
+how fast the SSD reads. With `ssd_measured`, ModelHarbor's agent had measured that. Otherwise the
+user had set it for the provider, and `ssd_unknown_reason` says why ModelHarbor had none. The speed
+of a load and the fingerprint are there for queries: ModelKnots itself calculates them again.
+`host_before` and `host_after` are what Berth saw on the host, as JSON. They
 are empty without a Berth, and `problem` in them says why nothing could be checked.
 `memory_used_bytes` is what the engine measured for the model after its load, so without the memory
 that a long prompt takes besides. `note` is what the user wrote about the run, `computer` the name
@@ -509,6 +513,12 @@ CHANGES = {
             stored TEXT NOT NULL
         )
         """,
+    ),
+    13: (
+        "ALTER TABLE run ADD COLUMN ssd_measured INTEGER",
+        "ALTER TABLE run ADD COLUMN ssd_unknown_reason TEXT",
+        # Since then a load has to be clearly faster than the SSD to count as one from memory.
+        "DELETE FROM figures",
     ),
 }
 """What turns tables with this layout into those of the next. These stay as they are when `TABLES`

@@ -460,6 +460,7 @@ def _run_until(
     host = _idle_host(berth)
 
     began = harbor.look()
+    drive = harbor.drive()
 
     width = len(str(len(choices)))
     print(f"Provider  {setup.name} at {setup.address}")
@@ -481,6 +482,9 @@ def _run_until(
         print(wording.headed("Skips", list(dict.fromkeys(chosen.refused.values()))))
     if settings.modelharbor:
         _say_which_are_known(began, chosen)
+        speed = results.SsdSpeed.for_run(setup, drive)
+        for line in wording.ssd(speed, setup.name, said=began.problem):
+            print(line)
     if snapshot.is_fixed:
         unloads = f"nothing, because {setup.name} serves only this model"
         meaning = "The model stays loaded, so its load and the end-to-end time are not measured."
@@ -524,7 +528,7 @@ def _run_until(
         at_the_end.callback(reservation.end)
         reservation.begin(_say)
     run_id = store.start_run(
-        setup, snapshot, text, order.output_tokens, order.note, order.job
+        setup, snapshot, text, order.output_tokens, order.note, order.job, drive
     )
     if order.due:
         store.jobs.set_run(order.due, run_id)

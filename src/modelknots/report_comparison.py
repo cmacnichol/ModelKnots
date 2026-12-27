@@ -94,7 +94,8 @@ class _Contrast:
             *((IN_FIRST, note) for note in first.notes if note not in second.notes),
             *((IN_SECOND, note) for note in second.notes if note not in first.notes),
         ]
-        return cls(comparing.differences(one, other), [] if was_skipped else unknown, notes)
+        apart = [*comparing.differences(one, other), *comparing.other_ssd(first, second)]
+        return cls(apart, [] if was_skipped else unknown, notes)
 
     @classmethod
     def shared(cls, several: Sequence[Self]) -> Self:

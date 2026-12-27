@@ -237,13 +237,20 @@ def test_an_engine_without_a_current_report_does_not_count(app, harbor, with_har
     assert shown_of(page)["Names"] == "For no provider now"
 
 
-def test_a_provider_that_is_berth_needs_no_engine(app, harbor, with_harbor):
+def test_a_provider_that_is_berth_needs_an_engine_only_for_the_ssd(app, harbor, with_harbor):
     door = (
         "  - {name: door, type: berth, address: 'http://192.0.2.5', key_env: A_KEY, "
         "admin_key_env: B_KEY}\n"
     )
-    page = app(with_harbor().replace("\nmodelharbor:", f"{door}modelharbor:")).get("/integrations")
-    assert page.rows[1].startswith("door Needs none.")
+    text = with_harbor().replace("\nmodelharbor:", f"{door}modelharbor:")
+    browser = app(text)
+    page = browser.get("/integrations")
+    assert "Only the read speed of the SSD needs it" in page.rows[1]
+    harbor.engines.append(Engine(type="berth", url="http://192.0.2.5"))
+    assert browser.get("/integrations").rows[1] == (
+        "door host-2/berth Only for the read speed of the SSD. Berth itself says which revision it "
+        "has loaded Found"
+    )
     shown = shown_of(page)
     assert "Results of studio, door name" in shown["Names"]
     assert shown["Copies"].startswith("A model that is not on the SSD can be copied for its test "

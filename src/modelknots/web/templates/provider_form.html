@@ -49,8 +49,8 @@
       <textarea name="skip" rows="3" spellcheck="false" placeholder="Some-Large-Model-8bit">{{ filled.values.skip }}</textarea>
       {{ about("skip", "One in each line, spelled as the provider lists them. They are tested only when you pick them.") }}
     </label>
-    {{ line("ssd_read_gb_per_s", "SSD, in GB per second", "How fast the SSD of its host reads. A faster load came from memory. Empty when you do not know.", "7.4") }}
-    {{ line("modelharbor_engine", "Engine in ModelHarbor", "What ModelHarbor calls it. Only needed when ModelKnots cannot tell by the address.", "studio/omlx", "not-berth") }}
+    {{ line("ssd_read_gb_per_s", "SSD, in GB per second", ("Only for when ModelHarbor has no speed. Its agent measures how fast the SSD of the host reads. " if harbor else "How fast the SSD of its host reads. ") ~ "A load more than " ~ "{:.0%}".format(margin) ~ " faster came from memory. Empty when you do not know.", "7.4") }}
+    {{ line("modelharbor_engine", "Engine in ModelHarbor", "What ModelHarbor calls it. Only needed when ModelKnots cannot tell by the address.", "studio/omlx") }}
   </div>
 </section>
 <section class="card not-berth">

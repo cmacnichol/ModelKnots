@@ -231,7 +231,15 @@ def test_different_speeds_of_the_ssd_are_named(run, compare):
     shown = compare()
 
     assert shown.line("Load") == "Load from memory 1.50 s"
-    assert shown.under("Differs")[0] == "ssd_read_gb_per_s from 1 to 7.4"
+    assert shown.under("Differs")[0] == "read speed of the SSD from 1 GB/s to 7.4 GB/s"
+
+
+def test_another_speed_of_the_ssd_is_not_named_when_it_changes_nothing(run, compare):
+    # Each load is at 2 GB/s. No two measurements of an SSD are quite the same.
+    past_run(ssd_bytes_per_s=12.5e9)
+    past_run(ssd_bytes_per_s=14e9)
+
+    assert compare().under("Differs") == ["nothing that is known"]
 
 
 def test_the_load_before_an_invalid_first_answer_is_neither_marked_nor_unknown(run, compare):

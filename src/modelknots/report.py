@@ -22,6 +22,7 @@ def show(run: StoredRun, *, configuration: bool = False, answers: bool = False) 
         f"Engine    {engine_name(run.engine, run.engine_version)}, through {run.provider}",
         wording.prompt(run),
         *_started(run),
+        *wording.ssd(run.ssd, run.provider),
         *wording.note(run.note),
     ]
     for test in run.tests:
@@ -339,6 +340,8 @@ def _of_load(run: StoredRun, test: StoredTest, load: Load) -> list[str]:
         why = (
             "the size of the model is unknown"
             if load.bytes_per_s is None
+            else "the read speed of the SSD is unknown"
+            if run.ssd.not_measured_because
             else f"ssd_read_gb_per_s was not set for {run.provider}"
         )
         notes.append(f"cannot tell whether from memory: {why}")

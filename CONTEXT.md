@@ -131,5 +131,5 @@ Copying the runs of a results file into the database, each only once. The file s
 _Avoid_: import, migration
 
 **Load from memory**:
-A load faster than the SSD can read, so the files were still in the operating system's file cache. It is stored but left out of load-time comparisons.
+A load clearly faster than the SSD can read, by more than 20%, so the files were still in the operating system's file cache. It is stored but left out of load-time comparisons.
 _Avoid_: warm load

@@ -32,8 +32,8 @@ Each entry under `providers` is one provider, a connection through which ModelKn
 | `key_env` | No | The name of the environment variable that holds the key, in capitals with an underscore. oMLX needs its main key, `llama-server` the one it was started with, and Berth an inference key |
 | `admin_key_env` | For `berth` only | The same for Berth's admin key. Berth needs both |
 | `skip` | No | Models never to test unless you name them |
-| `ssd_read_gb_per_s` | No | How many GB per second the SSD of the provider's host reads, such as `7.4`. ModelKnots needs it to [recognise loads from memory](#the-load) |
-| `modelharbor_engine` | No | What ModelHarbor calls this engine, such as `studio/omlx`. Only needed when ModelKnots [cannot tell](#the-artifact) |
+| `ssd_read_gb_per_s` | No | How many GB per second the SSD of the provider's host reads, such as `7.4`. With it, ModelKnots [recognises loads from memory](#the-load). With ModelHarbor, it only counts when ModelHarbor's agent has no speed |
+| `modelharbor_engine` | No | What ModelHarbor calls this engine, such as `studio/omlx` or `studio/berth`. Only needed when ModelKnots [cannot tell](#the-artifact) |
 | `berth` | No | The Berth on the provider's host, see below. Not for a provider of type `berth` |
 
 The key itself stays out of the file. ModelKnots reads it from the variable and never prints it. When that variable is not set, ModelKnots reads the key from the file that a variable of the same name with `_FILE` at its end names, such as `MODELKNOTS_STUDIO_KEY_FILE`. That is how Docker hands over secrets, and it works for the password of a database too. ModelKnots connects directly and ignores a proxy set for the computer.
@@ -120,7 +120,7 @@ ModelKnots needs both keys. Berth answers prompts only with an inference key, an
 | Resident models | A run unloads them too, and they stay unloaded until someone asks for them or Berth starts again. After a run that had [reserved the host](#a-berth-that-can-reserve-its-host), Berth loads them again |
 | Memory | What Berth measured when the model was loaded, never what it reserves. "Unknown" when it had measured nothing by then |
 | Prompt cache | Each engine gets the switch that it understands. `mlx-serve` has none, so each prompt begins with a line of its own |
-| Artifact | With ModelHarbor's address, the one whose revision Berth has loaded. That works when Berth has its models from ModelHarbor's catalog, and `modelharbor_engine` is not needed. A local artifact has no revision to know it by and is unknown |
+| Artifact | With ModelHarbor's address, the one whose revision Berth has loaded. That works when Berth has its models from ModelHarbor's catalog. `modelharbor_engine` is not needed for it, only for the [read speed of the SSD](#the-load) when ModelHarbor's agent reads Berth at `127.0.0.1`. A local artifact has no revision to know it by and is unknown |
 | Copies for a test | ModelKnots has no model copied through a provider of this type |
 
 **Berth does not tell everything about its engines**, and that limits what a result can say:
@@ -297,7 +297,7 @@ docker compose -f docker/temporary-servers.yml cp db:/tmp/modelknots.dump data/m
 
 ### In Docker
 
-ModelKnots also runs in a container. There is no published image yet, so build it in this folder. It has the driver for PostgreSQL and the web app, and no key, password or config:
+ModelKnots also runs in a container. The image has the driver for PostgreSQL and the web app, and no key, password or config. That of the release is `ghcr.io/cmacnichol/modelknots:v1.0.0`. The first two examples below build their own in this folder instead, as this does:
 
 ```powershell
 docker build -t modelknots .
@@ -415,7 +415,7 @@ docker compose -f docker/compose.yml cp db:/tmp/modelknots.dump data/modelknots.
 
 `docker stack deploy` needs a Swarm. `docker swarm init` makes one, also of a single computer. The commands here are for a terminal on one of its managers, in the folder of this repository.
 
-1. **The image** of the release is `ghcr.io/cmacnichol/modelknots:v1.0.0`, for amd64 and arm64. The example names it already. If you build one yourself, it has to be where every node of the Swarm can get it, such as in a registry of your own:
+1. **The image** of the release is for amd64 and arm64, and the example names it already. If you build one yourself, it has to be where every node of the Swarm can get it, such as in a registry of your own:
 
    ```bash
    docker build -t registry.example.lan/modelknots:1.0.0 .
@@ -654,15 +654,25 @@ Beside the load time stands how much of the model's files was read and how fast,
   Load                 1.20 s  longest, 17.2 GB at 14.31 GB/s, from memory, since the SSD reads 7.40 GB/s, loaded when the run began
 ```
 
-The operating system keeps files that were read shortly before in memory. A load of such a model can be faster than the SSD allows, and then its time says nothing about the SSD. Set `ssd_read_gb_per_s` to what a disk speed test shows for reading a large file, and ModelKnots marks every faster load as "from memory". When results are [compared](#comparing-results), its time is left out.
+The operating system keeps files that were read shortly before in memory. A load of such a model can be faster than the SSD allows, and then its time says nothing about the SSD. When ModelKnots knows how fast the SSD reads, it marks every load that was more than 20% faster as "from memory". The margin is there because two measurements of the same SSD are not quite the same. When results are [compared](#comparing-results), the time of such a load is left out.
+
+**With ModelHarbor, the speed comes from its agent**, which measures the drive by itself. ModelKnots asks for it at the start of each run and takes that of the serving tier on the provider's host. It starts no measurement. The last one also counts while the agent is not connected. Without ModelHarbor, or when it has no speed, `ssd_read_gb_per_s` of the provider counts. Set it to what a disk speed test shows for reading a large file.
+
+With ModelHarbor in the config file, a run says which of the two it took before it asks whether to start, and `show` says it again:
+
+```text
+SSD       reads 12.47 GB/s, measured by ModelHarbor's agent
+```
+
+Otherwise the line has the reason: ModelHarbor does not answer or is too old, it lists no engine for the provider, its host has no agent, or the agent has not measured the drive. None of this stops a run. When ModelKnots cannot tell which engine is the provider's, [`modelharbor_engine`](#the-artifact) helps.
 
 | | When |
 |---|---|
-| From memory | The load was faster than the SSD reads. The mark is wrong when the engine reports too large a size. oMLX does that for a model folder that also holds weights no load reads, such as a second copy of them |
+| From memory | The load was more than 20% faster than the SSD reads. The mark is wrong when the engine reports too large a size. oMLX does that for a model folder that also holds weights no load reads, such as a second copy of them |
 | No mark | It was not. A part of the files may still have come from memory. Loading is also more than reading, so a small model can stay below the SSD's speed even when all of it came from memory |
-| Cannot tell | `ssd_read_gb_per_s` was not set for that run, or the size is unknown. The engine did not report it, or the model was gone right after its first answer |
+| Cannot tell | The read speed of the SSD was unknown to that run, or the size of the model is. The engine did not report it, or the model was gone right after its first answer |
 
-A result keeps the SSD speed that was set when it was measured. A later change counts for new runs only, and a comparison names it under "Differs".
+A result keeps the SSD speed that counted when it was measured. A later one counts for new runs only. A comparison names two speeds under "Differs" when one of the loads would be judged differently with the other speed.
 
 The size comes from the engine. When oMLX leaves out a part of a model, such as the one that sees images, only the rest counts. A load whose time was not measured has none of these marks, but a comparison says under "Unknown" that it may have come from memory. In the summary of a run, `*` marks an end-to-end time with a load from memory.
 
@@ -1069,7 +1079,7 @@ These numbers come from the simulated services. Below each median is the range o
 
 **Look at the size of a difference, and compare again when it is small.** With three samples each, about 1 in 10 comparisons of equally fast tests shows a difference by chance.
 
-"Differs" names whatever is not the same and may affect the speed, with both values: the provider and its address, the engine and its version, the model's name in it, the preset, the artifact, every setting and the host. It also names different values of `ssd_read_gb_per_s`. With [Berth](#other-models-on-the-host), it names the other models on the host too, and which of them were in use. "Unknown" names what could differ without ModelKnots being able to tell. "Notes" repeats a note that only one of the two results has.
+"Differs" names whatever is not the same and may affect the speed, with both values: the provider and its address, the engine and its version, the model's name in it, the preset, the artifact, every setting and the host. It also names the read speeds of the SSD, when they decide whether a [load came from memory](#the-load). With [Berth](#other-models-on-the-host), it names the other models on the host too, and which of them were in use. "Unknown" names what could differ without ModelKnots being able to tell. "Notes" repeats a note that only one of the two results has.
 
 ### Two tests
 
@@ -1214,4 +1224,4 @@ $env:MODELKNOTS_TEST_GGUF = "C:/models/small-chat-model.gguf"
 uv run pytest tests/test_real_llama_server.py
 ```
 
-Guidelines for contributors and coding agents are in [AGENTS.md](AGENTS.md).
+What each release contains is in [CHANGELOG.md](CHANGELOG.md), and how to report a security problem in [SECURITY.md](SECURITY.md). Guidelines for contributors and coding agents are in [AGENTS.md](AGENTS.md).

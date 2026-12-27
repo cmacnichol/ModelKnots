@@ -2,7 +2,7 @@
 
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import median
 
 from modelknots.configuration import Part, in_words, unlike
@@ -270,17 +270,14 @@ CONFIGURATION = (
 WITH_NOTES = ("settings of the model", "decisions of the engine")
 """Without these, nobody can tell whether a note still holds."""
 ENGINE_VERSION = "engine version"
-SSD = "ssd_read_gb_per_s"
-"""What the user had set. It changes no speed, but decides which loads came from memory."""
 ON_HOST = "other models on the host"
 COMPUTER = "computer of ModelKnots"
 """Its own clock is the official one, and holds the way to the provider too."""
-NEVER_NAMED = (SSD, COMPUTER)
-"""What nobody has to be told when it is unknown. The second one is in every result from before it
-was recorded."""
+NEVER_NAMED = (COMPUTER,)
+"""What nobody has to be told when it is unknown. It is so in every result from before it was
+recorded."""
 type Conditions = dict[str, Part | None]
-"""Whatever a test was carried out with that may affect its speed, and `SSD`. What is unknown is
-None."""
+"""Whatever a test was carried out with that may affect its speed. What is unknown is None."""
 
 
 def conditions(entry: Entry) -> Conditions:
@@ -291,7 +288,6 @@ def conditions(entry: Entry) -> Conditions:
         "address": run.address,
         "engine": run.engine,
         ENGINE_VERSION: run.engine_version,
-        SSD: test.ssd_bytes_per_s and f"{test.ssd_bytes_per_s / 1e9:g}",
         COMPUTER: run.computer,
         "name in the engine": test.choice.model,
         "preset": test.choice.preset,
@@ -358,6 +354,21 @@ def differences(first: Conditions, second: Conditions) -> list[Difference]:
     ]
 
 
+def other_ssd(first: Entry, second: Entry) -> list[Difference]:
+    """The read speed of the SSD, when one of the two loads would be judged differently with that of
+    the other test. It changes no speed, and no two measurements of it are the same."""
+    speeds = [
+        speed for entry in (first, second) if (speed := entry.test.ssd_bytes_per_s) is not None
+    ]
+    if len(speeds) < 2 or not any(
+        load and replace(load, ssd_bytes_per_s=speed).is_from_memory != load.is_from_memory
+        for load in (first.load, second.load)
+        for speed in speeds
+    ):
+        return []
+    return [Difference("read speed of the SSD", *(f"{speed / 1e9:.4g} GB/s" for speed in speeds))]
+
+
 def unknown(entry: Entry, *, with_host: bool) -> list[str]:
     """`with_host` is whether to name the other models on the host too."""
     left_out = NEVER_NAMED if with_host else (*NEVER_NAMED, ON_HOST)
@@ -399,6 +410,7 @@ def follow(entries: Sequence[Entry]) -> list[Step]:
     with_host = has_host_check(entries)
     steps = []
     last_known: Conditions = {}
+    last_with_ssd: Entry | None = None
     notes: list[str] = []
     for entry in entries:
         if entry.test.skip_reason:
@@ -413,13 +425,18 @@ def follow(entries: Sequence[Entry]) -> list[Step]:
         steps.append(
             Step(
                 entry,
-                changes=differences(last_known, now),
+                changes=[
+                    *differences(last_known, now),
+                    *(other_ssd(last_with_ssd, entry) if last_with_ssd else []),
+                ],
                 notes=new,
                 ended_notes=gone,
                 unknown=unknown(entry, with_host=with_host),
             )
         )
         last_known |= {name: part for name, part in now.items() if part or name not in last_known}
+        if entry.test.ssd_bytes_per_s:
+            last_with_ssd = entry
         notes = [note for note in notes if note not in gone] + new
     return steps
 

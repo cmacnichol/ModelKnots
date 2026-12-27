@@ -16,7 +16,7 @@ FIELDS = (
     "name", "type", "address", *KEYS, "berth_address", "skip", "modelharbor_engine",
     "ssd_read_gb_per_s",
 )
-NOT_THROUGH_BERTH = ("berth_address", "berth_key_env", "modelharbor_engine")
+NOT_THROUGH_BERTH = ("berth_address", "berth_key_env")
 """What a provider of that type does not take. The admin key is what only that one takes."""
 NEEDED = "This is needed"
 NOT_SHOWN = "What you wrote is not shown again, because it may be a key"

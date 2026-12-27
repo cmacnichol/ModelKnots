@@ -91,8 +91,9 @@ def test_a_type_gets_only_the_settings_that_it_takes(app):
         )
     door, mac = in_results()
 
-    assert (door.admin_key_env, door.berth, door.modelharbor_engine) == ("AN_ADMIN_KEY", None, None)
-    assert mac.admin_key_env is None and mac.berth and mac.modelharbor_engine == "a/b"
+    assert (door.admin_key_env, door.berth) == ("AN_ADMIN_KEY", None)
+    assert mac.admin_key_env is None and mac.berth
+    assert door.modelharbor_engine == mac.modelharbor_engine == "a/b"
 
 
 @pytest.mark.parametrize(("filled", "field", "why"), [

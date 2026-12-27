@@ -208,7 +208,7 @@ def test_a_refresh_that_cannot_come_is_not_waited_for(start_with, omlx, agent, k
 def test_a_modelharbor_that_is_gone_meanwhile_refreshes_nothing(start_with, harbor, omlx, agent):
     def look(path: str) -> None:
         agent.look(path)
-        if agent.looks == 3:
+        if agent.looks == 4:
             harbor.answers = (503, b"", {})
 
     harbor.on_request = look

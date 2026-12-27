@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from modelknots import __version__
 from modelknots.berth import HostCheck, Moment
@@ -27,6 +27,7 @@ from modelknots.modelharbor import (
     Copied,
     CopiedModel,
     Copyable,
+    Drive,
     Loan,
     Origin,
 )
@@ -63,6 +64,29 @@ AT_ONCE = 100
 
 
 @dataclass(frozen=True)
+class SsdSpeed:
+    """How fast the SSD of the provider's host reads, as it counts for one run."""
+
+    bytes_per_s: float | None = None
+    is_measured: bool = False
+    """By ModelHarbor's agent. Otherwise the user had set it for the provider."""
+    not_measured_because: str | None = None
+    """None also without a ModelHarbor, or when the run was stored before this was recorded."""
+
+    @classmethod
+    def for_run(cls, provider: ProviderConfig, drive: Drive | None) -> Self:
+        """`drive` is what ModelHarbor knows, when there is one."""
+        if drive and drive.bytes_per_s:
+            return cls(drive.bytes_per_s, True)
+        return cls(provider.ssd_bytes_per_s, False, drive.problem if drive else None)
+
+
+MARGIN = 0.2
+"""How much faster than the SSD reads a load has to be, as a share, to count as one from memory. Two
+measurements of the same SSD were 14% apart."""
+
+
+@dataclass(frozen=True)
 class Load:
     """One whose time was measured."""
 
@@ -70,7 +94,7 @@ class Load:
     bytes: int | None
     """How much of the model's files it read, if that is known."""
     ssd_bytes_per_s: float | None
-    """How fast the SSD reads, if the user had set it."""
+    """How fast the SSD reads, if that is known."""
 
     @property
     def bytes_per_s(self) -> float | None:
@@ -81,7 +105,7 @@ class Load:
         """None when nobody can tell."""
         if self.bytes_per_s is None or self.ssd_bytes_per_s is None:
             return None
-        return self.bytes_per_s > self.ssd_bytes_per_s
+        return self.bytes_per_s > self.ssd_bytes_per_s * (1 + MARGIN)
 
 
 @dataclass(frozen=True)
@@ -222,6 +246,7 @@ class StoredRun:
     """The one that ModelKnots ran on. None when it was stored before this was recorded."""
     job: str | None
     """The one it was started for, if it was."""
+    ssd: SsdSpeed
     tests: tuple[StoredTest, ...]
 
 
@@ -357,8 +382,10 @@ class Results:
         output_tokens: int,
         note: str | None = None,
         job: str | None = None,
+        drive: Drive | None = None,
     ) -> int:
         """From now on until `close`, other windows see that the run is going on."""
+        ssd = SsdSpeed.for_run(provider, drive)
         return self._storage.begin_run(dict(
             started=now(),
             provider=provider.name,
@@ -370,7 +397,9 @@ class Results:
             prompt_fingerprint=prompt.fingerprint,
             output_tokens=output_tokens,
             modelknots_version=__version__,
-            ssd_bytes_per_s=provider.ssd_bytes_per_s,
+            ssd_bytes_per_s=ssd.bytes_per_s,
+            ssd_measured=ssd.is_measured,
+            ssd_unknown_reason=ssd.not_measured_because,
             note=note,
             computer=this_computer(),
             job=job,
@@ -836,6 +865,9 @@ def _run(run: Row, rows: _Rows, *, is_going_on: bool) -> StoredRun:
         note=run["note"],
         computer=run["computer"],
         job=run["job"],
+        ssd=SsdSpeed(
+            run["ssd_bytes_per_s"], bool(run["ssd_measured"]), run["ssd_unknown_reason"]
+        ),
         tests=tuple(tests),
     )
 

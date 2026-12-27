@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from modelknots.config import ModelHarborConfig, ProviderConfig
+from modelknots.config import FASTEST_SSD, ModelHarborConfig, ProviderConfig
 from modelknots.http import CONNECT_S, Api
 from modelknots.problems import Problem
 from modelknots.providers.base import skip_reason_by_name
@@ -464,6 +464,37 @@ def engines_of(
     )
 
 
+@dataclass(frozen=True)
+class Drive:
+    """How fast the SSD of a provider's host reads, as ModelHarbor's agent there measured it."""
+
+    bytes_per_s: float | None = None
+    measured: datetime | None = None
+    host: str | None = None
+    problem: str | None = None
+    """Why there is no speed."""
+
+
+def drive_of(setup: ModelHarborConfig, provider: ProviderConfig) -> Drive:
+    """For a page, which does not wait long. Never fails."""
+    return _drive(_reading(setup, connect_s=GLANCE_S), provider, GLANCE_S)
+
+
+def _drive(api: Api, provider: ProviderConfig, within_s: float) -> Drive:
+    """That of the serving tier. The last one also counts while the agent or the engine is away,
+    because a drive hardly changes."""
+    try:
+        host = api.get(
+            "/api/engines", lambda answer: _host_of(provider, answer), within_s=within_s
+        )
+        serving = api.get("/api/tiers", _serving, within_s=within_s)
+        return api.get(
+            "/api/agents", lambda answer: _measured(*host, serving, answer), within_s=within_s
+        )
+    except Problem as problem:
+        return Drive(problem=str(problem))
+
+
 def _reading(setup: ModelHarborConfig, connect_s: float = CONNECT_S) -> Api:
     return Api(
         "ModelHarbor", setup.address, refused="asks for a login", unclear="Check its address",
@@ -514,6 +545,10 @@ class ModelHarbor:
             )
         except Problem as problem:
             return Catalog(problem=str(problem))
+
+    def drive(self) -> Drive | None:
+        """None without a ModelHarbor. Never fails."""
+        return _drive(self._api, self._provider, ANSWER_S) if self._api else None
 
     def library(self) -> Library:
         """Raises a problem when it cannot tell."""
@@ -723,6 +758,39 @@ def _engine_of(provider: ProviderConfig, answer: Any) -> tuple[str, Any]:
             f"{named}: {_names(found)}"
         )
     return found[0]
+
+
+def _host_of(provider: ProviderConfig, answer: Any) -> tuple[str, int | None]:
+    """The host of the provider's engine, and the number of the agent there. ModelHarbor's own agent
+    has none."""
+    _, engine = _engine_of(provider, answer)
+    return next(
+        (host["host"], host["agent_id"])
+        for host in answer["hosts"]
+        if any(each is engine for each in host["engines"])
+    )
+
+
+def _measured(host: str, agent: int | None, serving: Collection[str], answer: Any) -> Drive:
+    found = answer["local"] if agent is None else next(
+        (each for each in answer["agents"] if each["id"] == agent), None
+    )
+    if found is None:
+        raise Problem(f"ModelHarbor has no agent on {host}")
+    whose = f"ModelHarbor's agent on {host}"
+    tiers = [tier for tier in found["tiers"] if tier["tier"] in serving]
+    if len(tiers) != 1:
+        raise Problem(f"{whose} reports {'more than one' if tiers else 'no'} serving tier")
+    [tier] = tiers
+    if "read_speed" not in tier:
+        raise Problem("this ModelHarbor is too old to tell how fast the SSD reads")
+    speed = tier["read_speed"]
+    if speed is None:
+        why = _text(tier["read_speed_why"]) or "no read speed"
+        raise Problem(f"{whose} says about {tier['tier']}: {why}")
+    if isinstance(speed, bool) or not 0 < speed <= FASTEST_SSD * 1e9:
+        raise ValueError
+    return Drive(float(speed), datetime.fromisoformat(tier["read_speed_at"]), host)
 
 
 def _awaits_refresh(engine: Any) -> bool:

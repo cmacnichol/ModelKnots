@@ -39,10 +39,9 @@
     {% set engine = found.get(each.name) %}
     <li>
       <a class="strong" href="{{ link('/providers/show', name=each.name) }}">{{ each.name }}</a>
-      {% if each.name in through_berth %}<span class="grow">Needs none. Berth itself says which revision it has loaded</span><span class="badge">Not needed</span>
-      {% elif not engine %}<span class="grow quiet">Nobody can tell while ModelHarbor does not answer</span><span class="badge">Unknown</span>
-      {% elif engine.name %}<span class="grow">{{ engine.name }}{% if engine.problem %}<small>{{ engine.problem }}</small>{% endif %}</span><span class="badge {{ 'warn' if engine.problem else 'good' }}">{{ "No report" if engine.problem else "Found" }}</span>
-      {% else %}<span class="grow">{{ engine.problem }}{% if "modelharbor_engine" not in engine.problem %}<small>The setting modelharbor_engine {{ each.place_of_settings }} settles it.</small>{% endif %}{% if each.is_stored %}<small><a href="{{ link('/providers/edit', name=each.name) }}">Edit {{ each.name }}</a></small>{% endif %}</span><span class="badge warn">None found</span>{% endif %}
+      {% if not engine %}<span class="grow quiet">Nobody can tell while ModelHarbor does not answer</span><span class="badge">Unknown</span>
+      {% elif engine.name %}<span class="grow">{{ engine.name }}{% if each.name in through_berth %}<small>Only for the read speed of the SSD. Berth itself says which revision it has loaded</small>{% elif engine.problem %}<small>{{ engine.problem }}</small>{% endif %}</span>{% set is_old = engine.problem and each.name not in through_berth %}<span class="badge {{ 'warn' if is_old else 'good' }}">{{ "No report" if is_old else "Found" }}</span>
+      {% else %}<span class="grow">{{ engine.problem }}{% if each.name in through_berth %}<small>Only the read speed of the SSD needs it. Berth itself says which revision it has loaded.</small>{% endif %}{% if "modelharbor_engine" not in engine.problem %}<small>The setting modelharbor_engine {{ each.place_of_settings }} settles it.</small>{% endif %}{% if each.is_stored %}<small><a href="{{ link('/providers/edit', name=each.name) }}">Edit {{ each.name }}</a></small>{% endif %}</span><span class="badge warn">None found</span>{% endif %}
     </li>
     {% endfor %}
   </ul>

@@ -280,6 +280,13 @@ class FakeModelHarbor:
     """How often an agent stops within a copy, so that the job is taken up again from its start."""
     route: str | None = None
     """The only tier that its agents can copy from, when it is not the fastest with a copy."""
+    read_speed: float | None = None
+    """Of the serving tier's drive, in bytes per second, as the agent of each host measured it."""
+    read_speed_why: str | None = "not measured yet: a job runs on the tier"
+    """Why there is none."""
+    is_older: bool = False
+    """Whether it does not know yet that an agent can measure that."""
+    hosts_without_agent: tuple[int, ...] = ()
     clock_is_off: timedelta = timedelta(days=3)
     """How far its clock is ahead of the one of this computer."""
     asked: list[dict[str, Any]] = field(default_factory=list)
@@ -347,6 +354,17 @@ class FakeModelHarbor:
                 "engine_interval_s": 15.0,
                 "stale_after_s": 45.0,
             },
+            ("GET", "/api/agents"): {
+                "local": {"active": False, "tiers": [], "engines": []},
+                "agents": [
+                    # The report stays when the agent is away.
+                    {"id": number, "name": f"host-{number}", "status": "inactive",
+                     "tiers": [self._report(tier) for tier in self.roles], "engines": []}
+                    for number in range(1, len(self.engines) + 1)
+                    if number not in self.hosts_without_agent
+                ],
+                "ping_interval_s": 60,
+            },
             ("GET", "/api/jobs"): {
                 "jobs": [job.listed(self.steps) for job in reversed(self._all_jobs())],
                 "waiting": self._waiting(),
@@ -371,6 +389,20 @@ class FakeModelHarbor:
             # Afterwards, so whoever asks right after a request does not find a job for it yet.
             self._work()
         return 404 if found is None else 200, body, {"Content-Type": "application/json"}
+
+    def _report(self, tier: str) -> dict[str, Any]:
+        """What an agent says about a tier."""
+        report: dict[str, Any] = {"tier": tier, "present": True, "reached": True}
+        if self.is_older:
+            return report
+        speed, why = self.read_speed, self.read_speed_why
+        if tier != self.serving:
+            speed, why = None, "not measured: it is a network share"
+        return report | {
+            "read_speed": speed,
+            "read_speed_at": None if speed is None else "2026-12-27T10:03:20+00:00",
+            "read_speed_why": why if speed is None else None,
+        }
 
     def _space(self, tier: str) -> dict[str, Any]:
         used = sum(each.bytes or 0 for each in self.artifacts if tier in each.copies)
