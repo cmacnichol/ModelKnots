@@ -4,7 +4,7 @@
 
 ### Issue tracker
 
-GitHub Issues in `cmacnichol/ModelKnots`, through the `gh` CLI. Everyone can read the issues once the repository is public, so use placeholders, never real environment values. See `docs/agents/issue-tracker.md`.
+GitHub Issues in `cmacnichol/ModelKnots`, through the `gh` CLI. Everyone can read the issues, so use placeholders, never real environment values. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
