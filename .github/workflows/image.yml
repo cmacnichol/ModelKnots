@@ -33,8 +33,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Buildx writes GitHub's event into the provenance of an image, into the log and into the record
+      # of the build. That event has account details of whoever pushed the tag. It takes all three
+      # settings to keep them out.
       - uses: docker/build-push-action@v7
+        env:
+          BUILDX_METADATA_PROVENANCE: disabled
+          DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           push: true
+          provenance: false
           platforms: linux/amd64,linux/arm64
           tags: ${{ steps.image.outputs.tags }}
