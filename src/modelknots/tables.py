@@ -7,10 +7,22 @@ from contextlib import suppress
 from modelknots.problems import Problem
 from modelknots.storage import NoResults, Storage
 
-LAYOUT = 14
+LAYOUT = 15
 """Kept with the tables, in a file as its `user_version`. Raise it with every change of them, and
 add the way from the one before to `CHANGES`."""
 TABLES = (
+    """
+    CREATE TABLE matchup (
+        id INTEGER PRIMARY KEY,
+        started TEXT NOT NULL,
+        ended TEXT,
+        sides TEXT NOT NULL,
+        rounds INTEGER NOT NULL,
+        prompt_name TEXT NOT NULL,
+        prompt_fingerprint TEXT NOT NULL,
+        output_tokens INTEGER NOT NULL
+    )
+    """,
     """
     CREATE TABLE run (
         id INTEGER PRIMARY KEY,
@@ -30,7 +42,10 @@ TABLES = (
         computer TEXT,
         job TEXT,
         ssd_measured INTEGER,
-        ssd_unknown_reason TEXT
+        ssd_unknown_reason TEXT,
+        matchup_id INTEGER REFERENCES matchup (id),
+        matchup_round INTEGER,
+        matchup_side INTEGER
     )
     """,
     """
@@ -261,7 +276,12 @@ job, also of one that is gone. Without a `run_id` it is still waiting, unless it
 `reason` says why there is no run. `service` has one row, for the service that had the jobs last.
 A `provider` has what an entry of the config file has. As soon as there is one, those of the config
 file do not count any more. `key_env`, `admin_key_env` and `berth_key_env` are the **names** of
-environment variables. No key is in any table. `skip` is a list as JSON."""
+environment variables. No key is in any table. `skip` is a list as JSON.
+A `matchup` tests one model through several `sides`, which are JSON: for each the `provider`, its
+`address`, the `model` and the `preset`. Each side in each round is a run of its own, with the
+`matchup_id`, the `matchup_round` and the `matchup_side`, both from 1. Such a run is in no series
+and has no `figures`. The `was_loaded` of its test is about the beginning of the matchup. A matchup
+that has `ended` without all of its runs was interrupted."""
 NAMES = tuple(name for table in TABLES for name in re.findall(r"CREATE TABLE (\w+)", table))
 CHANGES = {
     1: (
@@ -519,6 +539,23 @@ CHANGES = {
         "ALTER TABLE run ADD COLUMN ssd_unknown_reason TEXT",
         # Since then a load has to be clearly faster than the SSD to count as one from memory.
         "DELETE FROM figures",
+    ),
+    14: (
+        """
+        CREATE TABLE matchup (
+            id INTEGER PRIMARY KEY,
+            started TEXT NOT NULL,
+            ended TEXT,
+            sides TEXT NOT NULL,
+            rounds INTEGER NOT NULL,
+            prompt_name TEXT NOT NULL,
+            prompt_fingerprint TEXT NOT NULL,
+            output_tokens INTEGER NOT NULL
+        )
+        """,
+        "ALTER TABLE run ADD COLUMN matchup_id INTEGER REFERENCES matchup (id)",
+        "ALTER TABLE run ADD COLUMN matchup_round INTEGER",
+        "ALTER TABLE run ADD COLUMN matchup_side INTEGER",
     ),
 }
 """What turns tables with this layout into those of the next. These stay as they are when `TABLES`

@@ -285,8 +285,7 @@ class _Pages:
         if isinstance(wanted, int):
             raise Problem(f"{wanted} is a run. A series is of a test, such as {wanted}/NAME")
         with self._stored() as store:
-            chosen = lookup.find(store, wanted)
-            entries = [Entry(run, test) for run in store.read_all() for test in run.tests]
+            chosen, entries = lookup.in_series(store, wanted)
         steps = comparing.follow(comparing.series(chosen, entries).tests)
         return self._page(
             "series.html", request,

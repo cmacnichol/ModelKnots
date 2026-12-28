@@ -2,6 +2,7 @@
 {% block title %}Run {{ run.id }}{% endblock %}
 {% block main %}
 {% call ui.head("Run", "Run " ~ run.id, wording.when(run) ~ ", " ~ run.engine ~ " " ~ (run.engine_version or "") ~ " through " ~ run.provider ~ ". " ~ run.prompt_name ~ ", " ~ "{:,}".format(run.output_tokens) ~ " tokens out") %}
+{% if run.turn %}<span class="badge">Matchup {{ run.turn.matchup }}, round {{ run.turn.round }}, side {{ run.turn.side }}</span>{% endif %}
 {% if run.job %}<a class="badge" href="{{ link('/jobs/show', name=run.job) }}">Job {{ run.job }}</a>{% endif %}
 {% if run.computer %}<span class="badge">From {{ run.computer }}</span>{% endif %}
 {{ ui.outcome(run) }}
@@ -16,7 +17,7 @@
     {% for entry in entries %}
     {% set test = entry.test %}
     <tr>
-      <th scope="row"><a href="{{ link('/series', test=run.id ~ '/' ~ test.choice.names[0]) }}">{{ test.choice.model }}</a></th>
+      <th scope="row">{% if run.turn %}{{ test.choice.model }}{% else %}<a href="{{ link('/series', test=run.id ~ '/' ~ test.choice.names[0]) }}">{{ test.choice.model }}</a>{% endif %}</th>
       <td>{{ test.choice.preset }}</td>
       {% if wording.trouble(test) %}
       <td colspan="7"><span class="badge {{ 'info' if test.is_going_on else 'bad' if test.error else 'warn' }}">{{ test.outcome }}</span> {{ test.skip_reason or test.error }}</td>

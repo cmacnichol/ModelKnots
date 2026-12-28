@@ -57,6 +57,7 @@ ADDED = {
     12: {"run": ("computer", "job"), "job_start": (), "job": (), "prompt": (), "service": ()},
     13: {"provider": ()},
     14: {"run": ("ssd_measured", "ssd_unknown_reason")},
+    15: {"run": ("matchup_id", "matchup_round", "matchup_side"), "matchup": ()},
 }
 """The columns that came with each layout of the results file. A table without any is new itself."""
 
@@ -189,7 +190,7 @@ def run(
             (tmp_path / "config" / "modelknots.yml").write_text(config, encoding="utf-8")
         elif (
             SERVER
-            and arguments[0] in ("show", "compare", "series", "note")
+            and arguments[0] in ("show", "compare", "series", "note", "matchup")
             and not (tmp_path / "config").exists()
         ):
             # These do without a config file, but not without the name of the database.

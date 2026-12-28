@@ -5,6 +5,8 @@ What each release of ModelKnots contains, for the people who use it. [CONTEXT.md
 ## Not released yet
 
 - Each test records whether its model is MLX or GGUF, also without ModelHarbor. A comparison of two tests names the formats when they differ.
+- `modelknots matchup run` tests one model through several engines after one question, in rounds, and `modelknots matchup show` puts the results beside each other. The sides can go through one Berth, through several direct providers, or both.
+- **The first command of this version changes the tables of the results (layout 15).** Version 1.0.0 then refuses them, and there is no way back but a copy made before. So update everything that uses a database at the same time.
 
 ## 1.0.0
 

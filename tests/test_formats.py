@@ -10,7 +10,6 @@ from fake_llama_server import Model as LlamaModel
 from fake_omlx import Model
 from past import QWEN, Past, artifact, past_run
 
-from modelknots import tables
 from modelknots.modelharbor import Artifact
 
 ADMIN_KEY_ENV = "MODELKNOTS_TEST_ADMIN_KEY"
@@ -155,7 +154,3 @@ def test_a_format_that_becomes_known_is_no_change_in_a_series(run):
 
     assert shown.code == 0, shown.err
     assert "format" not in shown.out
-
-
-def test_the_tables_are_those_of_1_0_0():
-    assert tables.LAYOUT == 14

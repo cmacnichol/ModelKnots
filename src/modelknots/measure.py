@@ -4,8 +4,9 @@ measured samples."""
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 
 from modelknots import clock
 from modelknots.berth import HostCheck, Moment
@@ -85,6 +86,9 @@ class Plan:
     """What earlier runs had copied and ModelHarbor may be at work on during this one."""
     latest_end: datetime | None = None
     """No test begins after it, and no copy for one. What is in progress goes on to its end."""
+    others: Mapping[str, Provider] = field(default_factory=dict)
+    """The providers of the other sides of a matchup, by name. Nothing may be in memory or in use
+    there when a load begins."""
 
     def why_too_late(self) -> str | None:
         """For a test that is about to begin."""
@@ -100,6 +104,13 @@ class Plan:
         return [*self.leftovers, *self.each_copy()]
 
 
+@dataclass(frozen=True)
+class Ending:
+    left_loaded: str | None
+    """What may still be in memory and why, when not everything could be unloaded at the end."""
+    was_interrupted: bool
+
+
 class _Skipped(Exception):
     """The test did not load the model, for this reason."""
 
@@ -110,11 +121,11 @@ class _WaitedTooLong(Problem):
 
 def carry_out(
     provider: Provider, results: Results, run_id: int, plan: Plan, say: Say
-) -> str | None:
-    """Stores everything it measures as soon as it has it. Returns what may still be in memory and
-    why, when not everything could be unloaded at the end. Each copy knows itself what is left. When
+) -> Ending:
+    """Stores everything it measures as soon as it has it. Each copy knows itself what is left. When
     nothing can be stored any more, the run ends early, and `results` know why."""
     stored = 0
+    was_interrupted = False
 
     def start_test(choice: Choice) -> int:
         return results.start_test(run_id, choice, was_loaded=choice.model in plan.loaded)
@@ -137,6 +148,7 @@ def carry_out(
                     if copy.is_held:
                         _give_back(provider, copy, say)
         except KeyboardInterrupt:
+            was_interrupted = True
             reason = "the run was interrupted before this test"
             for choice in plan.choices[stored:]:
                 results.end_test(start_test(choice), skip_reason=reason)
@@ -149,12 +161,12 @@ def carry_out(
                 # Again, when someone was so impatient as to interrupt that too.
                 copy.put_back()
         finally:
-            left_loaded = None if plan.is_fixed else _leave_empty(provider, say)
+            left_loaded = None if plan.is_fixed else leave_empty(provider, say)
     if not results.failure:
         results.end_run(run_id)
     for copy in plan.may_move():
         copy.look_again()
-    return left_loaded
+    return Ending(left_loaded, was_interrupted)
 
 
 def _test(
@@ -203,6 +215,8 @@ class _TestInProgress:
     plan: Plan
     choice: Choice
     say: Say
+    out_of_sight: dict[str, None] = field(default_factory=dict)
+    """Those of the `others` that nobody could look into, once that is found out."""
 
     def get_copied(self, copy: CopyForTest) -> Choice:
         """Returns what to test, by the name the engine has for it."""
@@ -246,6 +260,7 @@ class _TestInProgress:
                 self._take_samples()
             finally:
                 self._read_configuration_again(before)
+                self._tell_who_was_out_of_sight()
                 self._check_host("after")
         finally:
             self._identify(artifact, format)
@@ -303,6 +318,7 @@ class _TestInProgress:
     def _empty(self, *, only_when_idle: bool = False) -> Snapshot:
         """When the engine is ready for a load: nothing is in use, nothing in memory, and no refresh
         of ModelHarbor will come in between."""
+        self._empty_the_others(only_when_idle=only_when_idle)
         snapshot = self._wait_for_others(only_when_idle=only_when_idle)
         if not self.plan.refresh_is_pending:
             return snapshot
@@ -324,6 +340,38 @@ class _TestInProgress:
             self._wait_for_others(only_when_idle=only_when_idle)
         # Someone may have loaded a model while ModelHarbor was asked.
         return self._wait_for_others(only_when_idle=only_when_idle)
+
+    def _empty_the_others(self, *, only_when_idle: bool) -> None:
+        """One that does not answer keeps no other side from being tested: its engine may have
+        crashed. But then nobody can tell what it has in memory."""
+        for name, provider in self.plan.others.items():
+            if name in self.out_of_sight:
+                continue
+            try:
+                snapshot = _clear(
+                    provider, partial(self._say_of, name), only_when_idle=only_when_idle
+                )
+            except Problem as problem:
+                try:
+                    provider.look()
+                except Problem:
+                    self.out_of_sight[name] = None
+                    continue
+                raise _WaitedTooLong(f"{name}: {problem}") from None
+            if snapshot.busy():
+                raise _WaitedTooLong(f"{name}: {_still(snapshot)}")
+            if snapshot.unseen:
+                self.out_of_sight[name] = None
+
+    def _say_of(self, name: str, line: str) -> None:
+        self.say(f"{name}: {line}")
+
+    def _tell_who_was_out_of_sight(self) -> None:
+        if self.out_of_sight:
+            names = " and ".join(self.out_of_sight)
+            verdict = Verdict(State.UNVERIFIED, f"nobody could tell what {names} had in memory")
+            self.results.add_to_verdicts(self.test_id, verdict)
+            self.say(f"note: {verdict.reason}")
 
     def _wait_for_transfers(self) -> None:
         """Until ModelHarbor is at work on nothing that a run had asked for and given up on."""
@@ -481,8 +529,9 @@ def _still(snapshot: Snapshot) -> str:
     )
 
 
-def _leave_empty(provider: Provider, say: Say) -> str | None:
-    say("\nMaking sure that nothing stays loaded")
+def leave_empty(provider: Provider, say: Say, name: str | None = None) -> str | None:
+    """Returns what may still be in memory and why, if anything. `name` is for one of several."""
+    say(f"\nMaking sure that nothing stays loaded{f' in {name}' if name else ''}")
     try:
         snapshot = _clear(provider, say)
     except Problem as problem:

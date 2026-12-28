@@ -78,7 +78,7 @@ def stop(start_with, glm, monkeypatch, capsys):
             while_alive(copying.CopyForTest, "put_back")
             while_alive(copying.CopyForTest, "wait_until_taken_off")
             while_alive(measure, "_clear")
-            while_alive(measure, "_leave_empty")
+            while_alive(measure, "leave_empty")
             with pytest.raises(Killed):
                 start_with(models=("glm-5",), **how)
         capsys.readouterr()

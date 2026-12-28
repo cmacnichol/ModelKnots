@@ -12,6 +12,7 @@
       <a class="strong" href="/runs/{{ run.id }}">Run {{ run.id }}</a>
       <span class="grow">{{ names(run, 4) }}{% if run.note %}<small>{{ run.note }}</small>{% endif %}</span>
       <span class="quiet">{{ run.engine }} {{ run.engine_version or "" }}, through {{ run.provider }}</span>
+      {% if run.turn %}<span class="badge">Matchup {{ run.turn.matchup }}</span>{% endif %}
       {% if run.job %}<span class="badge">{{ run.job }}</span>{% endif %}
       {{ ui.outcome(run) }}<time>{{ wording.when(run) }}</time>
     </li>

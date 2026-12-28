@@ -5,7 +5,7 @@ database is PostgreSQL's own, because nothing is taken over into a file."""
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import batched
 from pathlib import Path
 from typing import Any
@@ -22,7 +22,8 @@ PARTS = {
     "copied": ("copy_id", "copy"),
 }
 """What belongs to a run: the column of each table that names what it is a part of, and in which
-table that is. That one comes first. `figures` is calculated anew afterwards."""
+table that is. That one comes first. `figures` is calculated anew afterwards. A matchup is no part
+of a run but holds several, so `_take_matchups` sees to it before them."""
 IDENTITY = (
     "started", "provider", "address", "prompt_fingerprint", "output_tokens", "modelknots_version"
 )
@@ -41,6 +42,8 @@ class Taken:
     """Those that the database had already. They stay as they are there."""
     cut_off: Sequence[int]
     """Those of them that have ended in the file since, but not in the database."""
+    matchups: Mapping[int, int] = field(default_factory=dict)
+    """Those of the new runs, in the same way."""
     new_providers: Sequence[str] = ()
     known_providers: Sequence[str] = ()
     """The names that the database had already. Its providers stay as they are."""
@@ -86,7 +89,7 @@ def _take(runs: Sequence[Row], old: Storage, new: Storage) -> Taken:
     # Until this is over, no other run begins, and nobody else takes the same runs over. Those that
     # are going on can still store their results.
     new.execute("LOCK TABLE run IN SHARE ROW EXCLUSIVE MODE")
-    there = new.execute(f"SELECT id, ended, {', '.join(IDENTITY)} FROM run ORDER BY id")
+    there = new.execute(f"SELECT id, ended, matchup_id, {', '.join(IDENTITY)} FROM run ORDER BY id")
     known = _known(runs, there)
     missing = [run for run in runs if run["id"] not in known]
     without_end = {run["id"] for run in there if not run["ended"]}
@@ -98,7 +101,22 @@ def _take(runs: Sequence[Row], old: Storage, new: Storage) -> Taken:
         numbers = {run["id"]: number for number, run in enumerate(missing, after)}
     else:
         numbers = {run["id"]: run["id"] for run in missing}
-    _insert(new, "run", [dict(run) | {"id": numbers[run["id"]]} for run in missing])
+    of_known = {run["id"]: run["matchup_id"] for run in there}
+    matchups, new_matchups = _take_matchups(
+        missing,
+        # One of which only some of the runs are there goes on with the others.
+        {
+            run["matchup_id"]: of_known[known[run["id"]]]
+            for run in runs
+            if run["matchup_id"] and run["id"] in known
+        },
+        old,
+        new,
+    )
+    _insert(new, "run", [
+        dict(run) | {"id": numbers[run["id"]], "matchup_id": matchups.get(run["matchup_id"])}
+        for run in missing
+    ])
 
     found = {"run": numbers}
     for table, (column, whole) in PARTS.items():
@@ -107,21 +125,40 @@ def _take(runs: Sequence[Row], old: Storage, new: Storage) -> Taken:
             for row in old.execute(f"SELECT * FROM {table} ORDER BY id")
             if row[column] in found[whole]
         ]
-        # These are taken from the counter, because a run that is going on takes some too.
-        free = new.execute(
-            "SELECT nextval(pg_get_serial_sequence(?, 'id')) AS id FROM generate_series(1, ?)",
-            (table, len(rows)),
-        )
-        found[table] = {
-            row["id"]: number["id"] for row, number in zip(rows, free, strict=True)
-        }
+        found[table] = _numbered(new, table, rows)
         _insert(new, table, [
             row | {"id": found[table][row["id"]], column: found[whole][row[column]]}
             for row in rows
         ])
     # Unlike `nextval`, this is undone too when something fails.
     new.execute(f"ALTER TABLE run ALTER COLUMN id RESTART WITH {max(numbers.values()) + 1}")
-    return Taken(numbers, known, cut_off)
+    return Taken(numbers, known, cut_off, new_matchups)
+
+
+def _numbered(new: Storage, table: str, rows: Sequence[Mapping[str, Any]]) -> dict[int, int]:
+    """The number that each gets. They are taken from the counter, because a run that is going on
+    takes some too."""
+    free = new.execute(
+        "SELECT nextval(pg_get_serial_sequence(?, 'id')) AS id FROM generate_series(1, ?)",
+        (table, len(rows)),
+    )
+    return {row["id"]: number["id"] for row, number in zip(rows, free, strict=True)}
+
+
+def _take_matchups(
+    missing: Sequence[Row], known: Mapping[int, int], old: Storage, new: Storage
+) -> tuple[dict[int, int], dict[int, int]]:
+    """The number in the database of each matchup that the `missing` runs are part of, and of those
+    alone that were not there. `known` are the others."""
+    wanted = {run["matchup_id"] for run in missing if run["matchup_id"]} - set(known)
+    rows = [
+        dict(row)
+        for row in old.execute("SELECT * FROM matchup ORDER BY id")
+        if row["id"] in wanted
+    ]
+    numbers = _numbered(new, "matchup", rows)
+    _insert(new, "matchup", [row | {"id": numbers[row["id"]]} for row in rows])
+    return {**known, **numbers}, numbers
 
 
 def _take_providers(providers: Sequence[Row], new: Storage) -> tuple[list[str], list[str]]:

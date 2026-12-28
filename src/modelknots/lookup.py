@@ -1,11 +1,12 @@
 """Which stored runs and tests the user means, on the command line and in the web app."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from modelknots import report_comparison
 from modelknots.comparing import Entry, is_same_request
 from modelknots.problems import Problem
-from modelknots.results import Results
+from modelknots.results import Results, StoredRun
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,25 @@ def run_or_test(text: str) -> int | TestName:
 
 def find(store: Results, wanted: TestName) -> Entry:
     """A whole name counts before a name with a preset."""
-    runs = [store.read(wanted.run)] if wanted.run else store.read_all()[::-1]
+    return _find([store.read(wanted.run)] if wanted.run else store.read_all()[::-1], wanted)
+
+
+def in_series(store: Results, wanted: TestName) -> tuple[Entry, list[Entry]]:
+    """That test, and all those that its series can be made of. The runs of matchups are in none."""
+    runs = [run for run in store.read_all() if not run.turn]
+    if wanted.run is None:
+        chosen = _find(runs[::-1], wanted)
+    else:
+        chosen = find(store, wanted)
+        if turn := chosen.run.turn:
+            raise Problem(
+                f"run {wanted.run} is part of matchup {turn.matchup}, so it is in no series. "
+                f"`modelknots matchup show {turn.matchup}` shows what it was held against"
+            )
+    return chosen, [Entry(run, test) for run in runs for test in run.tests]
+
+
+def _find(runs: Sequence[StoredRun], wanted: TestName) -> Entry:
     for run in runs:
         for test in sorted(run.tests, key=lambda test: test.choice.model != wanted.name):
             if wanted.name in test.choice.names:

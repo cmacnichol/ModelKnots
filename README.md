@@ -240,7 +240,7 @@ Into      the database modelknots at db-01.example.lan:5432
 Taken     runs 1 to 20, as runs 1 to 20
 ```
 
-Everything comes over: the tests with their samples and configurations, the notes, and what a stopped run left on the SSD, which the next `run` then offers to undo. So do the [providers that are stored](#providers-stored-with-the-results) in the file, except for names that the database has already. ModelKnots only reads the file, also one from an older version.
+Everything comes over: the tests with their samples and configurations, the notes, and what a stopped run left on the SSD, which the next `run` then offers to undo. So do matchups, which get new numbers like the runs, and the [providers that are stored](#providers-stored-with-the-results) in the file, except for names that the database has already. ModelKnots only reads the file, also one from an older version.
 
 - **In an empty database the runs keep their numbers.** Beside other runs they get new ones, and "Taken" says which. `show`, `compare` and `series` go by when a run began and not by its number, so the older runs still come first.
 - **You can do it again**, for example after another run with `--results`. Only the runs that the database does not have yet come over. The others are listed under "Known" and stay as they are in the database, also when their note has changed in the file since.
@@ -973,6 +973,8 @@ Two runs at once would unload each other's models. So a run does not start while
 error: studio is being tested by run 12 since 23:04. Nothing was started
 ```
 
+A [matchup](#one-model-across-several-engines) keeps all its providers to itself until it has ended. A job that is due meanwhile waits.
+
 **ModelKnots knows only of runs that go into the same results.** One with a file of its own and one with the database do not see each other. That is a reason to use the [database](#results-in-postgresql) on every computer once a service starts jobs.
 
 ## The web app
@@ -1128,6 +1130,49 @@ Model     mlx-community/Qwen3-30B-4bit, 4bit
 Each change is marked above the first test that was carried out with it, and so is a note about the settings that begins ("Note") or ends ("No longer"). It does not start a new series. What you [wrote about a run](#a-note-about-a-run) is above its test ("Run note"). When something was unknown for a test, the next one for which it is known is compared with the last one before.
 
 The series is the one that the latest test of that name is part of. `RUN/NAME` shows that of an older test, for example with another prompt. "Left out" counts the tests of the same model and preset that belong to another series, and those of another model that had the same name. When a run tested one model under two names, only one of the two is in the series. The [marks](#what-the-copy-took) behind an end-to-end time are explained below the table.
+
+### One model across several engines
+
+A **matchup** tests one model through two or more **sides**, one after the other, and shows them beside each other. A side is a provider and what it calls the model, or `NAME:PRESET`:
+
+```powershell
+uv run modelknots matchup run --side studio-omlx Qwen3-30B-4bit --side studio-llama Qwen3-30B-Q4 --prompt three-men-in-a-boat --rounds 2
+```
+
+The sides can be an alias or a workload of [Berth](#berth) for each engine, several direct providers, or both. They can have other formats and quantizations. ModelKnots cannot tell that two builds are of one model: you say so by naming them.
+
+**It asks once, and then unloads every model of all these providers**, before each test and at the end. The plan before the question names them all, with the order of the tests. Two rounds are the default, and each round begins with the next side.
+
+- Before each test, nothing may be loaded or in use in any of the providers. ModelKnots waits up to 5 minutes for a request to end, and then skips the test. It looks only before a load: what someone starts in another side's engine during the samples goes unnoticed.
+- A side that fails or is skipped leaves the others running. When an engine does not answer any more, the others are still tested. Their samples are then unverified, because nobody can tell what it has in memory.
+- Ctrl+C ends the whole matchup and unloads what was loaded.
+- Nothing is copied. A model that ModelHarbor would have to bring to the SSD first is refused.
+- A `llama-server` that was started with one model cannot unload it. It can be a side, but its model holds memory while the others are tested, and the plan and the result say so.
+
+> [!WARNING]
+> Never test an engine directly that Berth uses. Berth unloads what it did not load. ModelKnots cannot tell whether a direct provider is on Berth's host, so the plan warns whenever a matchup has both.
+
+This shows the latest matchup, or the one with a number:
+
+```powershell
+uv run modelknots matchup show 1
+```
+
+It has the build of each side, the median and the range of its samples over all rounds, and the load and end-to-end time of each round:
+
+```text
+Rounds    2. Each begins with the next side
+  Round  Side    Run            Load    End to end
+  1      1        12          2.50 s        4.02 s
+  1      2        13          3.10 s        4.75 s
+  2      2        14          1.20 s        2.85 s  the load can come from the file cache: after the first round
+  2      1        15     from memory       2.73 s*  the load can come from the file cache: after the first round
+  * with a load from memory
+```
+
+**Only the first load of a set of files is a fair one.** After that, the files can still be in the memory of the host. So every load of a later round is marked, and in the first round that of a side whose files another side has read before, or may have. A matchup does not name a winner yet.
+
+Each test of a matchup is a run with a number, which `show` and `compare` take like any other. These runs are in no [series](#one-series-over-time) and have no [figures for charts](#figures-for-charts), because they were made under other conditions than the history of a model.
 
 ### Which tests belong together
 

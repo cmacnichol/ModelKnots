@@ -233,6 +233,26 @@ def test_what_was_measured_is_shown_also_when_the_cleaning_up_is_interrupted(
     assert "note: run 1 is not stored to its end" in result.out
 
 
+def test_a_matchup_stops_too_and_shows_what_it_could_not_store(
+    start, run, omlx, studio, cable, monkeypatch
+):
+    assert start(answer="n").code == 1
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+    omlx.on_chat = lambda number: number == 7 and cable.cut()
+
+    result = run(
+        "matchup", "run", "--side", "studio", QWEN, "--side", "studio", GEMMA,
+        "--prompt", "prompt.txt", config=studio,
+    )
+
+    assert result.code == 1 and result.err.startswith("error: ")
+    assert len(omlx.chats) == 7 and not any(model.loaded for model in omlx.models)
+    assert "note: matchup 1 is not stored to its end. Of Gemma-4, default preset" in result.out
+    shown = result.out.partition("Matchup   1, ")[2]
+    assert "Median of 3" in shown
+    assert "failed: the results could not be stored any more" in shown
+
+
 def test_a_model_that_stays_loaded_is_named_all_the_same(start, omlx, cable, monkeypatch):
     monkeypatch.setattr(measure, "BUSY_S", 0.05)
     phi = omlx.models[2]
@@ -642,9 +662,9 @@ def reader(monkeypatch):
     [
         ([], "permission denied for database"),
         (["USAGE ON SCHEMA modelknots", "SELECT ON ALL TABLES IN SCHEMA modelknots"],
-         "permission denied for table run"),
+         "permission denied for table matchup"),
         (["USAGE ON SCHEMA modelknots", "SELECT, INSERT ON ALL TABLES IN SCHEMA modelknots"],
-         "permission denied for table run"),
+         "permission denied for table matchup"),
         (["USAGE ON SCHEMA modelknots",
           "SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA modelknots"],
          "permission denied for sequence"),

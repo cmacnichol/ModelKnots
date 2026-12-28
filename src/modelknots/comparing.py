@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from statistics import median
 
 from modelknots.configuration import Part, in_words, unlike
-from modelknots.judging import Sample, State
+from modelknots.judging import Sample, State, for_median
 from modelknots.measure import SAMPLES
 from modelknots.modelharbor import Artifact
 from modelknots.providers import SETTINGS_BY_NAME
@@ -224,8 +224,18 @@ MEASURES = (
 
 def values(test: StoredTest, measure: Measure) -> list[float]:
     """Of the samples that count."""
-    found = [measure.value(sample.answer) for sample in test.usable]
+    return values_of(test.usable, measure)
+
+
+def values_of(samples: Sequence[Sample], measure: Measure) -> list[float]:
+    found = [measure.value(sample.answer) for sample in samples]
     return [value for value in found if value is not None]
+
+
+def pooled(tests: Sequence[StoredTest]) -> list[Sample]:
+    """The samples that count of several tests of the same, such as one side of a matchup in all its
+    rounds. As within a test, the unverified ones count only when there are no others."""
+    return for_median([sample for test in tests for sample in test.measured])
 
 
 def medians(test: StoredTest) -> list[float | None]:

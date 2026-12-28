@@ -1,6 +1,6 @@
 # Design: one model across several engines
 
-**Status: proposed on 2026-12-27. Nothing is built.** It is the goal of version 1.1.0, in [issue 45](https://github.com/cmacnichol/ModelKnots/issues/45) and the ones under it. The open questions at the end are the user's to decide.
+**Status: proposed on 2026-12-27.** Built since then: the format of each model (issue 46), and `matchup run` and `matchup show` (issue 47). The verdict and everything after it is not. It is the goal of version 1.1.0, in [issue 45](https://github.com/cmacnichol/ModelKnots/issues/45) and the ones under it. The open questions at the end are the user's to decide.
 
 ## Goal
 
@@ -89,6 +89,14 @@ Each side in each round is a run with one test, marked with its matchup. `show` 
 5. Run the sides one after another, then the next round. Each round begins with the next side, so none is always first.
 6. Before each test, check that no side's provider has a request or a loaded model. Handle it as a run does today: wait, unload when idle, else skip.
 7. A side that fails leaves the others running. The verdict is then "incomplete".
+
+As built with issue 47:
+
+- Step 4 is part of step 6: what is done before the first test is the same as before every other one.
+- A provider that does not answer any more does not keep the others from being tested, because its engine may have crashed. Their samples are then unverified.
+- The other sides are looked at before each load and not after each sample. What someone starts there during the samples goes unnoticed, as with any engine that a run does not test.
+- Two providers with the same address are refused, because they are one engine.
+- What an earlier run had copied for a test and did not undo is named in the plan and left alone. The next `modelknots run` sees to it.
 
 A `llama-server` that was started with one model cannot unload it. It is allowed, and the plan and the report warn that it holds memory during the other sides.
 

@@ -23,12 +23,14 @@ from modelknots import (
     figures,
     jobs,
     lookup,
+    matchup,
     measure,
     prompt,
     providers,
     report,
     report_comparison,
     report_jobs,
+    report_matchup,
     results,
     service,
     taking_over,
@@ -36,7 +38,6 @@ from modelknots import (
 )
 from modelknots.berth import Berth, HostCheck
 from modelknots.choosing import Choice, choose, find, is_listed
-from modelknots.comparing import Entry
 from modelknots.config import ProviderConfig
 from modelknots.leftovers import DISMISS, Leftovers
 from modelknots.modelharbor import Artifact, Catalog, Library, Loan, ModelHarbor
@@ -61,8 +62,8 @@ def main(argv: list[str] | None = None) -> int:
         # The service stops a run with it there, because Ctrl+C reaches no other process group.
         signal.signal(signal.SIGBREAK, signal.default_int_handler)
     commands = {"models": _models, "run": _run, "show": _show, "compare": _compare,
-                "series": _series, "note": _note, "take-over": _take_over, "job": _job,
-                "prompts": _prompts, "providers": _providers, "serve": _serve}
+                "series": _series, "matchup": _matchup, "note": _note, "take-over": _take_over,
+                "job": _job, "prompts": _prompts, "providers": _providers, "serve": _serve}
     try:
         return commands[arguments.command](arguments)
     except Problem as problem:
@@ -136,6 +137,7 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help=f"the results file, such as {results.DEFAULT_PATH.as_posix()}",
     )
+    of_matchups = _add_matchups(commands)
     of_jobs = _add_jobs(commands)
     description = "list the prompts that a run or a job can take by name"
     prompts = commands.add_parser("prompts", help=description, description=description)
@@ -162,7 +164,7 @@ def _parser() -> argparse.ArgumentParser:
         "reach, it takes a password from MODELKNOTS_WEB_PASSWORD",
     )
     for command in (models, run, show, compare, series, note, take_over, prompts, of_providers,
-                    serve, *of_jobs):
+                    serve, *of_matchups, *of_jobs):
         command.add_argument(
             "--config",
             type=Path,
@@ -170,7 +172,7 @@ def _parser() -> argparse.ArgumentParser:
             help=f"the config file, {config.DEFAULT_PATH.as_posix()} unless given",
         )
     for command in (models, run, show, compare, series, note, prompts, of_providers, serve,
-                    *of_jobs):
+                    *of_matchups, *of_jobs):
         command.add_argument(
             "--results",
             type=Path,
@@ -190,6 +192,17 @@ def _add_what_to_test(command: argparse.ArgumentParser, about_the_note: str) -> 
         "model with its default preset. For one that ModelHarbor has to copy to the SSD first, it "
         "is ModelHarbor's name",
     )
+    _add_request(command)
+    command.add_argument("--note", type=_one_line, metavar="TEXT", help=about_the_note)
+    command.add_argument(
+        "--until",
+        type=_clock_time,
+        metavar="HH:MM",
+        help="the latest end: no further test begins after it. The one in progress goes on",
+    )
+
+
+def _add_request(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         "--prompt",
         required=True,
@@ -204,13 +217,40 @@ def _add_what_to_test(command: argparse.ArgumentParser, about_the_note: str) -> 
         metavar="N",
         help="the length of every answer, 512 unless given",
     )
-    command.add_argument("--note", type=_one_line, metavar="TEXT", help=about_the_note)
-    command.add_argument(
-        "--until",
-        type=_clock_time,
-        metavar="HH:MM",
-        help="the latest end: no further test begins after it. The one in progress goes on",
+
+
+def _add_matchups(
+    commands: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> list[argparse.ArgumentParser]:
+    description = "test one model through several engines, and show the results beside each other"
+    command = commands.add_parser("matchup", help=description, description=description)
+    actions = command.add_subparsers(dest="action", metavar="action", required=True)
+    description = (
+        "test two or more sides, one after the other. It asks once, before it unloads every model "
+        "of all their providers. Nothing is copied, so each model has to be there already"
     )
+    run = actions.add_parser("run", help=description, description=description)
+    run.add_argument(
+        "--side",
+        nargs=2,
+        action="append",
+        required=True,
+        metavar=("PROVIDER", "MODEL"),
+        help="a provider and what it calls the model, or NAME:PRESET. Give it once for each side",
+    )
+    _add_request(run)
+    run.add_argument(
+        "--rounds",
+        type=_number,
+        default=matchup.ROUNDS,
+        metavar="N",
+        help=f"how often to test each side, {matchup.ROUNDS} unless given. Each round begins with "
+        "the next side",
+    )
+    description = "show a stored matchup"
+    show = actions.add_parser("show", help=description, description=description)
+    show.add_argument("matchup", type=_number, nargs="?", help="its number, or else the latest")
+    return [run, show]
 
 
 def _add_jobs(
@@ -450,12 +490,7 @@ def _run_until(
         chosen = _Chosen(choose(snapshot, order.models, setup.name))
     choices = chosen.choices
     shared = copying.shared_by(choices, chosen.loans)
-    if busy := snapshot.busy():
-        is_unclear = any(use.running is None for use in snapshot.active)
-        doubt = ", or nobody can tell" if is_unclear else ""
-        raise Problem(
-            f"{', '.join(busy)} is answering a request or loading{doubt}. Nothing was started"
-        )
+    _check_that_it_is_idle(snapshot)
     berth = Berth(setup.berth)
     host = _idle_host(berth)
 
@@ -561,14 +596,16 @@ def _run_until(
                 # Last, but not after the report: that may take a while.
                 after_the_tests.callback(reservation.end)
             after_the_tests.callback(leftovers.see_to_the_rest)
-            left.append(measure.carry_out(provider, store, run_id, plan, _say))
+            left.append(measure.carry_out(provider, store, run_id, plan, _say).left_loaded)
         run = store.read(run_id)
     finally:
         # Also when it was interrupted to the last.
         if store.failure:
             # Nowhere else is all of it.
             run = store.read(run_id)
-            left.append(None if store.has_all else wording.not_stored(run_id, store.cut_off))
+            left.append(None if store.has_all else wording.not_stored(
+                f"run {run_id}", store.cut_off
+            ))
         if run:
             print(f"\n{report.show(run)}")
         for copy in undone:
@@ -580,6 +617,188 @@ def _run_until(
     if store.failure:
         raise store.failure
     return 0 if all(test.outcome == results.TESTED for test in run.tests) else 1
+
+
+def _matchup(arguments: argparse.Namespace) -> int:
+    if arguments.action == "show":
+        with _stored(arguments) as store:
+            print(report_matchup.show(store.read_matchup(arguments.matchup)))
+        return 0
+    settings, place = _settings(arguments)
+    text = prompt.find(arguments.prompt, lambda: _stored_prompts(place))
+    with ExitStack() as at_the_end:
+        return _run_matchup(arguments, text, settings, place, at_the_end)
+
+
+def _run_matchup(
+    arguments: argparse.Namespace,
+    text: prompt.Prompt,
+    settings: config.Config,
+    place: results.Place,
+    at_the_end: ExitStack,
+) -> int:
+    """What has to be closed however it ends goes into `at_the_end`."""
+    # Of all of them first, so that a slip of the pen is found before anybody is asked.
+    setups = {name: settings.provider(name) for name, _ in arguments.side}
+    through = {name: _look_through(setup, settings) for name, setup in setups.items()}
+    sides = [
+        results.Side(name, setups[name].address, _choice_for_side(through[name], model, settings))
+        for name, model in arguments.side
+    ]
+    matchup.check_sides(sides, tuple(through.values()))
+    store = results.Results.for_a_run(place, _say)
+    if store:
+        at_the_end.enter_context(closing(store))
+        for setup in setups.values():
+            store.check_that_nobody_tests(setup)
+    for each in through.values():
+        _check_that_it_is_idle(each.snapshot)
+    hosts = {name: _idle_host(each.berth) for name, each in through.items()}
+    plan = matchup.Plan(
+        sides, tuple(through.values()), arguments.rounds, text, arguments.output_tokens,
+        has_modelharbor=settings.modelharbor is not None,
+    )
+    _show_plan(plan, hosts, store)
+    if not store:
+        results.Results.check_that_they_can_begin(place)
+    print(
+        "\nEverything is unloaded on every one of these providers before each test and at the "
+        "end.\nA model that someone else loads during the matchup is unloaded too, once it is "
+        "idle."
+    )
+    if not _agrees("Start?"):
+        print("Nothing was started.")
+        return 1
+
+    # Again, since the user may have taken long to answer, and the storage to come back.
+    if store:
+        store.stay()
+    for each in through.values():
+        _idle_host(each.berth)
+    loaded = {name: each.provider.look().loaded() for name, each in through.items()}
+    if not store:
+        store = at_the_end.enter_context(closing(results.Results(place, create=True, say=_say)))
+    for setup in setups.values():
+        store.have_to_ourselves(setup)
+        store.providers.check_that_it_is_still(setup)
+    left: list[str] = []
+    found = None
+    number = None
+    try:
+        with ExitStack() as after_the_tests:
+            for each in through.values():
+                if each.reservation:
+                    # Before it begins, or a Ctrl+C right after that would leave it.
+                    after_the_tests.callback(each.reservation.end)
+                    each.reservation.begin(_say)
+            number = store.start_matchup(sides, plan.rounds, text, plan.output_tokens)
+            left += matchup.carry_out(store, number, plan, loaded, _say)
+        found = store.read_matchup(number)
+    finally:
+        # Also when it was interrupted to the last.
+        if store.failure and number:
+            # Nowhere else is all of it.
+            found = store.read_matchup(number)
+            left.append(wording.not_stored(f"matchup {number}", store.cut_off))
+        if found:
+            print(f"\n{report_matchup.show(found)}")
+        for what in left:
+            print(f"\nnote: {what}")
+    if store.failure:
+        raise store.failure
+    outcomes = [test.outcome for run in found.runs for test in run.tests]
+    return 0 if outcomes == [results.TESTED] * len(sides) * plan.rounds else 1
+
+
+def _look_through(setup: ProviderConfig, settings: config.Config) -> matchup.Through:
+    provider = providers.connect(setup)
+    snapshot = provider.look()
+    if snapshot.reserved_for:
+        raise Problem(f"the host is reserved for {snapshot.reserved_for}. Nothing was started")
+    harbor = ModelHarbor(settings.modelharbor, setup, providers.revisions_of(provider))
+    return matchup.Through(
+        setup,
+        provider,
+        providers.mark_skipped(snapshot, setup),
+        harbor,
+        Berth(setup.berth),
+        providers.reservation_of(provider),
+        harbor.drive(),
+    )
+
+
+def _choice_for_side(through: matchup.Through, name: str, settings: config.Config) -> Choice:
+    """A name that the engine does not list may be ModelHarbor's for one that it does."""
+    snapshot, setup = through.snapshot, through.setup
+    if settings.modelharbor and not snapshot.is_fixed and not is_listed(snapshot, name):
+        try:
+            library = through.harbor.library()
+        except Problem as problem:
+            raise Problem(
+                f"{setup.name} has no model {name}, and ModelHarbor cannot tell more: {problem}"
+            ) from None
+        if known := find(name, library.aliases):
+            if known.model not in library.listed:
+                raise Problem(
+                    f"ModelHarbor would have to copy {known.model} to the SSD first, because "
+                    f"{setup.name} does not list it. A matchup copies nothing, so bring it there "
+                    "before. Nothing was started"
+                )
+            name = library.listed[known.model] + name.removeprefix(known.model)
+    [choice] = choose(snapshot, [name], setup.name)
+    return choice
+
+
+def _show_plan(
+    plan: matchup.Plan, hosts: Mapping[str, HostCheck | None], store: results.Results | None
+) -> None:
+    print(wording.headed("Sides", [
+        f"{number}  {side}, at {side.address}" for number, side in enumerate(plan.sides, 1)
+    ]))
+    print(f"Prompt    {plan.prompt.name}, {plan.output_tokens:,} tokens out, "
+          f"a first answer and {measure.SAMPLES} samples for each test")
+    turns: dict[int, list[str]] = {}
+    for number, side in matchup.order(len(plan.sides), plan.rounds):
+        turns.setdefault(number, []).append(str(side))
+    print(wording.headed("Order", [
+        f"round {number}: side {', then '.join(order)}" for number, order in turns.items()
+    ]))
+    if plan.has_modelharbor:
+        lines = [
+            f"side {number}: {why}"
+            for number, side in enumerate(plan.sides, 1)
+            if (why := _why_unknown(plan.of(side).harbor.look(), side.choice))
+        ]
+        lines = lines or ["all fully known to ModelHarbor"]
+        print(wording.headed("Artifacts", lines))
+    print(wording.headed("Unloads", [
+        f"{each.setup.name}: "
+        + ("nothing, because it cannot" if each.snapshot.is_fixed
+           else ", ".join(each.snapshot.loaded()) or "nothing, no model is loaded")
+        for each in plan.through
+    ]))
+    if reserving := [each.setup.name for each in plan.through if each.reservation]:
+        print(f"Reserves  the host, through {', '.join(reserving)}. Berth refuses the requests of "
+              "everybody else until the matchup ends, and then loads its resident models again")
+    for each in plan.through:
+        if each.snapshot.unseen:
+            print(f"Unseen    {wording.unseen(each.snapshot)}. Until someone can, no sample is "
+                  "valid")
+        if host := hosts[each.setup.name]:
+            _say_what_else_is_loaded(host, each.setup)
+    warnings = matchup.warnings(plan.through)
+    if store and (copies := store.copies_left()):
+        names = ", ".join(dict.fromkeys(copy.loan.model.alias for copy in copies))
+        warnings.append(
+            f"an earlier run had {names} copied for a test, and that is not undone. ModelHarbor "
+            "may be at work on it meanwhile. The next `modelknots run` sees to it"
+        )
+    if warnings:
+        print(wording.headed("Warning", warnings))
+
+
+def _why_unknown(began: Catalog, choice: Choice) -> str | None:
+    return began.problem or began.artifact(choice.model, began).unknown_because
 
 
 @dataclass(frozen=True)
@@ -630,6 +849,15 @@ def _look_up(
     if loans:
         harbor.get_ready_to_change()
     return _Chosen(tuple(dict.fromkeys(choices)), loans, refused)
+
+
+def _check_that_it_is_idle(snapshot: Snapshot) -> None:
+    if busy := snapshot.busy():
+        is_unclear = any(use.running is None for use in snapshot.active)
+        doubt = ", or nobody can tell" if is_unclear else ""
+        raise Problem(
+            f"{', '.join(busy)} is answering a request or loading{doubt}. Nothing was started"
+        )
 
 
 def _idle_host(berth: Berth) -> HostCheck | None:
@@ -803,7 +1031,9 @@ def _take_over(arguments: argparse.Namespace) -> int:
         raise Problem("interrupted. It can be done again, and adds nothing twice") from None
     print(f"From      {arguments.file.as_posix()}")
     print(f"Into      {database}")
-    print(wording.headed("Taken", _numbers(taken.new) or ["nothing"]))
+    print(wording.headed("Taken", [
+        *_numbers(taken.new), *_numbers(taken.matchups, "matchup")
+    ] or ["nothing"]))
     if taken.known:
         lines = [*_numbers(taken.known), "What was there stays as it is"]
         for run in taken.cut_off:
@@ -827,8 +1057,9 @@ def _take_over(arguments: argparse.Namespace) -> int:
     return 0
 
 
-def _numbers(runs: Mapping[int, int]) -> list[str]:
-    """Which run of a file is which in the database. Those that follow each other are one line."""
+def _numbers(runs: Mapping[int, int], what: str = "run") -> list[str]:
+    """Which run of a file, or which of `what`, is which in the database. Those that
+    follow each other are one line."""
     parts: list[list[tuple[int, int]]] = []
     for old, new in sorted(runs.items()):
         if parts and parts[-1][-1] == (old - 1, new - 1):
@@ -836,8 +1067,8 @@ def _numbers(runs: Mapping[int, int]) -> list[str]:
         else:
             parts.append([(old, new)])
     return [
-        f"run {first[0]}, as run {first[1]}" if first == last
-        else f"runs {first[0]} to {last[0]}, as runs {first[1]} to {last[1]}"
+        f"{what} {first[0]}, as {what} {first[1]}" if first == last
+        else f"{what}s {first[0]} to {last[0]}, as {what}s {first[1]} to {last[1]}"
         for first, *_, last in ([*part, part[-1]] for part in parts)
     ]
 
@@ -853,8 +1084,7 @@ def _series(arguments: argparse.Namespace) -> int:
     if isinstance(wanted, int):
         raise Problem(f"name a test, such as {wanted}/NAME or {wanted}/NAME:PRESET")
     with _stored(arguments) as store:
-        chosen = lookup.find(store, wanted)
-        entries = [Entry(run, test) for run in store.read_all() for test in run.tests]
+        chosen, entries = lookup.in_series(store, wanted)
         print(report_comparison.follow(chosen, entries))
     return 0
 

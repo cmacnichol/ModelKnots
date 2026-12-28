@@ -52,6 +52,7 @@ Place = Path | PostgresConfig
 
 TESTED, FAILED, SKIPPED, GOING_ON = OUTCOMES = ("tested", "failed", "skipped", "going on")
 """What can become of a test."""
+IN_NO_MATCHUP = "run.matchup_id IS NULL"
 HAS_ENDED = "(test.ended IS NOT NULL OR run.ended IS NOT NULL)"
 WAS_STOPPED = (
     "EXISTS (SELECT 1 FROM run AS later WHERE later.provider = run.provider "
@@ -226,6 +227,28 @@ class StoredCopy:
 
 
 @dataclass(frozen=True)
+class Turn:
+    """Which part of a matchup a run is."""
+
+    matchup: int
+    round: int
+    """From 1, as the side."""
+    side: int
+
+
+@dataclass(frozen=True)
+class Side:
+    """One of those that a matchup holds against each other."""
+
+    provider: str
+    address: str
+    choice: Choice
+
+    def __str__(self) -> str:
+        return f"{self.choice}, through {self.provider}"
+
+
+@dataclass(frozen=True)
 class StoredRun:
     id: int
     started: datetime
@@ -248,6 +271,24 @@ class StoredRun:
     """The one it was started for, if it was."""
     ssd: SsdSpeed
     tests: tuple[StoredTest, ...]
+    turn: Turn | None = None
+    """None unless it is a part of a matchup. Then it is in no series."""
+
+
+@dataclass(frozen=True)
+class StoredMatchup:
+    id: int
+    started: datetime
+    ended: bool
+    is_going_on: bool
+    """When neither is true, it broke off."""
+    sides: tuple[Side, ...]
+    rounds: int
+    prompt_name: str
+    prompt_fingerprint: str
+    output_tokens: int
+    runs: tuple[StoredRun, ...]
+    """In order of time, as far as there are any. Each has one test at most."""
 
 
 @dataclass(frozen=True)
@@ -364,6 +405,20 @@ class Results:
         self.providers.change(before, after)
 
     def _who_tests(self, provider: ProviderConfig) -> str:
+        for matchup in self._storage.read(
+            "SELECT id, started, sides FROM matchup WHERE ended IS NULL "
+            "ORDER BY started DESC, id DESC"
+        ):
+            if any(
+                side.provider == provider.name
+                or side.address.lower() == provider.address.lower()
+                for side in _sides(matchup["sides"])
+            ) and self._storage.is_locked_by_others(_lock_of_matchup(matchup["id"])):
+                since = datetime.fromisoformat(matchup["started"]).astimezone()
+                return (
+                    f"{provider.name} is part of matchup {matchup['id']}, which has been going on "
+                    f"since {since:%H:%M}"
+                )
         for run in self._storage.read(
             "SELECT id, started FROM run WHERE ended IS NULL AND (provider = ? OR address = ?) "
             "ORDER BY started DESC, id DESC",
@@ -383,8 +438,10 @@ class Results:
         note: str | None = None,
         job: str | None = None,
         drive: Drive | None = None,
+        turn: Turn | None = None,
     ) -> int:
         """From now on until `close`, other windows see that the run is going on."""
+        self.has_all = False
         ssd = SsdSpeed.for_run(provider, drive)
         return self._storage.begin_run(dict(
             started=now(),
@@ -403,7 +460,60 @@ class Results:
             note=note,
             computer=this_computer(),
             job=job,
+            matchup_id=turn and turn.matchup,
+            matchup_round=turn and turn.round,
+            matchup_side=turn and turn.side,
         ))
+
+    def start_matchup(
+        self, sides: Sequence[Side], rounds: int, prompt: Prompt, output_tokens: int
+    ) -> int:
+        """The same for a matchup. Its runs come one after the other."""
+        matchup = self._storage.begin("matchup", dict(
+            started=now(),
+            sides=json.dumps([
+                {"provider": side.provider, "address": side.address} | asdict(side.choice)
+                for side in sides
+            ]),
+            rounds=rounds,
+            prompt_name=prompt.name,
+            prompt_fingerprint=prompt.fingerprint,
+            output_tokens=output_tokens,
+        ))
+        self._storage.lock(_lock_of_matchup(matchup))
+        return matchup
+
+    def end_matchup(self, matchup: int) -> None:
+        """Also when it was interrupted."""
+        self._storage.execute(
+            "UPDATE matchup SET ended = ? WHERE id = ?", (now(), matchup), stops=False
+        )
+
+    def read_matchup(self, number: int | None) -> StoredMatchup:
+        """That one, or the latest."""
+        which, values = ("WHERE id = ?", (number,)) if number else ("", ())
+        rows = self._storage.read(
+            f"SELECT * FROM matchup {which} ORDER BY started DESC, id DESC LIMIT 1", values
+        )
+        if not rows:
+            raise Problem(
+                f"there is no matchup {number}" if number else "there is no matchup yet"
+            )
+        [row] = rows
+        has_ended = row["ended"] is not None
+        return StoredMatchup(
+            id=row["id"],
+            started=datetime.fromisoformat(row["started"]),
+            ended=has_ended,
+            is_going_on=not has_ended
+            and self._storage.is_at_work_elsewhere(_lock_of_matchup(row["id"])),
+            sides=_sides(row["sides"]),
+            rounds=row["rounds"],
+            prompt_name=row["prompt_name"],
+            prompt_fingerprint=row["prompt_fingerprint"],
+            output_tokens=row["output_tokens"],
+            runs=tuple(self._read_runs("run.matchup_id = ?", (row["id"],))),
+        )
 
     def set_note(self, run: int, note: str | None) -> None:
         self._storage.execute("UPDATE run SET note = ? WHERE id = ?", (note, run))
@@ -668,15 +778,17 @@ class Results:
     def set_figures(
         self, calculate: Callable[[Sequence[StoredRun]], Mapping[int, Mapping[str, object]]]
     ) -> None:
-        """Of every test that is over. `calculate` returns the columns of each test by its id."""
+        """Of every test that is over, but for those of matchups. `calculate` returns
+        the columns of each test by its id."""
         self._storage.once(lambda storage: _set_figures(storage, calculate))
 
 
 def _over(storage: Storage, which: str = "1 = 1") -> list[int]:
-    """The tests that are over, of those that `which` is true of."""
+    """The tests that are over and in no matchup, of those that `which` is true of."""
     rows = storage.execute(
         f"SELECT test.id, test.run_id, {HAS_ENDED} AS has_ended FROM test "
         f"JOIN run ON run.id = test.run_id WHERE ({HAS_ENDED} OR {WAS_STOPPED}) AND {which} "
+        f"AND {IN_NO_MATCHUP} "
         "ORDER BY test.id"
     )
     doubtful = {row["run_id"] for row in rows if not row["has_ended"]}
@@ -730,7 +842,9 @@ def _set_figures(
     with storage.one_at_a_time():
         # Before the results are read, since another test may end meanwhile.
         over = _over(storage)
-        figures = calculate(_runs(storage.execute, storage.is_locked_by_others))
+        figures = calculate(
+            _runs(storage.execute, storage.is_locked_by_others, IN_NO_MATCHUP)
+        )
         stored = {row["test_id"]: row for row in storage.execute("SELECT * FROM figures")}
         changed = [
             {"test_id": test, **figures[test]}
@@ -791,6 +905,17 @@ def this_computer() -> str:
 def _locks(provider: ProviderConfig) -> tuple[str, str]:
     """On another computer, it may have another name or another address."""
     return f"provider {provider.name}", f"address {provider.address.lower()}"
+
+
+def _lock_of_matchup(matchup: int) -> str:
+    return f"matchup {matchup}"
+
+
+def _sides(stored: str) -> tuple[Side, ...]:
+    return tuple(
+        Side(side["provider"], side["address"], Choice(side["model"], side["preset"]))
+        for side in json.loads(stored)
+    )
 
 
 @dataclass(frozen=True)
@@ -869,6 +994,9 @@ def _run(run: Row, rows: _Rows, *, is_going_on: bool) -> StoredRun:
             run["ssd_bytes_per_s"], bool(run["ssd_measured"]), run["ssd_unknown_reason"]
         ),
         tests=tuple(tests),
+        turn=None if run["matchup_id"] is None else Turn(
+            run["matchup_id"], run["matchup_round"], run["matchup_side"]
+        ),
     )
 
 

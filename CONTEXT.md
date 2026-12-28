@@ -29,6 +29,17 @@ _Avoid_: static model, single model
 One pass through one provider over the models and presets chosen for it, confirmed by the user before it starts. A **job** at a set time is the one exception: the user has confirmed its runs by saving the time.
 _Avoid_: session, benchmark; "run" for one request
 
+**Matchup**:
+One model tested through two or more sides, to hold their engines against each other. The user confirms all of it once. Each side in each round is a run of its own with one test, and these runs are in no series and have no figures. That the sides have the same model is the user's word: ModelKnots cannot tell.
+_Avoid_: benchmark, tournament, comparison; that is two tests or runs held against each other afterwards
+
+**Side**:
+What a matchup tests: a provider, a model by its name there, and a preset. Two sides can have the same provider.
+_Avoid_: contestant, engine; one engine can have two sides
+
+**Round**:
+One pass of a matchup over all its sides. Each round begins with the next side, so that none is always first.
+
 **Job**:
 What a run is to test, saved under a name: the provider, the models and presets, the prompt and the output length. It is started by hand, or by the service at its **set times**. A job is **due** when such a time has come. It then waits until its provider is idle, and is **skipped** when that takes too long.
 _Avoid_: task, schedule; in ModelHarbor, a job is one copy or removal

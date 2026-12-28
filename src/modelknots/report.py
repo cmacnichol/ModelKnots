@@ -21,6 +21,7 @@ def show(run: StoredRun, *, configuration: bool = False, answers: bool = False) 
         f"{'' if run.ended else ', not ended'}",
         f"Engine    {engine_name(run.engine, run.engine_version)}, through {run.provider}",
         wording.prompt(run),
+        *_turn(run),
         *_started(run),
         *wording.ssd(run.ssd, run.provider),
         *wording.note(run.note),
@@ -34,6 +35,11 @@ def show(run: StoredRun, *, configuration: bool = False, answers: bool = False) 
     if len(run.tests) > 1:
         lines += ["", *_summary(run.tests)]
     return "\n".join(lines)
+
+
+def _turn(run: StoredRun) -> list[str]:
+    turn = run.turn
+    return [f"Matchup   {turn.matchup}, round {turn.round}, side {turn.side}"] if turn else []
 
 
 def _started(run: StoredRun) -> list[str]:
@@ -336,7 +342,8 @@ def _of_load(run: StoredRun, test: StoredTest, load: Load) -> list[str]:
             f"from memory, since the SSD reads {wording.bytes_speed(load.ssd_bytes_per_s)}"
         )
     if test.was_loaded is not None:
-        notes.append(f"{'' if test.was_loaded else 'not '}loaded when the run began")
+        whole = "matchup" if run.turn else "run"
+        notes.append(f"{'' if test.was_loaded else 'not '}loaded when the {whole} began")
     if load.is_from_memory is None:
         why = (
             "the size of the model is unknown"

@@ -12,7 +12,7 @@ from modelknots.config import Config, ProviderConfig
 from modelknots.judging import Sample, State
 from modelknots.modelharbor import Brought, CopiedModel, Copyable, Loan, gb
 from modelknots.providers.base import Active, Snapshot
-from modelknots.results import Load, SsdSpeed, StoredRun, StoredTest
+from modelknots.results import Load, SsdSpeed, StoredMatchup, StoredRun, StoredTest
 
 NOTHING = "-"
 """For a part the test did not get to."""
@@ -36,7 +36,7 @@ def headed(head: str, values: Sequence[str], width: int = 10) -> str:
     )
 
 
-def prompt(run: StoredRun) -> str:
+def prompt(run: StoredRun | StoredMatchup) -> str:
     return (
         f"Prompt    {run.prompt_name}, {run.output_tokens:,} tokens out, "
         f"sha256 {run.prompt_fingerprint[:12]}"
@@ -48,13 +48,14 @@ def note(text: str | None) -> list[str]:
     return [f"Note      {text}"] if text else []
 
 
-def not_stored(run: int, cut_off: Choice | None) -> str:
-    """For a run that could store nothing any more. `cut_off` is the test this happened in."""
+def not_stored(what: str, cut_off: Choice | None) -> str:
+    """For a run or a matchup that could store nothing any more. `cut_off` is the test this
+    happened in."""
     so = (
         f"Of {cut_off}, nothing but this output may have all that was measured" if cut_off
         else "All that was measured is stored"
     )
-    return f"run {run} is not stored to its end. {so}"
+    return f"{what} is not stored to its end. {so}"
 
 
 def ssd(speed: SsdSpeed, provider: str, said: str | None = None) -> list[str]:
