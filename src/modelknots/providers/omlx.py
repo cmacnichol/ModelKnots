@@ -13,6 +13,7 @@ from modelknots.problems import Problem
 from modelknots.providers import chat
 from modelknots.providers.base import (
     DEFAULT,
+    MLX,
     Active,
     Answer,
     Footprint,
@@ -433,7 +434,16 @@ def _model(entry: dict[str, Any]) -> Model:
         skip_reason=_skip_reason(entry),
         loaded=bool(entry["loaded"]) and not built_in,
         loading=bool(entry["is_loading"]),
+        format=_format(entry),
     )
+
+
+def _format(entry: dict[str, Any]) -> str | None:
+    """It names only GGUF, which another engine serves for it. All else is for its own ones, which
+    are MLX, and has null there. One that is too old to know GGUF does not have the field."""
+    if "model_format" not in entry:
+        return None
+    return str(entry["model_format"] or MLX)
 
 
 CALLED_DEFAULT = f"profile:{DEFAULT}"

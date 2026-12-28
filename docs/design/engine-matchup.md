@@ -25,11 +25,11 @@ The format belongs to the model, not to the type of provider:
 | Provider | Where the format comes from |
 |---|---|
 | `llama-server` | Always GGUF |
-| oMLX | `model_format` of the model's status |
+| oMLX | `model_format` in its list of models: `gguf`, or null for MLX |
 | Berth | `format` of the model in its entries, also behind a workload |
 | Any, with ModelHarbor | The artifact's format. When it contradicts the provider's, the report warns |
 
-- Each test stores the format, also without ModelHarbor. The column `format` of `test` is there since layout 5, but only ModelHarbor's answer fills it today, and it is read only as a part of the artifact.
+- Each test stores the format, also without ModelHarbor. Built with issue 46, in the column `format` of `test`, which is there since layout 5.
 - `compare` works for two named tests as today, and names the two formats under "Differs". Two whole runs still pair only tests of the same model and quantization.
 
 ## With Berth and without

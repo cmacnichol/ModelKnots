@@ -60,6 +60,19 @@ class Artifact:
             return f"{self.repository}, {self.quantization}"
         return None
 
+    def in_format(self, told: str | None) -> "Artifact":
+        """With the format that the provider has told. It has the files, so its word counts."""
+        if not told or told == self.format:
+            return self
+        if not self.format:
+            return replace(self, format=told)
+        why = f"the provider has it in {told} format, and ModelHarbor in {self.format} format"
+        return replace(
+            self,
+            format=told,
+            unknown_because="; ".join(filter(None, (self.unknown_because, why))),
+        )
+
 
 @dataclass(frozen=True)
 class Catalog:

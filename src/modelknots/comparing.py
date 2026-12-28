@@ -271,9 +271,10 @@ WITH_NOTES = ("settings of the model", "decisions of the engine")
 """Without these, nobody can tell whether a note still holds."""
 ENGINE_VERSION = "engine version"
 ON_HOST = "other models on the host"
+FORMAT = "format"
 COMPUTER = "computer of ModelKnots"
 """Its own clock is the official one, and holds the way to the provider too."""
-NEVER_NAMED = (COMPUTER,)
+NEVER_NAMED = (COMPUTER, FORMAT)
 """What nobody has to be told when it is unknown. It is so in every result from before it was
 recorded."""
 type Conditions = dict[str, Part | None]
@@ -295,7 +296,7 @@ def conditions(entry: Entry) -> Conditions:
     artifact = test.artifact or Artifact()
     revision = artifact.revision and artifact.revision[:12]
     of_artifact = (artifact.repository, artifact.quantization, revision)
-    single |= dict(zip(ARTIFACT, of_artifact, strict=True))
+    single |= dict(zip(ARTIFACT, of_artifact, strict=True)) | {FORMAT: artifact.format}
     found: Conditions = {
         name: None if value is None else Part({name: value}) for name, value in single.items()
     }

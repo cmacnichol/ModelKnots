@@ -115,6 +115,7 @@ def _artifact(run: StoredRun, artifact: Artifact | None) -> list[str]:
         return [
             f"Artifact  unknown, so the model goes by its name in {run.engine}: "
             f"{artifact.unknown_because}",
+            *([f"Format    {artifact.format}"] if artifact.format else []),
             f"Origin    {artifact.origin}",
         ]
     model = artifact.model or (
@@ -124,7 +125,7 @@ def _artifact(run: StoredRun, artifact: Artifact | None) -> list[str]:
     revision = f"revision {artifact.revision}" if artifact.revision else "unknown revision"
     lines = [
         f"Artifact  {model}, {revision}",
-        f"Alias     {artifact.alias}, {artifact.format} format",
+        f"Alias     {artifact.alias}, {artifact.format or 'unknown'} format",
         f"Origin    {artifact.origin}",
     ]
     if artifact.unknown_because:

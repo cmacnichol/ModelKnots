@@ -8,6 +8,8 @@ from modelknots.configuration import Configuration
 
 DEFAULT = "default"
 """The preset a provider uses when none is named."""
+MLX, GGUF = "mlx", "gguf"
+"""The formats of model files, in the words of ModelHarbor and Berth."""
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,8 @@ class Model:
     loading: bool
     asleep: bool = False
     """It counts as loaded, but its engine took it out of memory until the next request."""
+    format: str | None = None
+    """Of its files. None when the provider does not tell, and never guessed from the name."""
 
 
 @dataclass(frozen=True)

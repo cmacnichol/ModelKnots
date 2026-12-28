@@ -234,11 +234,13 @@ class _TestInProgress:
             time.sleep(ASK_MODELHARBOR_S)
 
     def carry_out(self) -> None:
-        self._begin()
+        listed = {model.id: model for model in self._begin().models}
+        model = listed.get(self.choice.model)
+        format = model.format if model else None
         before = self.provider.configuration(self.choice.model, self.choice.preset)
         self.results.set_configuration(self.test_id, before)
         self.results.set_memory_limit(self.test_id, self.provider.memory().limit)
-        artifact = self._identify(None)
+        artifact = self._identify(None, format)
         try:
             try:
                 self._take_samples()
@@ -246,11 +248,13 @@ class _TestInProgress:
                 self._read_configuration_again(before)
                 self._check_host("after")
         finally:
-            self._identify(artifact)
+            self._identify(artifact, format)
 
-    def _identify(self, earlier: Artifact | None) -> Artifact:
+    def _identify(self, earlier: Artifact | None, format: str | None) -> Artifact:
+        """`format` is what the provider says. It is stored also when nobody knows the artifact.
+        Returns what ModelHarbor alone says, which is what the next answer is held against."""
         artifact = self.plan.identify(self.choice.model, earlier)
-        self.results.set_artifact(self.test_id, artifact)
+        self.results.set_artifact(self.test_id, artifact.in_format(format))
         return artifact
 
     def _check_host(self, moment: Moment) -> float:

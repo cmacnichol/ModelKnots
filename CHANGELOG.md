@@ -2,6 +2,10 @@
 
 What each release of ModelKnots contains, for the people who use it. [CONTEXT.md](CONTEXT.md) defines the terms. The decisions and the full history are in [HANDOFF.md](HANDOFF.md).
 
+## Not released yet
+
+- Each test records whether its model is MLX or GGUF, also without ModelHarbor. A comparison of two tests names the formats when they differ.
+
 ## 1.0.0
 
 The first release. ModelKnots records the end-to-end performance of local models with the configuration each was tested with, and compares results over time.

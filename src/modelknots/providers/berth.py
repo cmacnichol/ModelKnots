@@ -502,6 +502,7 @@ def _models(names: list[_Name], entries: Any, by_label: Mapping[str, _Load]) -> 
             loaded=load is not None and load.is_in_memory,
             loading=load is not None and not load.is_in_memory,
             asleep=load is not None and (load.is_leaving or load.phase != LOADED),
+            format=entries["models"].get(label, {}).get("format"),
         )
     for name in names:
         # Only so that the user sees why. Naming it says the same.

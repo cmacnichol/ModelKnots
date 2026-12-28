@@ -864,6 +864,16 @@ What ModelHarbor cannot tell is stored as unknown with the reason, and the run g
 
 **What is unknown during a run cannot be added later.** So with ModelHarbor in the config file, `modelknots run` says what it cannot tell, and why, before it asks whether to start.
 
+**The format of a model is known without ModelHarbor too**, because the provider tells it, and it is never guessed from a name:
+
+| Provider | Format |
+|---|---|
+| `llama-server` | Always `gguf` |
+| oMLX | `gguf` for a GGUF file and `mlx` for every other model. Unknown when an older oMLX does not say it |
+| Berth | What Berth has for the model, also for one of its workloads |
+
+When the provider does not tell, ModelHarbor's word counts. When the two disagree, the test keeps the provider's, and `modelknots show` has a note about it.
+
 A model without a known source repository or quantization goes by the name the engine uses, and `modelknots show` says so. That matters when results are [compared](#which-tests-belong-together).
 
 ### The configuration
@@ -1124,6 +1134,8 @@ The series is the one that the latest test of that name is part of. `RUN/NAME` s
 Two runs are paired by model, preset, prompt and output length, whatever the provider. Tests without a partner are listed.
 
 When the source repository and the quantization of both tests are known, these decide whether it is the same model, even if its name has changed. Otherwise its name in the engine decides. So results from before you used ModelHarbor can still be compared, and "Unknown" then names the artifact. A series also holds tests of unknown source under any other name that its model has had in this provider. With `llama-server`, a name also stands for the settings. So two tests under different names never belong to one series and are not paired, but you can still name both to [compare them](#two-tests).
+
+No two tests are refused because of their formats. When one is MLX and the other GGUF, "Differs" says so: the result is then about each engine with its build, and not about the engines alone. A format that is unknown, as in most results from before 1.1, is not mentioned.
 
 ## Figures for charts
 

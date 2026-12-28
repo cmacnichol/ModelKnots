@@ -17,6 +17,7 @@ from modelknots.problems import Problem
 from modelknots.providers import chat
 from modelknots.providers.base import (
     DEFAULT,
+    GGUF,
     Active,
     Answer,
     Footprint,
@@ -444,6 +445,8 @@ def _model(entry: dict[str, Any], state: str) -> Model:
         loaded=state in (LOADED, ASLEEP),
         loading=state == LOADING,
         asleep=state == ASLEEP,
+        # It reads no other.
+        format=GGUF,
     )
 
 

@@ -115,6 +115,8 @@ class Model:
     tells_memory: bool = True
     """Off for an oMLX that does not say it."""
     gguf: bool = False
+    tells_format: bool = True
+    """Off for an oMLX from before it knew GGUF."""
     profiles: dict[str, bool] = field(default_factory=dict)
     """The saved profiles by name, and whether each is exposed as a model."""
     profile_settings: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -168,6 +170,8 @@ class Model:
             "qwen4_ple_ssd_offload_forced": self.offload_forced,
             "deepseek_v41_engram_ssd_offload_forced": False,
         }
+        if self.tells_format:
+            entry["model_format"] = "gguf" if self.gguf else None
         if self.loaded and self.loads_as:
             entry["engine_type"] = self.loads_as
         if self.saved is not None:
