@@ -1,29 +1,36 @@
 # Design: one model across several engines
 
-**Status: proposed on 2026-12-27. Nothing is built.** The open questions at the end are the user's to decide.
+**Status: proposed on 2026-12-27. Nothing is built.** It is the goal of version 1.1.0, in [issue 45](https://github.com/cmacnichol/ModelKnots/issues/45) and the ones under it. The open questions at the end are the user's to decide.
 
 ## Goal
 
 Test one model in several engines and say whether one engine is better than the others.
 
-## Only one format
+## What a result is about
 
-**A matchup compares models of one format: MLX with MLX, GGUF with GGUF.** Decided by the user on 2026-12-27. So `llama-server` never meets an MLX engine with different files.
+**Any two builds of a model can be compared, also MLX with GGUF.** Decided by the user on 2026-12-27, in place of an earlier decision of that day to refuse two formats. Nothing is refused for its format, quantization or revision. The report says instead what the result is about:
 
-The format belongs to the model, not to the type of provider, so each side's model has to say it:
+| Sides | The report says |
+|---|---|
+| Same source repository, quantization and revision | A result about the **engines**, with their settings |
+| Anything of that differs, such as the format or the quantization | A result about each **engine with its build**. Nobody can tell which of the two made the difference |
+| Some of it is unknown | The same, and what is unknown |
+
+With two formats or quantizations, the report adds that ModelKnots measures speed and not how good the answers are. A smaller build can be faster and worse.
+
+ModelKnots cannot tell that two builds are of one model. The user says so by choosing the sides.
+
+The format belongs to the model, not to the type of provider:
 
 | Provider | Where the format comes from |
 |---|---|
 | `llama-server` | Always GGUF |
 | oMLX | `model_format` of the model's status |
 | Berth | `format` of the model in its entries, also behind a workload |
-| Any, with ModelHarbor | The artifact's format. When it contradicts the provider's, the side is refused |
+| Any, with ModelHarbor | The artifact's format. When it contradicts the provider's, the report warns |
 
-- A matchup whose sides have different formats, or one whose format is unknown, is refused before the question.
-- `compare` refuses two tests whose formats are both known and differ. Older results may have none, and are compared as today with the format named under "Unknown".
-- Each test stores the format, also without ModelHarbor.
-
-**The same format is not the same files.** MLX 4-bit and 8-bit are both MLX. Such a matchup runs with a warning and is not refused, decided by the user on 2026-12-27. When the quantization or the revision differs or is unknown, the report says that the result is not about the engine alone. ModelKnots cannot tell that two files are of one model; the user says so by choosing the sides.
+- Each test stores the format, also without ModelHarbor. The column `format` of `test` is there since layout 5, but only ModelHarbor's answer fills it today, and it is read only as a part of the artifact.
+- `compare` works for two named tests as today, and names the two formats under "Differs". Two whole runs still pair only tests of the same model and quantization.
 
 ## With Berth and without
 
@@ -37,11 +44,11 @@ Both are supported, and the sides of one matchup can be:
 
 **Never test directly an engine that Berth uses:** Berth unloads what it did not load. The plan of a matchup warns when a direct provider and a Berth provider could share a host.
 
-**Without Berth, ModelKnots has only two direct types,** `omlx` and `llama-server`. MLX then has one engine to offer, so an MLX matchup of two engines needs a direct `mlx-serve` provider. It is part of this design. Its calls are read from the source but never tried (HANDOFF.md, "mlx-serve").
+**Without Berth, there are two direct types,** `omlx` and `llama-server`. They can be compared with each other, as MLX against GGUF. Two MLX engines without Berth need a direct `mlx-serve` provider, which comes later: its calls are read from the source but never tried (HANDOFF.md, "mlx-serve").
 
 ## What already works
 
-A request is nearly the same for every engine: the same prompt, temperature 0, the same forced output length and no prompt cache (`providers/chat.py`). Speeds come from ModelKnots' own clock. So two engines can be compared today, two tests at a time. Nothing checks the formats yet:
+A request is nearly the same for every engine: the same prompt, temperature 0, the same forced output length and no prompt cache (`providers/chat.py`). Speeds come from ModelKnots' own clock. So two engines can be compared today, two tests at a time. The output does not say that the formats differ:
 
 ```powershell
 uv run modelknots run engine-a Model-A --prompt three-men-in-a-boat
@@ -62,20 +69,22 @@ What that lacks: more than two sides, one question before all of it, a check tha
 A **matchup** is one model tested through two or more **sides**. A side is a provider, a model name and a preset.
 
 ```powershell
-uv run modelknots matchup run --side studio-omlx Qwen3-30B-4bit --side studio-mlx-serve Qwen3-30B-4bit --prompt three-men-in-a-boat --rounds 2
+uv run modelknots matchup run --side studio-omlx Qwen3-30B-4bit --side studio-llama Qwen3-30B-Q4 --prompt three-men-in-a-boat --rounds 2
 ```
 
 ```powershell
 uv run modelknots matchup show 1
 ```
 
-Each side in each round is an ordinary run with one test. So series, `show`, `compare`, the figures and the Grafana dashboard go on as they are, and "one provider per run" stays true.
+Each side in each round is a run with one test, marked with its matchup. `show` and `compare` take it like any other, and "one provider per run" stays true.
+
+**These runs stay out of the series,** and so out of the charts and `/api/latest`, decided by the user on 2026-12-27. Otherwise each matchup would add one test for each round to a history that was made under other conditions, and its loads would mislead (see "The verdict"). `/api/tests` still counts them, because their requests reached the engine.
 
 ### How it runs
 
-1. Look at every side's provider. A missing model or preset, or a format that does not fit, stops everything before the question.
+1. Look at every side's provider. A missing model or preset stops everything before the question.
 2. Show one plan: the sides, the order, and what each provider unloads. Ask once.
-3. Take the locks of all the providers, so that no other ModelKnots with these results tests any of them.
+3. Take the locks of all the providers, so that no other ModelKnots with these results tests any of them. The runs have to use the same connection to the results: with one of their own, as `modelknots run` has, the matchup's locks would refuse them.
 4. Unload every model of every side's provider. A model left in another engine would hold memory that the tested one needs.
 5. Run the sides one after another, then the next round. Each round begins with the next side, so none is always first.
 6. Before each test, check that no side's provider has a request or a loaded model. Handle it as a run does today: wait, unload when idle, else skip.
@@ -88,10 +97,10 @@ A `llama-server` that was started with one model cannot unload it. It is allowed
 For prompt speed, generation speed and time to first token, pool the counted samples of a side over all rounds and apply the rule of `compare`: faster only when no sample overlaps.
 
 - A side is **ahead** on a measure when it is faster than every other side.
-- A side is **better** when it is ahead on at least one of the three and no side is clearly faster than it on any.
+- A side, which is an engine with its build, is **better** when it is ahead on at least one of the three and no side is clearly faster than it on any.
 - Otherwise there is **no better engine**, and the report names who is ahead on what.
 
-Load time and end-to-end time are shown with their median and range, without a verdict. No score combines the measures: which one matters depends on the use.
+Load time and end-to-end time are shown for each round, without a verdict. **Only the first load of a set of files is a fair one.** After that, the files can still be in the operating system's file cache: in every later round, and already in the first when two engines read the same files. ModelKnots marks such a load only when it knows the size of the files and the speed of the SSD. Through Berth it never knows the size. So the report names each load that can come from the cache. No score combines the measures: which one matters depends on the use.
 
 Two rounds are the default. One load can happen to be fast or slow, and three samples within it do not show that.
 
@@ -99,6 +108,7 @@ Two rounds are the default. One load can happen to be fast or slow, and three sa
 
 | Warning | Why it matters |
 |---|---|
+| Format, quantization or revision differ, or are unknown | The result is not about the engines alone |
 | Prompt tokens differ between sides | Another tokenizer or chat template, so not the same work |
 | One side writes reasoning and another does not | Another request in effect |
 | Context window, parallel slots or drafting differ | Each can change a speed |
@@ -108,24 +118,88 @@ Two rounds are the default. One load can happen to be fast or slow, and three sa
 
 The existing list of differences from `comparing.py` is shown per side.
 
+## Results of their own: table, dashboard and API
+
+The samples of a matchup are stored once, in `run`, `test` and `sample` like all others. What is calculated from them goes into a table of its own, `matchup_figures`, as `figures` has it for ordinary tests. The report, the dashboard and the API all read the same calculation, so none can say something else.
+
+**One row for each side of each matchup:**
+
+| Columns | What they hold |
+|---|---|
+| `matchup`, `started`, `first_like_it` | Its number and time, and the number of the first matchup with the same sides, prompt and output length. The last one follows a matchup that is repeated, for example after an engine update |
+| `side`, `provider`, `engine`, `engine_version`, `model`, `preset` | What was tested. Behind Berth, `engine` is the one that Berth names for the model |
+| `format`, `quantization`, `source_repository`, `revision` | The build |
+| `prompt`, `prompt_fingerprint`, `output_tokens`, `rounds`, `rounds_tested` | The request, and how many rounds count |
+| Prompt speed, generation speed, time to first token | For each the median, the lowest and the highest sample over all rounds, and whether this side is ahead |
+| `load_s`, `end_to_end_s`, `load_may_be_cached` | Those of the side's first round |
+| `samples` | Valid or unverified |
+| `is_better`, `verdict`, `about` | The verdict of the whole matchup, and whether it is about the engines or about each engine with its build |
+
+It holds no answer, prompt text, note or address, by the same rule as `figures`.
+
+**Dashboard:** `grafana/modelknots-matchups.json`, beside the existing one, which stays as it is. One part shows a chosen matchup: a bar for each side with its range, for each of the three measures, and a table with builds, warnings and verdict. The other follows a repeated matchup over time, with a line for each side.
+
+The login for charts can read only `figures`, so it needs one more right, given once by an administrator:
+
+```sql
+GRANT SELECT ON modelknots.matchup_figures TO modelknots_charts;
+```
+
+**API:** the token of today opens every address under `/api/` for reading, so it needs no change.
+
+| Address | What it has |
+|---|---|
+| `/api/matchups?days=30` | Each matchup that began in these days: its verdict, what that is about, and its sides with their figures |
+| `/api/matchups/3` | One matchup, also with the figures of each round and the runs they are from |
+
+A matchup that is still going on has no verdict yet. `/api/latest` stays as it is.
+
 ## What has to be built
 
 | Part | Change |
 |---|---|
 | `cli.py` | `matchup run` and `matchup show`. A run can be started with its question already answered by the matchup |
-| Providers | The format of each model. A new `mlx-serve` type |
-| Storage | A `matchup` table, the matchup and round of each run, and the format of each test. A new layout, also in PostgreSQL and `take-over` |
+| Providers | The format of each model |
+| Storage | The tables `matchup` and `matchup_figures`, and the matchup and round of each run, also in PostgreSQL. Layout 15 comes with issue 47 and layout 16, for `matchup_figures`, with issue 48. Both are in 1.1.0, so that is one upgrade. `take-over` has to copy the matchups first and give the runs their new numbers. The format needs no new layout |
 | New `matchup.py` | The order of the sides, the check across providers and the verdict |
-| `comparing.py` | The pooled verdict, from the same `is_faster` |
-| Tests | The simulated oMLX, `llama-server` and Berth, and a simulated `mlx-serve`. No inference host is needed |
+| `comparing.py` | The pooled verdict, from the same `is_faster`. The format as a difference. Series without the runs of matchups |
+| `figures.py` | The figures of matchups in their own table, and none in `figures`. `lacks_figures` has to leave these tests out, or every command would calculate all figures again |
+| `web/app.py`, `grafana/` | The two addresses, and the second dashboard |
+| Tests | The simulated oMLX, `llama-server` and Berth. No inference host is needed |
 
-In this order: the format of each model, with the refusal in `compare`; the two commands; the `mlx-serve` provider; the page in the web app; matchups as jobs at set times. `mlx-serve` can only be called done after a run against the real engine, which the user has to approve.
+| Issue | What | Blocked by |
+|---|---|---|
+| [46](https://github.com/cmacnichol/ModelKnots/issues/46) | The format of each model, named by `compare` | none |
+| [47](https://github.com/cmacnichol/ModelKnots/issues/47) | `matchup run` and `matchup show` | 46 |
+| [48](https://github.com/cmacnichol/ModelKnots/issues/48) | The verdict and `matchup_figures` | 47 |
+| [49](https://github.com/cmacnichol/ModelKnots/issues/49) | The API | 48 |
+| [50](https://github.com/cmacnichol/ModelKnots/issues/50) | The dashboard | 48 |
+| [51](https://github.com/cmacnichol/ModelKnots/issues/51) | The pages in the web app | 48 |
+| [52](https://github.com/cmacnichol/ModelKnots/issues/52) | Matchups as jobs | 51 |
+| [53](https://github.com/cmacnichol/ModelKnots/issues/53) | A direct `mlx-serve` provider | 46 |
+| [54](https://github.com/cmacnichol/ModelKnots/issues/54) | The upgrade and matchups on the real host. **Needs the user** | 49 to 53 |
 
-## Left out of the first version
+## What it changes for what exists
+
+**Stored results stay as they are.** Tried on 2026-12-27 with four simulated runs in a results file: layout 15 as above was added, and all 24 outputs of `show`, `series` and `compare`, all figures and every old column were the same before and after. Not tried: PostgreSQL, and the real results.
+
+| What | Effect |
+|---|---|
+| Results without a stored format | Stay without one. They can be compared as today |
+| `compare` | Everything that works today still does. It also names the formats when both are known and differ |
+| Series, charts and `/api/latest` | Unchanged, because the runs of matchups stay out |
+| Runs, jobs and stored providers | Unchanged |
+| The existing dashboard, its login and the API | Unchanged. The new dashboard needs the one new right |
+| A job that is due during a matchup | Waits for the whole matchup, and is skipped when its wait is over, 60 minutes unless set |
+| Layouts 15 and 16 | The first command of the new version raises the layout, and there is no way back but a dump. ModelKnots 1.0.0 then refuses the database |
+
+So everything that uses the database is updated at the same time, and a dump is made right before. A development version must not be pointed at the real database. The format of each model comes first because it needs none of that.
+
+## Left out of 1.1.0
 
 - Models that ModelHarbor has to copy first. Every side has to be on the SSD.
 - Several prompts in one matchup. Run one matchup for each.
-- Direct providers for other engines than `mlx-serve`.
+- Direct providers for engines other than oMLX, `llama-server` and `mlx-serve`.
 - Changing engine settings. They stay as configured in each engine.
 
 ## Open questions
