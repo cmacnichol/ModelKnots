@@ -642,7 +642,12 @@ def _run_matchup(
     setups = {name: settings.provider(name) for name, _ in arguments.side}
     through = {name: _look_through(setup, settings) for name, setup in setups.items()}
     sides = [
-        results.Side(name, setups[name].address, _choice_for_side(through[name], model, settings))
+        results.Side(
+            name,
+            setups[name].address,
+            _choice_for_side(through[name], model, settings),
+            setups[name].host,
+        )
         for name, model in arguments.side
     ]
     matchup.check_sides(sides, tuple(through.values()))
@@ -661,10 +666,15 @@ def _run_matchup(
     _show_plan(plan, hosts, store)
     if not store:
         results.Results.check_that_they_can_begin(place)
+    of_host = (
+        " on its host"
+        if matchup.has_separate_hosts([each.setup.host for each in through.values()])
+        else ""
+    )
     print(
-        "\nEverything is unloaded on every one of these providers before each test and at the "
-        "end.\nA model that someone else loads during the matchup is unloaded too, once it is "
-        "idle."
+        f"\nEverything is unloaded on every one of these providers before each test{of_host} and "
+        "at the end.\nA model that someone else loads during the matchup is unloaded too, once it "
+        "is idle."
     )
     if not _agrees("Start?"):
         print("Nothing was started.")
@@ -753,7 +763,8 @@ def _show_plan(
     plan: matchup.Plan, hosts: Mapping[str, HostCheck | None], store: results.Results | None
 ) -> None:
     print(wording.headed("Sides", [
-        f"{number}  {side}, at {side.address}" for number, side in enumerate(plan.sides, 1)
+        f"{number}  {side}, at {side.address}" + (f", on the host {side.host}" if side.host else "")
+        for number, side in enumerate(plan.sides, 1)
     ]))
     print(f"Prompt    {plan.prompt.name}, {plan.output_tokens:,} tokens out, "
           f"a first answer and {measure.SAMPLES} samples for each test")

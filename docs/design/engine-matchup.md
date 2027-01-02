@@ -1,6 +1,6 @@
 # Design: one model across several engines
 
-**Status: proposed on 2026-12-27.** Built since then: the format of each model (issue 46), and `matchup run` and `matchup show` (issue 47). The verdict and everything after it is not. It is the goal of version 1.1.0, in [issue 45](https://github.com/cmacnichol/ModelKnots/issues/45) and the ones under it. The open questions at the end are the user's to decide.
+**Status: proposed on 2026-12-27.** Built since then: the format of each model (issue 46), and `matchup run` and `matchup show` (issue 47). Sides on different hosts came on 2027-01-02 ([below](#sides-on-different-hosts)). The verdict and everything after it is not. It is the goal of version 1.1.0, in [issue 45](https://github.com/cmacnichol/ModelKnots/issues/45) and the ones under it. The open questions at the end are the user's to decide.
 
 ## Goal
 
@@ -100,6 +100,14 @@ As built with issue 47:
 
 A `llama-server` that was started with one model cannot unload it. It is allowed, and the plan and the report warn that it holds memory during the other sides.
 
+### Sides on different hosts
+
+Asked for by the user on 2027-01-02. The steps above take all sides to be on one host. A provider can now have a `host`, which is the user's own name for its computer. Two sides are apart only when both have one and the two differ. Then step 6 looks at the providers of the tested side's host only, so a busy or missing host costs the others nothing, and a load does not count as cached because of what another host has read.
+
+The plan and the report warn that the result is then about the host too, and the report names the host of each side with what the engine reports about it. The plan also warns when a side has no host while others do, and when two hosts have the same computer in their addresses. The verdict has to say the same: its "about" needs a third value, for hosts.
+
+Tests on different hosts still do not run at the same time. ModelKnots measures with its own clock, so two answers at once could disturb each other there.
+
 ### The verdict
 
 For prompt speed, generation speed and time to first token, pool the counted samples of a side over all rounds and apply the rule of `compare`: faster only when no sample overlaps.
@@ -122,6 +130,7 @@ Two rounds are the default. One load can happen to be fast or slow, and three sa
 | Context window, parallel slots or drafting differ | Each can change a speed |
 | A side's samples are unverified | Always so for oMLX and `mlx-serve` through Berth |
 | The sides reach their engines by different routes | Through Berth adds a hop that a direct test does not have |
+| The sides are on different hosts | The result is about the hosts too. Built, as far as the user has set them |
 | The host could not be confirmed to be the same | Only some engines report it |
 
 The existing list of differences from `comparing.py` is shown per side.
@@ -168,7 +177,7 @@ A matchup that is still going on has no verdict yet. `/api/latest` stays as it i
 |---|---|
 | `cli.py` | `matchup run` and `matchup show`. A run can be started with its question already answered by the matchup |
 | Providers | The format of each model |
-| Storage | The tables `matchup` and `matchup_figures`, and the matchup and round of each run, also in PostgreSQL. Layout 15 comes with issue 47 and layout 16, for `matchup_figures`, with issue 48. Both are in 1.1.0, so that is one upgrade. `take-over` has to copy the matchups first and give the runs their new numbers. The format needs no new layout |
+| Storage | The tables `matchup` and `matchup_figures`, and the matchup and round of each run, also in PostgreSQL. Layout 15 comes with issue 47, layout 16 with the host of a provider, and layout 17, for `matchup_figures`, with issue 48. All are in 1.1.0, so that is one upgrade. `take-over` has to copy the matchups first and give the runs their new numbers. The format needs no new layout |
 | New `matchup.py` | The order of the sides, the check across providers and the verdict |
 | `comparing.py` | The pooled verdict, from the same `is_faster`. The format as a difference. Series without the runs of matchups |
 | `figures.py` | The figures of matchups in their own table, and none in `figures`. `lacks_figures` has to leave these tests out, or every command would calculate all figures again |
@@ -199,7 +208,7 @@ A matchup that is still going on has no verdict yet. `/api/latest` stays as it i
 | Runs, jobs and stored providers | Unchanged |
 | The existing dashboard, its login and the API | Unchanged. The new dashboard needs the one new right |
 | A job that is due during a matchup | Waits for the whole matchup, and is skipped when its wait is over, 60 minutes unless set |
-| Layouts 15 and 16 | The first command of the new version raises the layout, and there is no way back but a dump. ModelKnots 1.0.0 then refuses the database |
+| Layouts 15 to 17 | The first command of the new version raises the layout, and there is no way back but a dump. ModelKnots 1.0.0 then refuses the database |
 
 So everything that uses the database is updated at the same time, and a dump is made right before. A development version must not be pointed at the real database. The format of each model comes first because it needs none of that.
 

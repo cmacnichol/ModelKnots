@@ -6,8 +6,9 @@ from statistics import median
 
 from modelknots import comparing, wording
 from modelknots.comparing import Entry
+from modelknots.configuration import in_words
 from modelknots.judging import State
-from modelknots.matchup import may_be_cached, order
+from modelknots.matchup import about_the_hosts, are_apart, may_be_cached, order
 from modelknots.providers.base import engine_name
 from modelknots.report_comparison import load
 from modelknots.results import TESTED, StoredMatchup, StoredRun, StoredTest
@@ -21,8 +22,9 @@ def show(matchup: StoredMatchup) -> str:
             f"{number}  {side}" for number, side in enumerate(matchup.sides, 1)
         ]),
     ]
-    if held := _held_memory(matchup):
-        lines.append(wording.headed("Warning", held))
+    warnings = _held_memory(matchup) + about_the_hosts([side.host for side in matchup.sides])
+    if warnings:
+        lines.append(wording.headed("Warning", warnings))
     for number, _ in enumerate(matchup.sides, 1):
         lines += ["", *_side(matchup, number)]
     marks = [
@@ -61,6 +63,7 @@ def _held_memory(matchup: StoredMatchup) -> list[str]:
     names = dict.fromkeys(
         run.provider
         for run in matchup.runs
+        if run.turn and _shares_its_host(matchup, run.turn.side)
         for test in run.tests
         if (first := test.first_answer) and not test.load and not first.answer.holds_load
     )
@@ -70,6 +73,15 @@ def _held_memory(matchup: StoredMatchup) -> list[str]:
     ]
 
 
+def _shares_its_host(matchup: StoredMatchup, number: int) -> bool:
+    """Whether another side can be on it, as far as anyone has said."""
+    side = matchup.sides[number - 1]
+    return any(
+        other.provider != side.provider and not are_apart(other.host, side.host)
+        for other in matchup.sides
+    )
+
+
 def _side(matchup: StoredMatchup, number: int) -> list[str]:
     runs = _runs_of(matchup, number)
     tests = [test for run in runs for test in run.tests]
@@ -77,6 +89,8 @@ def _side(matchup: StoredMatchup, number: int) -> list[str]:
     if runs:
         engines = dict.fromkeys(engine_name(run.engine, run.engine_version) for run in runs)
         lines.append(f"Engine    {', '.join(engines)}")
+    if host := _host(matchup.sides[number - 1].host, tests):
+        lines.append(wording.headed("Host", host))
     if builds := dict.fromkeys(map(_build, tests)):
         lines.append(wording.headed("Build", list(builds)))
     tested = [test for test in tests if test.outcome == TESTED]
@@ -86,6 +100,16 @@ def _side(matchup: StoredMatchup, number: int) -> list[str]:
         + "".join(f", {count} {what}" for what, count in outcomes.items() if what != TESTED)
     )
     return [*lines, *_speeds(tested)] if tested else lines
+
+
+def _host(name: str | None, tests: Sequence[StoredTest]) -> list[str]:
+    """What the user calls it and what its engine reports about it, as far as either is known."""
+    reported = dict.fromkeys(
+        ", ".join(f"{what} {in_words(value)}" for what, value in part.active.items())
+        for test in tests
+        if test.configuration and not (part := test.configuration.host).problem
+    )
+    return [*([name] if name else []), *filter(None, reported)]
 
 
 def _build(test: StoredTest) -> str:

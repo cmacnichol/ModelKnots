@@ -243,6 +243,8 @@ class Side:
     provider: str
     address: str
     choice: Choice
+    host: str | None = None
+    """What the user calls the computer of the provider, if they have said."""
 
     def __str__(self) -> str:
         return f"{self.choice}, through {self.provider}"
@@ -472,7 +474,8 @@ class Results:
         matchup = self._storage.begin("matchup", dict(
             started=now(),
             sides=json.dumps([
-                {"provider": side.provider, "address": side.address} | asdict(side.choice)
+                {"provider": side.provider, "address": side.address, "host": side.host}
+                | asdict(side.choice)
                 for side in sides
             ]),
             rounds=rounds,
@@ -913,7 +916,13 @@ def _lock_of_matchup(matchup: int) -> str:
 
 def _sides(stored: str) -> tuple[Side, ...]:
     return tuple(
-        Side(side["provider"], side["address"], Choice(side["model"], side["preset"]))
+        Side(
+            side["provider"],
+            side["address"],
+            Choice(side["model"], side["preset"]),
+            # Those of layout 15 have none.
+            side.get("host"),
+        )
         for side in json.loads(stored)
     )
 

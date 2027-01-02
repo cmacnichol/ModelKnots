@@ -32,6 +32,7 @@
       {{ about("type", "What answers at the address.") }}
     </fieldset>
     <div class="all">{{ line("address", "Address", "Where it listens, as the computer with the service reaches it.", "http://ai-01.example.lan:8000", must=True) }}</div>
+    <div class="all">{{ line("host", "Host", "What you call the computer it runs on. Providers on one computer need the same name here. A matchup tests those on different hosts without regard to each other. Empty when you have only one.", "studio") }}</div>
   </div>
 </section>
 <section class="card">
