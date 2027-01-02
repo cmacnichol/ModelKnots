@@ -1,5 +1,6 @@
 """One model through several engines, with one question before all of it."""
 
+import json
 import re
 from contextlib import closing
 from pathlib import Path
@@ -386,10 +387,161 @@ def test_a_fixed_llama_server_is_warned_about(hold, llama):
     assert llama.models[0].status == "loaded"
 
 
+# Sides on different hosts
+
+
+@pytest.fixture
+def on(both):
+    """The config file with these hosts for `studio` and `pc`."""
+
+    def on(studio, pc):
+        config = both
+        for kind, host in (("omlx", studio), ("llama-server", pc)):
+            if host:
+                line = f"    type: {kind}\n"
+                config = config.replace(line, f"{line}    host: {host}\n")
+        return config
+
+    return on
+
+
+def test_what_is_in_use_on_another_host_does_not_matter(hold, on, llama, stored, monkeypatch):
+    monkeypatch.setattr(measure, "BUSY_S", 0.2)
+
+    def someone_asks():
+        llama.models[1].status, llama.models[1].running = "loaded", 1
+        return "y"
+
+    result = hold(config=on("mac", "box"), answer=someone_asks, more=("--rounds", "1"))
+
+    assert result.code == 1
+    shown = rounds(result)
+    assert "skipped" not in shown[0] and shown[1].startswith("1 2 2 skipped: Other was still")
+    assert stored("SELECT DISTINCT state FROM sample") == [("valid",)]
+
+
+def test_a_model_on_another_host_stays_until_its_own_turn(hold, on, omlx, llama):
+    llama.models[1].status = "loaded"
+    beside = []
+    omlx.on_chat = lambda _: beside.append(llama.models[1].status)
+
+    result = hold(config=on("mac", "box"), more=("--rounds", "1"))
+
+    assert result.code == 0, result.err + result.out
+    assert beside == ["loaded"] * 4
+    assert llama.models[1].status == "unloaded"
+    assert "before each test on its host and at the end" in result.out
+
+
+def test_another_host_that_is_gone_costs_the_others_nothing(hold, on, llama, stored):
+    def crash(_):
+        llama.answers = {
+            path: (500, b"") for path in ("/models", "/v1/models", "/props", "/slots", "/health")
+        }
+
+    llama.on_chat = crash
+
+    result = hold(PC, STUDIO, config=on("mac", "box"), more=("--rounds", "1"))
+
+    assert result.code == 1 and "nobody could tell what pc had" not in result.out
+    assert stored(
+        "SELECT DISTINCT sample.state FROM sample JOIN test ON test.id = sample.test_id "
+        "JOIN run ON run.id = test.run_id WHERE run.provider = 'studio'"
+    ) == [("valid",)]
+
+
+@pytest.mark.parametrize("hosts", [("mac", None), ("mac", "mac"), ("mac", "MAC"), (None, None)])
+def test_sides_that_can_share_a_host_still_wait_for_each_other(hold, on, omlx, llama, hosts):
+    llama.models[1].status = "loaded"
+    beside = []
+    omlx.on_chat = lambda _: beside.append(llama.models[1].status)
+
+    result = hold(config=on(*hosts), more=("--rounds", "1"))
+
+    assert result.code == 0, result.err + result.out
+    assert set(beside) == {"unloaded"}
+    assert "different hosts" not in result.out and "on its host" not in result.out
+
+
+def test_the_plan_and_the_report_name_the_hosts(hold, on, run):
+    result = hold(config=on("mac", "box"), more=("--rounds", "1"))
+
+    assert result.code == 0, result.err + result.out
+    assert result.out.count("the sides are on different hosts, mac and box") == 2
+    assert "pc and studio" not in result.out
+    # Both of the simulated engines are at 127.0.0.1.
+    assert "studio and pc have other hosts set, but the same computer" in result.out
+    shown = run("matchup", "show").out
+    assert "Host      mac\n          chip M3 Ultra, gpu_cores 80, memory_gb 512\n" in shown
+    assert "Host      box\n" in shown
+
+
+def test_a_side_without_a_host_among_others_is_named(hold, on, omlx):
+    address = omlx.address.replace("127.0.0.1", "localhost")
+    config = on("mac", "box") + (
+        f"  - name: third\n    type: omlx\n    address: {address}\n"
+        "    key_env: MODELKNOTS_TEST_KEY\n"
+    )
+
+    result = hold(STUDIO, PC, ("third", "Gemma-4"), config=config, answer="n")
+
+    assert "no host is set for third, so it counts as being on the host of every" in result.out
+
+
+def test_a_fixed_model_holds_no_memory_on_another_host(hold, on, llama):
+    llama.is_router = False
+    llama.models = [LlamaModel(GGUF, status="loaded")]
+
+    result = hold(STUDIO, ("pc", f"{GGUF}.gguf"), config=on("mac", "box"))
+
+    assert result.code == 0, result.err + result.out
+    assert "holds memory" not in result.out and "held memory" not in result.out
+
+
+@pytest.mark.parametrize(("host", "is_warned"), [("mac", True), ("box", False)])
+def test_a_direct_provider_on_another_host_than_berth(
+    hold, door, with_door, studio, host, is_warned
+):
+    line = "    type: omlx\n"
+    config = with_door(studio.replace(line, f"{line}    host: {host}\n"))
+    config = config.replace("    type: berth\n", "    type: berth\n    host: mac\n")
+
+    result = hold(("front", "a"), STUDIO, config=config, answer="n")
+
+    assert ("could be on the same host as front" in result.out) == is_warned
+
+
+def test_another_host_has_a_file_cache_of_its_own(run):
+    past_matchup(
+        (1, 1, Past()), (1, 2, Past()), (1, 3, Past()), sides=3, count=1,
+        hosts=("mac", "box", "Mac"),
+    )
+
+    shown = rounds(run("matchup", "show"))
+
+    assert "file cache" not in shown[0] and "file cache" not in shown[1]
+    assert shown[2].endswith("another side has read the same files before")
+
+
+def test_a_matchup_from_before_there_were_hosts_is_shown_as_it_was(run, stored):
+    past_matchup((1, 1, Past()), (1, 2, Past()), count=1)
+    before = run("matchup", "show")
+    with opened(Path()) as db:
+        [(sides,)] = db.execute("SELECT sides FROM matchup").fetchall()
+        older = json.dumps([
+            {name: value for name, value in side.items() if name != "host"}
+            for side in json.loads(sides)
+        ])
+        db.execute(f"UPDATE matchup SET sides = '{older}'")
+    to_layout_anywhere(15)
+
+    assert run("matchup", "show") == before and before.code == 0
+
+
 # What is shown
 
 
-def past_matchup(*turns, sides=2, count=2, ended=True, where=None):
+def past_matchup(*turns, sides=2, count=2, ended=True, where=None, hosts=(None,) * 3):
     """Stores one whose runs have these tests: for each its round, its side and the test."""
     setups = [
         ProviderConfig(name, "omlx", f"http://{name}.example.lan", None, (), None, 7.4e9, None)
@@ -398,7 +550,10 @@ def past_matchup(*turns, sides=2, count=2, ended=True, where=None):
     text = Prompt("night.txt", "It was a dark night.\n")
     with closing(Results(where or place(), create=True)) as store:
         number = store.start_matchup(
-            [Side(each.name, each.address, Choice(QWEN, "default")) for each in setups],
+            [
+                Side(each.name, each.address, Choice(QWEN, "default"), host)
+                for each, host in zip(setups, hosts, strict=False)
+            ],
             count, text, 512,
         )
         for of_round, side, test in turns:
@@ -532,7 +687,7 @@ def test_the_web_app_shows_which_runs_are_of_a_matchup(app):
 # The tables
 
 
-@pytest.mark.parametrize("layout", [14])
+@pytest.mark.parametrize("layout", [14, 15])
 def test_older_results_stay_as_they_are(run, stored, layout):
     past_run()
     past_run(Past(), Past("Gemma-4"))
@@ -553,7 +708,7 @@ def test_older_results_stay_as_they_are(run, stored, layout):
     assert stored("SELECT * FROM figures ORDER BY test_id") == figures
     assert stored("SELECT count(*) FROM matchup") == [(0,)]
     assert past_matchup((1, 1, Past())) == 1
-    assert tables.LAYOUT == 15
+    assert tables.LAYOUT == 16
 
 
 @only_in_postgresql

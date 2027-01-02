@@ -11,6 +11,9 @@ providers:
     # key itself never goes into this file. oMLX needs its main key. Leave this out when the provider
     # asks for none.
     key_env: MODELKNOTS_STUDIO_KEY
+    # What you call the computer it runs on. Providers on one computer need the same name. Only matters
+    # for a matchup between computers.
+    # host: studio
     # Models never tested unless you name them, spelled as `modelknots models` lists them. OCR,
     # embedding, image and draft models are skipped without being named here.
     skip:

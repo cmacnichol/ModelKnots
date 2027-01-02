@@ -7,7 +7,7 @@ from contextlib import suppress
 from modelknots.problems import Problem
 from modelknots.storage import NoResults, Storage
 
-LAYOUT = 15
+LAYOUT = 16
 """Kept with the tables, in a file as its `user_version`. Raise it with every change of them, and
 add the way from the one before to `CHANGES`."""
 TABLES = (
@@ -227,7 +227,8 @@ TABLES = (
         ssd_bytes_per_s REAL,
         berth_address TEXT,
         berth_key_env TEXT,
-        stored TEXT NOT NULL
+        stored TEXT NOT NULL,
+        host TEXT
     )
     """,
 )
@@ -557,6 +558,7 @@ CHANGES = {
         "ALTER TABLE run ADD COLUMN matchup_round INTEGER",
         "ALTER TABLE run ADD COLUMN matchup_side INTEGER",
     ),
+    15: ("ALTER TABLE provider ADD COLUMN host TEXT",),
 }
 """What turns tables with this layout into those of the next. These stay as they are when `TABLES`
 changes. PostgreSQL has had tables since layout 10, so from there on they have to work in both."""

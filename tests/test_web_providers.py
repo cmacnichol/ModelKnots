@@ -53,7 +53,7 @@ def test_a_provider_is_added_with_every_setting(app, no_requests):
     shown = browser.press(
         page, "Save", name="studio", type="omlx", address="http://ai-01.example.lan:8000/",
         key_env="MODELKNOTS_STUDIO_KEY", skip="Phi-5\r\n\r\n Huge Model \r\nPhi-5",
-        ssd_read_gb_per_s="7.4", modelharbor_engine="studio/omlx",
+        ssd_read_gb_per_s="7.4", modelharbor_engine="studio/omlx", host="Mac Studio",
         berth_address="http://ai-01.example.lan:8080", berth_key_env="MODELKNOTS_BERTH_KEY",
     )
 
@@ -62,7 +62,9 @@ def test_a_provider_is_added_with_every_setting(app, no_requests):
         "studio", "omlx", "http://ai-01.example.lan:8000", "MODELKNOTS_STUDIO_KEY",
         ("Phi-5", "Huge Model"), "studio/omlx", 7.4e9,
         config.BerthConfig("http://ai-01.example.lan:8080", "MODELKNOTS_BERTH_KEY"),
+        host="Mac Studio",
     )]
+    assert "Host Mac Studio" in shown.text
     # What the form shows is what is stored, so saving it as it is changes nothing.
     before = in_results()
     browser.press(edit(browser), "Save")
@@ -104,6 +106,7 @@ def test_a_type_gets_only_the_settings_that_it_takes(app):
     ({"type": "berth", "admin_key_env": "A_KEY"}, "key_env", "This is needed"),
     ({"type": "berth", "key_env": "A_KEY"}, "admin_key_env", "This is needed"),
     ({"ssd_read_gb_per_s": "7,4"}, "ssd_read_gb_per_s", "This must be how many GB"),
+    ({"host": "http://x"}, "host", "This must be what you call the computer"),
     ({"modelharbor_engine": "omlx"}, "modelharbor_engine", "This must be a host and an engine"),
     ({"berth_address": ELSEWHERE}, "berth_key_env", "This is needed"),
     ({"berth_key_env": "A_KEY"}, "berth_address", "This is needed"),

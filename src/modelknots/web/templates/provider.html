@@ -25,6 +25,7 @@
   <dl class="inside">
     <dt>Type</dt><dd>{{ provider.type }}</dd>
     <dt>Address</dt><dd>{{ provider.address }}</dd>
+    {% if provider.host %}<dt>Host</dt><dd>{{ provider.host }}</dd>{% endif %}
     {% if provider.skip %}<dt>Skips</dt><dd>{% for name in provider.skip %}<span class="block">{{ name }}</span>{% endfor %}<small>Tested only when you pick them.</small></dd>{% endif %}
     {% set typed = "{:g} GB per second".format(provider.ssd_bytes_per_s / 1e9) if provider.ssd_bytes_per_s %}
     {% set judged %}A load more than {{ "{:.0%}".format(margin) }} faster came from memory.{% endset %}

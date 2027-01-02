@@ -31,6 +31,7 @@ Each entry under `providers` is one provider, a connection through which ModelKn
 | `address` | Yes | Where it listens, such as `http://ai-01.example.lan:8000` |
 | `key_env` | No | The name of the environment variable that holds the key, in capitals with an underscore. oMLX needs its main key, `llama-server` the one it was started with, and Berth an inference key |
 | `admin_key_env` | For `berth` only | The same for Berth's admin key. Berth needs both |
+| `host` | No | What you call the computer that the provider runs on, such as `studio`. Providers on one computer need the same name. Only a [matchup](#sides-on-different-hosts) uses it, and only when it has more than one host |
 | `skip` | No | Models never to test unless you name them |
 | `ssd_read_gb_per_s` | No | How many GB per second the SSD of the provider's host reads, such as `7.4`. With it, ModelKnots [recognises loads from memory](#the-load). With ModelHarbor, it only counts when ModelHarbor's agent has no speed |
 | `modelharbor_engine` | No | What ModelHarbor calls this engine, such as `studio/omlx` or `studio/berth`. Only needed when ModelKnots [cannot tell](#the-artifact) |
@@ -1151,6 +1152,34 @@ The sides can be an alias or a workload of [Berth](#berth) for each engine, seve
 
 > [!WARNING]
 > Never test an engine directly that Berth uses. Berth unloads what it did not load. ModelKnots cannot tell whether a direct provider is on Berth's host, so the plan warns whenever a matchup has both.
+
+#### Sides on different hosts
+
+To test a model on two computers or more, give each provider its `host`:
+
+```yaml
+providers:
+  - name: studio-omlx
+    type: omlx
+    address: http://ai-01.example.lan:8000
+    host: studio
+  - name: laptop-omlx
+    type: omlx
+    address: http://ai-02.example.lan:8000
+    host: laptop
+```
+
+ModelKnots cannot tell by itself which providers share a computer. Without a `host`, a side counts as being on the host of every other one. Capitals make no difference. Between sides with different hosts:
+
+- What is loaded or in use on one host does not hold up the tests on another. A model there stays loaded until a side on its own host is tested, or until the end.
+- A host that does not answer any more does not make the samples of the others unverified.
+- The first load on each host counts as one that no other side has read the files for.
+
+The tests still go one after the other, and the matchup keeps all its providers, and the Berths it has reserved, until it has ended. Before the question, nothing may be in use on any of the hosts.
+
+The plan and the result say that a difference can come from the host. The result also names each side's host, with the chip and memory when the engine reports them, which only oMLX does when it is tested directly. All times are measured on the computer that ModelKnots runs on. So a slower connection to one of the hosts makes its time to first token longer.
+
+#### The result of a matchup
 
 This shows the latest matchup, or the one with a number:
 

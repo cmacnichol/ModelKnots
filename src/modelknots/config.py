@@ -25,6 +25,7 @@ SETTINGS = (
     *REQUIRED,
     "key_env",
     "admin_key_env",
+    "host",
     "skip",
     "modelharbor_engine",
     "ssd_read_gb_per_s",
@@ -111,6 +112,8 @@ class ProviderConfig:
     """The Berth on its host, if there is one. Not for a provider that is Berth itself."""
     admin_key_env: str | None = None
     """The same as `key_env` for Berth's admin key. Only a provider that is Berth has one."""
+    host: str | None = None
+    """What the user calls the computer that it runs on. None when they have not said."""
     is_stored: bool = field(default=False, compare=False)
     """Whether it is stored with the results. Otherwise it is from the config file."""
 
@@ -280,6 +283,7 @@ def _provider(entry: Any, where: str) -> ProviderConfig:
     skip = entry.get("skip") or []
     if not isinstance(skip, list) or not all(isinstance(name, str) for name in skip):
         raise Problem(f"{where}: skip must be a list of model names")
+    _check_host(entry, where)
     _check_engine(entry, where)
     _check_speed(entry, where)
     speed = entry.get("ssd_read_gb_per_s")
@@ -293,7 +297,17 @@ def _provider(entry: Any, where: str) -> ProviderConfig:
         ssd_bytes_per_s=None if speed is None else float(speed) * 1e9,
         berth=_berth(entry["berth"], f"{where}, berth") if "berth" in entry else None,
         admin_key_env=entry.get("admin_key_env"),
+        host=entry.get("host"),
     )
+
+
+def _check_host(entry: Mapping[str, Any], where: str) -> None:
+    host = entry.get("host")
+    if host is not None and not (
+        isinstance(host, str) and re.fullmatch(r"\w([\w .-]*[\w.-])?", host)
+    ):
+        raise WrongSetting(where, "host", "must be what you call the computer, such as studio, in "
+                           "letters, digits, spaces, dots, dashes and underscores")
 
 
 def _check_engine(entry: Mapping[str, Any], where: str) -> None:
@@ -352,6 +366,7 @@ _CHECKS = (
     _check_address,
     _check_key_env,
     partial(_check_key_env, setting="admin_key_env"),
+    _check_host,
     _check_engine,
     _check_speed,
 )

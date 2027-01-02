@@ -58,6 +58,7 @@ ADDED = {
     13: {"provider": ()},
     14: {"run": ("ssd_measured", "ssd_unknown_reason")},
     15: {"run": ("matchup_id", "matchup_round", "matchup_side"), "matchup": ()},
+    16: {"provider": ("host",)},
 }
 """The columns that came with each layout of the results file. A table without any is new itself."""
 

@@ -2,6 +2,7 @@
 
 import re
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ providers:
   - name: studio
     type: omlx
     address: http://ai-01.example.lan:8000/
+    host: Mac Studio
     key_env: MODELKNOTS_STUDIO_KEY
     skip: [Phi-5, "2026-12-24"]
     modelharbor_engine: studio/omlx
@@ -234,14 +236,25 @@ def test_older_results_get_the_table_and_keep_what_they_have(run, store, studio)
     assert run("show") == before and [each.name for each in in_results()] == ["studio"]
 
 
+def test_providers_from_before_there_were_hosts_have_none(store):
+    store(FULL)
+    before = in_results()
+    to_layout_anywhere(15)
+
+    assert before[0].host == "Mac Studio"
+    assert in_results() == [replace(each, host=None) for each in before]
+
+
 def test_the_table_is_the_same_whether_new_or_added():
     def words(statement: str) -> list[str]:
         return statement.split()
 
     [new] = [table for table in tables.TABLES if re.search(r"CREATE TABLE provider\b", table)]
     [added] = tables.CHANGES[12]
+    [later] = tables.CHANGES[15]
+    column = later.removeprefix("ALTER TABLE provider ADD COLUMN ")
 
-    assert words(new) == words(added)
+    assert words(new) == words(re.sub(r"\s*\)\s*$", f", {column} )", added))
 
 
 @only_in_postgresql

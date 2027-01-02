@@ -107,6 +107,7 @@ def _columns(provider: ProviderConfig) -> dict[str, object]:
         name=provider.name,
         type=provider.type,
         address=provider.address,
+        host=provider.host,
         key_env=provider.key_env,
         admin_key_env=provider.admin_key_env,
         skip=json.dumps(provider.skip),
@@ -132,5 +133,6 @@ def _provider(row: Row) -> ProviderConfig:
             if row["berth_address"] else None
         ),
         admin_key_env=row["admin_key_env"],
+        host=row["host"],
         is_stored=True,
     )

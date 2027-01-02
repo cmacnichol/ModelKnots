@@ -465,6 +465,7 @@ How a matchup works, since [issue 47](https://github.com/cmacnichol/ModelKnots/i
 - `was_loaded` of such a test is about the beginning of the matchup, not of its run.
 - Whether a load can come from the file cache is not stored. `matchup.may_be_cached` tells it from the order of the runs and their artifacts, so "another side has read the same files" needs a known revision, or the same model of the same provider.
 - `take-over` copies the matchups of the runs it takes. One without any run stays behind.
+- **Sides can be on different hosts since 2027-01-02** (layout 16, asked for by the user). `host` of a provider is the user's name for its computer, and `matchup.are_apart` the one place that decides: both have to have one. Only providers that are not apart go into `Plan.others`. The host of each side is in the JSON of the table `matchup`, and the chip and memory come from the configuration of its tests. Tests still go one after the other. Before the question, all hosts have to be idle, and Berth's reservations last for the whole matchup on each. **Not done:** taking the host from ModelHarbor, which knows it for its own engines.
 - Tried with the simulated engines only. **Not tried:** a real host, and a matchup through a real Berth.
 
 How results are kept in PostgreSQL, since issue 22:
@@ -704,7 +705,7 @@ Decided by the user on 2026-12-26:
 - A provider's name is fixed once it is stored, because runs, jobs and series go by it.
 - The Berth on a provider's host stays a part of that provider and is no integration.
 
-[ADR 0002](docs/adr/0002-providers-with-the-results.md) has the reasons. How the storage works (`stored_providers.py`, layout 13):
+[ADR 0002](docs/adr/0002-providers-with-the-results.md) has the reasons. How the storage works (`stored_providers.py`, layout 13, with `host` since layout 16):
 
 - **`results.with_providers` is the one place that decides which providers count.** Commands and the web app ask it each time, so a change counts without a restart.
 - A command that uses a provider reads the results first, also `models`. It fails when they are away. `serve` does not ask, so the service still starts and waits for its database.

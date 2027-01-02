@@ -210,6 +210,10 @@ def test_a_line_break_after_the_key_does_not_matter(run, omlx, studio, monkeypat
             "two providers",
         ),
         (
+            "providers: [{name: a, type: omlx, address: 'http://h', host: 'http://h'}]",
+            "host",
+        ),
+        (
             "providers: [{name: a, type: omlx, address: 'http://h', modelharbor_engine: omlx}]",
             "modelharbor_engine",
         ),

@@ -37,6 +37,10 @@ _Avoid_: benchmark, tournament, comparison; that is two tests or runs held again
 What a matchup tests: a provider, a model by its name there, and a preset. Two sides can have the same provider.
 _Avoid_: contestant, engine; one engine can have two sides
 
+**Separate hosts**:
+Two sides whose providers have different hosts set, so that what happens on one cannot disturb the other. Only the user can say so: a side without a host counts as being on that of every other one.
+_Avoid_: remote; "host" alone where the chip and memory in a configuration are meant
+
 **Round**:
 One pass of a matchup over all its sides. Each round begins with the next side, so that none is always first.
 

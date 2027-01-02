@@ -87,8 +87,8 @@ class Plan:
     latest_end: datetime | None = None
     """No test begins after it, and no copy for one. What is in progress goes on to its end."""
     others: Mapping[str, Provider] = field(default_factory=dict)
-    """The providers of the other sides of a matchup, by name. Nothing may be in memory or in use
-    there when a load begins."""
+    """The providers of the other sides of a matchup that can be on the same host, by name. Nothing
+    may be in memory or in use there when a load begins."""
 
     def why_too_late(self) -> str | None:
         """For a test that is about to begin."""

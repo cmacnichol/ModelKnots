@@ -13,7 +13,7 @@ from modelknots.jobs import Job
 
 KEYS = ("key_env", "admin_key_env", "berth_key_env")
 FIELDS = (
-    "name", "type", "address", *KEYS, "berth_address", "skip", "modelharbor_engine",
+    "name", "type", "address", "host", *KEYS, "berth_address", "skip", "modelharbor_engine",
     "ssd_read_gb_per_s",
 )
 NOT_THROUGH_BERTH = ("berth_address", "berth_key_env")
@@ -43,6 +43,7 @@ def of(provider: ProviderConfig) -> Filled:
             "name": provider.name,
             "type": provider.type,
             "address": provider.address,
+            "host": provider.host or "",
             "key_env": provider.key_env or "",
             "admin_key_env": provider.admin_key_env or "",
             "berth_address": berth.address if berth else "",
